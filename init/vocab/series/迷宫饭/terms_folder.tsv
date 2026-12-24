@@ -1,0 +1,8 @@
+# 统一术语表（同番/同文件夹跨集共享；可手工修改 zh，改完下一集生效）
+# ja	zh（可留空：仅统一识别写法）	bad_zh	bad_ja	type	note
+チャーム	恰姆			name	global_db|ref:[Nekomoe kissaten&LoliHouse] Dungeon Meshi - 01 [WebRip 1080p HEVC-10bit AAC EAC3 ASSx2].ass,[Nekomoe kissaten&LoliHouse] Dungeon Meshi - 02 [WebRip 1080p HEVC-10bit AAC EAC3 ASSx2].ass
+日本	日本			place	common_place|ref:[Nekomoe kissaten&LoliHouse] Dungeon Meshi - 01 [WebRip 1080p HEVC-10bit AAC EAC3 ASSx2].ass,[Nekomoe kissaten&LoliHouse] Dungeon Meshi - 02 [WebRip 1080p HEVC-10bit AAC EAC3 ASSx2].ass
+ハギ	萩			name	auto_name
+兄さん	哥哥			name	auto_name
+チルチャック	齐尔查克	奇尔查克		name	参考异体名按 Bangumi 标准归一|ref_variant
+マルシル	玛露西尔	玛露希尔		name	参考异体名按 Bangumi 标准归一|ref_variant

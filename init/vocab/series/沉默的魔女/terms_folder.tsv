@@ -1,0 +1,6 @@
+# 统一术语表（同番/同文件夹跨集共享；可手工修改 zh，改完下一集生效）
+# ja	zh（可留空：仅统一识别写法）	bad_zh	bad_ja	type	note
+ルイス	路易斯			name	global_db|ref:参考_喵萌.ass
+フェリクス	菲利克斯			name	global_db|ref:参考_喵萌.ass
+セレンディア				name	pending_global|ref:参考_喵萌.ass
+セレンディア学園	塞伦迪亚学院			place	ref_place_suffix|ref:参考_喵萌.ass

@@ -1,0 +1,11 @@
+# 统一术语表（同番/同文件夹跨集共享；可手工修改 zh，改完下一集生效）
+# ja	zh（可留空：仅统一识别写法）	bad_zh	bad_ja	type	note
+
+﻿# 统一术语表（同番/同文件夹跨集共享；可手工修改 zh，改完下一集生效）
+まもる	守	守尔,小守		name	manual_ref
+守る	守			name	alias_of_manual
+めいこ	芽衣子			name	manual_ref
+かおり	香织			name	manual_ref
+このちゃん	小叶	小此,小这		name	manual_ref
+この葉	木叶	此叶,这片叶子		name	manual_ref
+メイコ	芽衣子	咩子		name	alias_of_manual

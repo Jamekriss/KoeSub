@@ -1,0 +1,8 @@
+# 统一术语表（同番/同文件夹跨集共享；可手工修改 zh，改完下一集生效）
+# ja	zh（可留空：仅统一识别写法）	bad_zh	bad_ja	type	note
+アメリア	阿米莉亚			name	ref_name|ref:[Moozzi2] Love Flops - 03 (BD 1920x1080 x265-10Bit Flac).ass
+イステル	伊斯特尔			name	ref_name|ref:[Moozzi2] Love Flops - 03 (BD 1920x1080 x265-10Bit Flac).ass
+アーヴィング	艾尔文			name	ref_name|ref:[Moozzi2] Love Flops - 03 (BD 1920x1080 x265-10Bit Flac).ass
+ミライ	未来			name	global_db|ref:[Moozzi2] Love Flops - 03 (BD 1920x1080 x265-10Bit Flac).ass
+キセキ	奇迹			name	global_db|ref:[Moozzi2] Love Flops - 03 (BD 1920x1080 x265-10Bit Flac).ass
+中国	中国			place	common_place|ref:[Moozzi2] Love Flops - 03 (BD 1920x1080 x265-10Bit Flac).ass

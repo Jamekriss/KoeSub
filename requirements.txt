@@ -1,0 +1,27 @@
+# KoeSub 主环境依赖（Windows x64 / Python 3.11）
+# PyTorch 建议先按显卡 CUDA 版本单独安装，例如：
+#   pip install torch==2.5.1 torchaudio==2.5.1 --index-url https://download.pytorch.org/whl/cu121
+# 然后再执行：pip install -r requirements.txt
+
+transformers==5.14.1
+numpy>=1.26
+soundfile>=0.12
+librosa>=0.10
+faster-whisper>=1.1
+ctranslate2>=4.4
+opencc-python-reimplemented>=0.1.7
+openpyxl>=3.1
+pykakasi>=2.2
+rapidfuzz>=3.9
+requests>=2.31
+tqdm>=4.66
+huggingface_hub>=0.27
+tokenizers>=0.20
+accelerate>=1.0
+safetensors>=0.4
+opencv-python>=4.8
+Pillow>=10.0
+# 可选：非 Vulkan 的 CPU 翻译后端（仅在使用 gal/gal4/gal37 等非 VK 模型时需要）
+# llama-cpp-python>=0.2.90
+# 可选：Windows Excel 报告按钮（quality_report.py）
+# pywin32>=306

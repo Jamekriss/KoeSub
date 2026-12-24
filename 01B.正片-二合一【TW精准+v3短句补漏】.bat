@@ -1,0 +1,90 @@
+@echo off
+setlocal EnableExtensions
+cd /d "%~dp0"
+chcp 936 >nul
+title 正片 二合一
+REM 二合一：TW主轨保证人名/表记；v3原混音只补TW没覆盖的短句。
+echo   二合一：TW主轨保证人名/表记；v3原混音只补TW没覆盖的短句。
+REM 召回比01高，但比01慢，补漏句仍可能误听，建议扫一眼 .recall.txt。
+echo   召回比01高，但比01慢，补漏句仍可能误听，建议扫一眼 .recall.txt。
+set "BASE=%~dp0"
+set "INIT=%~dp0init"
+set "PY=%BASE%env\Scripts\python.exe"
+set "OUT=%BASE%字幕输出"
+set "PYTHONIOENCODING=gbk:replace"
+set "PYTHONUTF8=0"
+set "FAIL=0"
+if not exist "%PY%" goto NOPY
+if not exist "%INIT%\full.py" goto NOINIT
+if not exist "%OUT%" md "%OUT%" >nul 2>&1
+
+if "%~1"=="" goto ASK
+call :EACH %*
+goto DONE
+
+:ASK
+echo.
+echo   把视频/文件夹拖到本 BAT 上；也可以把路径粘进来回车
+set "P="
+set /p "P=路径: "
+if "%P%"=="" goto DONE
+set P=%P:"=%
+call :EACH "%P%"
+goto DONE
+
+:EACH
+if "%~1"=="" goto :eof
+if exist "%~1\" goto EACH_DIR
+call :ONE "%~1"
+goto EACH_NEXT
+:EACH_DIR
+call :FOLDER "%~1"
+:EACH_NEXT
+shift
+goto :EACH
+
+:FOLDER
+echo   扫描文件夹：%~1
+for %%E in (mkv mp4 m4v avi mov webm flv wmv ts m2ts m4a wav mp3 flac aac ogg) do for %%V in ("%~1\*.%%E") do call :ONE "%%~V"
+goto :eof
+
+:ONE
+if exist "%~1" goto ONE_RUN
+echo [跳过] 找不到：%~1
+goto :eof
+:ONE_RUN
+echo.
+echo --------------------------------------------------
+echo   处理：%~nx1
+echo --------------------------------------------------
+"%PY%" "%INIT%\full.py" "%~1" --models tw --asr tw --sep --mo bi --ass --recall v3 --outdir "%OUT%"
+if errorlevel 1 goto ONEFAIL
+echo [完成] %~nx1
+goto :eof
+:ONEFAIL
+set /a FAIL+=1
+echo [失败] %~nx1  （往上翻看报错）
+goto :eof
+
+:DONE
+echo.
+if "%FAIL%"=="0" goto DONE_OK
+echo ==== 有 %FAIL% 个失败 ====
+goto DONE_END
+:DONE_OK
+echo ==== 全部完成，字幕在：%OUT% ====
+:DONE_END
+pause
+exit /b 0
+
+:NOPY
+echo [ERROR] 找不到 %PY%
+echo         请确认 env 文件夹和 BAT 在同一个目录
+pause
+exit /b 1
+
+:NOINIT
+echo [ERROR] 找不到 %INIT%\full.py
+echo         请确认 init 文件夹和 BAT 在同一个目录
+pause
+exit /b 1

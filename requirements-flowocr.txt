@@ -1,0 +1,4 @@
+# FlowOCR 屏幕字识别环境（init/flowocr_runtime/venv）
+# 建议 Python 3.12/3.13；GPU 环境会按 flowocr 依赖自动安装 onnxruntime-gpu。
+flowocr==1.2.0
+openpyxl>=3.1

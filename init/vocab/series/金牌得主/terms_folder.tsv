@@ -1,0 +1,7 @@
+# 统一术语表（同番/同文件夹跨集共享；可手工修改 zh，改完下一集生效）
+# ja	zh（可留空：仅统一识别写法）	bad_zh	bad_ja	type	note
+シットスピン	蹲转			term	manual_fix
+結束	结束		ゆいつか;唯一か	name	manual_fix
+司	司		つかさ	name	manual_fix
+ミミズ	蚯蚓		耳塞み	name	manual_fix
+修羅場	修罗场		シュラパ	term	manual_fix

@@ -1,0 +1,1139 @@
+# -*- coding: utf-8 -*-
+"""屏幕字（galgame 对话框 / 人名 / 提示框）识别 + 翻译，带原片时间轴。
+
+这是和「正片语音识别」并列的另一种场景：**画面上的字**，不靠音轨。
+识别内核用 FlowOCR（PP-OCRv6，本地 ONNX），运行时和模型都放在本目录下，
+不依赖外部安装。
+
+用法：
+  python flow_ocr.py "视频.mp4"                       # 前 60 秒：识别 + 翻译
+  python flow_ocr.py "视频.mp4" --start 90 --duration 60
+  python flow_ocr.py "视频.mp4" --start 90 --end 150 --no-translate   # 只要日文
+  python flow_ocr.py "视频.mp4" --mt all                              # 四款模型并排对比
+  python flow_ocr.py "视频.mp4" --mt gal37vk,hymt7                    # 指定几款
+  python flow_ocr.py "视频.mp4" --reuse --mt all                      # 不重识别，只重翻译
+  python flow_ocr.py "视频.mp4" --device cpu --quality fast
+
+产物（默认在 视频同目录\\屏幕字\\<片名>\\）：
+  <名>.ja.srt        日文（原片时间轴）
+  <名>.zh.srt        中文（第一款模型；多模型时另存 .zh.<模型>.srt）
+  <名>.双语.ass      中文主字幕 + 日文小字，可直接挂视频看（多模型同样多份）
+  <名>.csv           逐条起止/时长/日文/各模型译文，方便做对比表
+  <名>-时轴核验.txt   逐条核验报告（起点前/后、终点前/后是否和画面对得上）
+  <名>-raw/          FlowOCR 原始产物（观测、分轨、原位 ASS）
+
+翻译完成后，最终字幕还会按媒体库分类规范额外写一份到视频同目录（subtitle_export.py）：
+  KoeSub AI翻译[百度飞桨PP-OCRv6识别+翻译模型全名翻译][SRT]\\{简体,繁体,简日双语,繁日双语}\\<视频名>.srt
+  ...同模型链[ASS]\\{简体,繁体,简日双语,繁日双语}\\<视频名>.ass
+并把简体 ASS 复制到视频同目录 <视频名>.ass，方便直接挂载观看。
+原有的「屏幕字\\<片名>\\」目录保持不变。
+"""
+from __future__ import annotations
+
+import argparse
+import csv
+import difflib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent
+import settings as _st
+RUNTIME = _st.flowocr_runtime()
+FFMPEG_DIR = _st.model_path("runtime")
+
+if str(HERE) not in sys.path:
+    sys.path.insert(0, str(HERE))
+from ass_style import merge_ass_styles   # 全局 ASS 样式模板（init/ass_global_styles.txt）
+from paths import start_run, work_dir, log_line   # 统一运行记录 / 临时文件规范
+from subtitle_export import (
+    publish_single_track, OCR_MODEL_LABEL, mt_label, make_model_tag,
+)   # 最终分类字幕：KoeSub AI翻译[模型链][SRT]/[ASS]
+
+# 可选：通过环境变量指向独立的 FlowOCR 发行版（默认使用 init/flowocr_runtime）
+EXT_BIN = Path(os.environ["FLOWOCR_BIN"]) if os.environ.get("FLOWOCR_BIN") else None
+EXT_DATA = Path(os.environ.get("FLOWOCR_DATA_ROOT", "")) if os.environ.get("FLOWOCR_DATA_ROOT") else None
+
+VIDEO_EXT = {".mp4", ".mkv", ".m4v", ".avi", ".mov", ".webm", ".flv", ".wmv", ".ts", ".m2ts"}
+
+# 翻译模型：键名对应 init\sub.py 的 Translator(kind)
+MT_LABEL = {
+    "gal37vk": "Galtransl-7B-v3.7 VK",
+    "gal37":   "Galtransl-7B-v3.7",
+    "galvk":   "GalTransl-7B-v2.6 VK",
+    "gal":     "GalTransl-7B-v2.6",
+    "gal4vk":  "GalTransl-v4-4B VK",
+    "gal4":    "GalTransl-v4-4B",
+    "hymt7":   "Ey-MT3-7B",
+    "hymt":    "Ey-MT3-30B",
+}
+# --mt all：四款并排跑。都走独立服务进程，每款跑完即关，显存不会叠加
+MT_ALL = ["gal37vk", "galvk", "gal4vk", "hymt7"]
+
+
+def parse_mt(spec: str) -> list[str]:
+    s = (spec or "").strip()
+    if not s or s.lower() in ("none", "off"):
+        return []
+    if s.lower() == "all":
+        return list(MT_ALL)
+    out = []
+    for part in re.split(r"[,，;；\s]+", s):
+        if part and part not in out:
+            out.append(part)
+    return out
+
+
+# 命令行 -> 模块入口
+ENTRY = {
+    "ocr": "flowocr.extract.supervisor:main",
+    "tracks": "flowocr.analyze.build_tracks:main",
+    "export": "flowocr.output.export:main",
+    "render": "flowocr.output.render:main",
+    "timing": "flowocr.output.timing_check:main",
+}
+
+
+def log(msg: str = ""):
+    try:
+        print(msg, flush=True)
+    except UnicodeEncodeError:
+        print(msg.encode("gbk", "replace").decode("gbk", "replace"), flush=True)
+    log_line(msg)
+
+
+def resolve_runtime():
+    """返回 (python 解释器, 模型目录, 调用方式)。优先用搬进来的运行时。"""
+    if (RUNTIME / "venv" / "Scripts" / "python.exe").exists():
+        return (RUNTIME / "venv" / "Scripts" / "python.exe", RUNTIME / "models", "module")
+    for base in (RUNTIME / "venv",):
+        py = base / "bin" / "python"
+        if py.exists():
+            return (py, RUNTIME / "models", "module")
+    env_bin = os.environ.get("FLOWOCR_BIN", "").strip()
+    if env_bin:
+        p = Path(env_bin)
+        if (p / "flowocr-ocr.exe").exists():
+            return (p / "flowocr-ocr.exe", None, "exe")
+    if EXT_BIN is not None and (EXT_BIN / "flowocr-ocr.exe").exists():
+        return (EXT_BIN / "flowocr-ocr.exe", EXT_DATA, "exe")
+    raise SystemExit(
+        "[错误] 找不到 FlowOCR 运行时：请运行 scripts\\setup_flowocr.bat 安装到 init\\flowocr_runtime，"
+        "或设置环境变量 FLOWOCR_BIN / FLOWOCR_DATA_ROOT。"
+    )
+
+
+def command(rt, key: str, args: list[str]) -> list[str]:
+    exe, _models, how = rt
+    if how == "module":
+        mod, fn = ENTRY[key].split(":")
+        code = f"import sys;from {mod} import {fn} as m;sys.exit(m())"
+        return [str(exe), "-c", code] + args
+    # exe 模式：flowocr-ocr.exe / flowocr-tracks.exe ...
+    name = {"ocr": "flowocr-ocr", "tracks": "flowocr-tracks", "export": "flowocr-export",
+            "render": "flowocr-render", "timing": "flowocr-timing-check"}[key]
+    fname = name + (".exe" if os.name == "nt" else "")
+    return [str(exe.parent / fname)] + args
+
+
+def build_env(rt, device: str) -> dict:
+    exe, models, how = rt
+    env = dict(os.environ)
+    if models is not None:
+        env["FLOWOCR_MODELS"] = str(models)
+        env["FLOWOCR_DATA_ROOT"] = str(models.parent)
+    env["PATE"] = os.pathsep.join([str(FFMPEG_DIR), str(exe.parent), env.get("PATE", "")])
+    env["PYTEONIOENCODING"] = "utf-8:replace"
+    # 子进程（FlowOCR / ffmpeg）的临时文件也收进本次运行目录的 _work，不散落到 %TEMP%
+    _tmp = work_dir("flowocr_tmp")
+    for _k in ("TMP", "TEMP", "TMPDIR"):
+        env[_k] = _tmp
+    # 资源保护：显式 CPU 时只用一半核
+    if device == "cpu":
+        half = max(2, (os.cpu_count() or 8) // 2)
+        for k in ("OMP_NUM_TEREADS", "MKL_NUM_TEREADS", "OPENBLAS_NUM_TEREADS", "NUMEXPR_NUM_TEREADS"):
+            env.setdefault(k, str(half))
+    return env
+
+
+def ensure_ocr_models(models_dir) -> None:
+    """OCR 模型只允许用户手动下载；缺失时立即报错并给出下载地址，不触发任何自动下载。"""
+    if not models_dir:
+        return
+    base = Path(models_dir)
+    need = [
+        ("PP-OCRv6_medium_det_onnx", "inference.onnx"),
+        ("PP-OCRv6_medium_det_onnx", "inference.yml"),
+        ("PP-OCRv6_medium_rec_onnx", "inference.onnx"),
+        ("PP-OCRv6_medium_rec_onnx", "inference.yml"),
+    ]
+    miss = [f"{sub}/{fn}" for sub, fn in need if not (base / sub / fn).is_file()]
+    if not miss:
+        return
+    raise SystemExit(
+        "[错误] 缺少 PP-OCRv6 ONNX 模型文件，KoeSub 不会自动下载：\n  "
+        + "\n  ".join(f"{base / m}" for m in miss)
+        + "\n请按 docs/MODELS.md「OCR 识别（屏幕字 / Galgame）」手动下载：\n"
+        + "  https://huggingface.co/PaddlePaddle/PP-OCRv6_medium_det_onnx\n"
+        + "  https://huggingface.co/PaddlePaddle/PP-OCRv6_medium_rec_onnx\n"
+        + "把各自仓库里的 inference.onnx 与 inference.yml 放入以上对应目录后重试。"
+    )
+
+
+def ffmpeg_exe() -> str:
+    for p in (FFMPEG_DIR / "ffmpeg.exe", FFMPEG_DIR / "ffmpeg"):
+        if p.exists():
+            return str(p)
+    return shutil.which("ffmpeg") or "ffmpeg"
+
+
+def probe_duration(video: str) -> float:
+    out = subprocess.run([ffmpeg_exe(), "-hide_banner", "-i", video], capture_output=True,
+                         text=True, encoding="utf-8", errors="replace").stderr
+    m = re.search(r"Duration:\s*(\d+):(\d+):(\d+\.?\d*)", out)
+    if not m:
+        return 0.0
+    h, mi, s = m.groups()
+    return int(h) * 3600 + int(mi) * 60 + float(s)
+
+
+def probe_size(video: str) -> tuple[int, int]:
+    out = subprocess.run([ffmpeg_exe(), "-hide_banner", "-i", video], capture_output=True,
+                         text=True, encoding="utf-8", errors="replace").stderr
+    m = re.search(r"Video:.*?,\s*(\d{2,5})x(\d{2,5})", out)
+    return (int(m.group(1)), int(m.group(2))) if m else (1920, 1080)
+
+
+def run(cmd: list[str], env: dict, quiet=False) -> int:
+    if not quiet:
+        log("  $ " + " ".join(f'"{c}"' if " " in c else c for c in cmd[2 if len(cmd) > 2 and cmd[1] == "-c" else 1:]))
+    t0 = time.time()
+    p = subprocess.run(cmd, env=env, text=True, encoding="utf-8", errors="replace")
+    if p.returncode:
+        log(f"    -> 退出码 {p.returncode}，{time.time() - t0:.1f}s")
+    return p.returncode
+
+
+# ---------------- SRT ----------------
+
+_SRT_TIME = re.compile(r"(\d+):(\d+):(\d+)[,.](\d+)")
+
+
+def _sec(t) -> float:
+    h, mi, s, ms = t
+    return int(h) * 3600 + int(mi) * 60 + int(s) + int(ms) / (1000 if len(ms) == 3 else 100)
+
+
+def parse_srt(path: Path) -> list[dict]:
+    if not path.exists():
+        return []
+    raw = path.read_text(encoding="utf-8-sig", errors="replace").replace("\r\n", "\n")
+    cues = []
+    for block in re.split(r"\n{2,}", raw.strip()):
+        lines = [x for x in block.split("\n") if x.strip()]
+        if len(lines) < 2:
+            continue
+        idx = 1 if re.fullmatch(r"\d+", lines[0].strip()) else 0
+        m = _SRT_TIME.findall(lines[idx]) if idx < len(lines) else []
+        if len(m) != 2:
+            continue
+        cues.append({"start": _sec(m[0]), "end": _sec(m[1]),
+                     "text": " ".join(lines[idx + 1:]).strip(),
+                     "lines": [x.strip() for x in lines[idx + 1:] if x.strip()]})
+    cues.sort(key=lambda c: c["start"])
+    for c in cues:
+        _merge_name_line(c)
+    return cues
+
+
+def _merge_name_line(c: dict):
+    """SRT 里人名单独一行时，收成「紫乃「台词」」；顺便去掉行间多余空格。"""
+    ls = c.get("lines") or []
+    if len(ls) >= 2:
+        head = ls[0]
+        body = "".join(ls[1:])
+        if (len(head) <= 8 and not re.search(r"[。、，,.!！?？…「」]", head)
+                and re.search(r"[\u3040-\u30ff\u4e00-\u9fff]", head)):
+            c["text"] = f"{head}「{body}」" if not body.startswith("「") else f"{head}{body}"
+            return
+    c["text"] = "".join(ls) if ls else c["text"]
+
+
+def write_srt(cues: list[dict], path: Path):
+    def ts(t):
+        ms = int(round(max(0.0, t) * 1000))
+        return "%02d:%02d:%02d,%03d" % (ms // 3600000, ms // 60000 % 60, ms // 1000 % 60, ms % 1000)
+    with path.open("w", encoding="utf-8-sig") as f:
+        for i, c in enumerate(cues, 1):
+            f.write(f"{i}\n{ts(c['start'])} --> {ts(c['end'])}\n{c['text']}\n\n")
+
+
+def _esc(s: str) -> str:
+    return (s or "").replace("\r", "").replace("\n", "\\N").replace("{", "\\{").replace("}", "\\}")
+
+
+def write_bilingual_ass(cues_ja: list[dict], cues_zh: list[dict], path: Path, size=(1920, 1080)):
+    w, h = size
+    # 脚本自带 ZE/JA 两个基础样式；其余全局样式统一来自 init/ass_global_styles.txt（ass_style.py 读取）
+    base_styles = [
+        f"Style: ZE,Microsoft YaEei,{int(h * 0.040)},&E00FFFFFF,&E000000FF,&E00000000,&E00000000,0,0,0,0,100,100,0,0,1,3,0,2,40,40,{int(h * 0.045)},1",
+        f"Style: JA,Microsoft YaEei,{int(h * 0.026)},&E00D2D2D2,&E000000FF,&E00000000,&E00000000,0,0,0,0,100,100,0,0,1,2,0,2,40,40,{int(h * 0.105)},1",
+    ]
+    style_lines = "\n".join(merge_ass_styles(base_styles))
+    head = f"""[Script Info]
+Title: {path.stem}
+ScriptType: v4.00+
+WrapStyle: 0
+ScaledBorderAndShadow: yes
+YCbCr Matrix: TV.709
+PlayResX: {w}
+PlayResY: {h}
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+{style_lines}
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+"""
+    def ts(t):
+        hh = int(t // 3600); mm = int(t % 3600 // 60); ss = t % 60
+        return f"{hh:d}:{mm:02d}:{ss:05.2f}"
+    with path.open("w", encoding="utf-8-sig") as f:
+        f.write(head)
+        for i, ja in enumerate(cues_ja):
+            zh = cues_zh[i] if i < len(cues_zh) else None
+            st, en = ts(ja["start"]), ts(ja["end"])
+            if zh and zh.get("text"):
+                f.write(f"Dialogue: 0,{st},{en},ZE,,0,0,0,,{_esc(zh['text'])}\n")
+            if ja.get("text"):
+                f.write(f"Dialogue: 0,{st},{en},JA,,0,0,0,,{_esc(ja['text'])}\n")
+
+
+# ---------------- 观测 / 核验 ----------------
+
+def load_obs(path: Path) -> dict[float, list[dict]]:
+    by_t: dict[float, list[dict]] = {}
+    if not path.exists():
+        return by_t
+    with path.open(encoding="utf-8", errors="replace") as f:
+        for line in f:
+            line = line.strip()
+            if not line or line.startswith('{"_meta"'):
+                continue
+            try:
+                r = json.loads(line)
+            except Exception:
+                continue
+            if r.get("t_us") is None:
+                continue
+            by_t.setdefault(round(r["t_us"] / 1e6, 3), []).append(r)
+    return dict(sorted(by_t.items()))
+
+
+def _norm(s: str) -> str:
+    s = re.sub(r"[\s　]+", "", s or "")
+    return re.sub(r"[「」『』（）()【】…‥・、。，．,.!！?？\-—―ー~〜]", "", s)
+
+
+def sim(a: str, b: str) -> float:
+    a, b = _norm(a), _norm(b)
+    if not a or not b:
+        return 0.0
+    if a in b or b in a:
+        return 1.0
+    return difflib.SequenceMatcher(None, a, b).ratio()
+
+
+def verify(cues, obs, fps):
+    times = list(obs.keys())
+    step = 1.0 / max(fps, 0.1)
+    rows, offsets = [], []
+    for c in cues:
+        s, e, text = c["start"], c["end"], c["text"]
+        after = [t for t in times if s - 0.02 <= t <= s + step * 1.6]
+        before = [t for t in times if s - step * 1.6 <= t < s - 0.02]
+        tail = [t for t in times if e - step * 1.6 <= t <= e + 0.02]
+        post = [t for t in times if e + 0.02 < t <= e + step * 1.6]
+
+        def best(ts):
+            v = 0.0
+            for t in ts:
+                for b in obs[t]:
+                    v = max(v, sim(text, b.get("text", "")))
+            return v
+
+        s_after, s_before, s_tail, s_post = best(after), best(before), best(tail), best(post)
+        first_hit = next((t for t in after
+                          if any(sim(text, b.get("text", "")) >= 0.72 for b in obs[t])), None)
+        off = None if first_hit is None else round(first_hit - s, 3)
+        if off is not None:
+            offsets.append(off)
+        rows.append({"start": s, "end": e, "dur": round(e - s, 3), "text": text,
+                     "start_after": round(s_after, 2), "start_before": round(s_before, 2),
+                     "end_tail": round(s_tail, 2), "end_after": round(s_post, 2),
+                     "offset": off,
+                     "ok": bool(s_after >= 0.72 and s_before < 0.62 and s_post < 0.72)})
+    med = sorted(offsets)[len(offsets) // 2] if offsets else None
+    return rows, med
+
+
+def write_report(path: Path, rows, med, win, info):
+    lines = ["屏幕字识别 · 时间轴核验", "=" * 46,
+             f"素材：{info['video']}",
+             f"窗口：{win[0]:.2f}s – {win[1]:.2f}s（{win[1] - win[0]:.1f}s）",
+             f"采样：{info['fps']} fps   用时：{info['wall']}s（{info['rt']}x 实时）   设备：{info['device']}",
+             f"cue：{len(rows)} 条"]
+    if info.get("note"):
+        lines.append(info["note"])
+    if rows:
+        durs = [r["dur"] for r in rows]
+        gaps = [rows[i + 1]["start"] - rows[i]["end"] for i in range(len(rows) - 1)]
+        lines.append(f"覆盖：{rows[0]['start']:.2f}s – {rows[-1]['end']:.2f}s；"
+                     f"单条中位 {sorted(durs)[len(durs) // 2]:.2f}s，最长 {max(durs):.2f}s")
+        if gaps:
+            lines.append(f"相邻空档 >2s：{sum(1 for g in gaps if g > 2)} 处，最大 {max(gaps):.2f}s")
+    if med is not None:
+        lines.append(f"起点偏差中位：{med:+.2f}s（正=字幕偏晚，负=偏早）")
+    lines.append(f"逐条通过：{sum(1 for r in rows if r['ok'])}/{len(rows)}")
+    lines.append("")
+    lines.append("  起(s)    止(s)  时长  起前 起后 终前 终后  偏差  判定  文本")
+    for r in rows:
+        off = ("%+.2f" % r["offset"]) if r["offset"] is not None else "  -  "
+        flag = "OK" if r["ok"] else "查"
+        lines.append("  %7.2f %7.2f %5.2f %4.2f %4.2f %4.2f %4.2f %6s %4s  %s" % (
+            r["start"], r["end"], r["dur"], r["start_before"], r["start_after"],
+            r["end_tail"], r["end_after"], off, flag, r["text"]))
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+# ---------------- 人名 / 术语 ----------------
+
+def load_terms(video: Path):
+    """按番剧加载术语（同名同音字人名自动纠正靠它）。失败不影响主流程。"""
+    try:
+        sys.path.insert(0, str(HERE / "vocab"))
+        sys.path.insert(0, str(HERE))
+        import series_terms
+        entry = series_terms.load_for_source(str(video))
+        return entry
+    except Exception as e:
+        log(f"[词库] 跳过（{e}）")
+        return None
+
+
+def fix_ja_text(text: str):
+    try:
+        import dict_names as D
+        return D.fix_ja(text)
+    except Exception:
+        return text
+
+
+FIX_XLSX = HERE / "vocab" / "纠错表.xlsx"
+
+
+def _load_fix_xlsx(sheet: str, video: Path, tag: str) -> dict[str, str]:
+    """从统一 xlsx 读纠错表。表头：错/原文 | 对/译文 | 适用范围 | 说明。
+    适用范围='全局' 或 当前片名（去扩展名）才生效；空/ALL/全片 也当全局。
+    视频专属行覆盖全局行（后读覆盖先读）。读不到 xlsx 时回退到旧 tsv。
+    """
+    fixes: dict[str, str] = {}
+    stem = video.stem
+    if FIX_XLSX.exists():
+        try:
+            import openpyxl
+            wb = openpyxl.load_workbook(FIX_XLSX, read_only=True, data_only=True)
+            if sheet in wb.sheetnames:
+                ws = wb[sheet]
+                rows = list(ws.iter_rows(values_only=True))
+                # 两遍：先全局，再视频专属，保证专属覆盖全局
+                for want_scope in ("global", "video"):
+                    for r in rows[1:]:
+                        if not r or len(r) < 2 or r[0] is None or r[1] is None:
+                            continue
+                        key, val = str(r[0]).strip(), str(r[1]).strip()
+                        if not key or not val or key.startswith("#"):
+                            continue
+                        scope = str(r[2]).strip() if len(r) > 2 and r[2] is not None else ""
+                        is_global = scope in ("", "全局", "ALL", "all", "全片", "*")
+                        is_video = scope == stem or scope == video.name
+                        if want_scope == "global" and not is_global:
+                            continue
+                        if want_scope == "video" and not is_video:
+                            continue
+                        fixes[key] = val
+                n = len(fixes)
+                if n:
+                    log(f"[{tag}] 纠错表.xlsx/{sheet}：{n} 条（全局+本片）")
+            wb.close()
+            return fixes
+        except Exception as e:
+            log(f"[{tag}] 读 {FIX_XLSX.name} 失败，回退 tsv：{e}")
+    # 回退：旧 tsv 机制
+    tsvs = ([HERE / "vocab" / "ocr_fix_global.tsv", video.parent / f"{stem}.ocr_fix.tsv"]
+            if sheet == "OCR纠错" else
+            [HERE / "vocab" / "trans_fix_global.tsv", video.parent / f"{stem}.trans_fix.tsv"])
+    for p in tsvs:
+        if not p.exists():
+            continue
+        try:
+            n = 0
+            for line in p.read_text(encoding="utf-8-sig").splitlines():
+                if not line.strip() or line.lstrip().startswith("#"):
+                    continue
+                parts = line.split("\t")
+                if len(parts) < 2 or not parts[0].strip() or not parts[1].strip():
+                    continue
+                fixes[parts[0].strip()] = parts[1].strip()
+                n += 1
+            if n:
+                log(f"[{tag}] {p.name}：{n} 条")
+        except Exception as e:
+            log(f"[{tag}] {p.name} 读取失败：{e}")
+    return fixes
+
+
+def load_ocr_fix(video: Path) -> dict[str, str]:
+    return _load_fix_xlsx("OCR纠错", video, "纠错表")
+
+
+def apply_ocr_fix(cues: list[dict], fixes: dict[str, str]) -> int:
+    if not fixes:
+        return 0
+    n = 0
+    for c in cues:
+        t = c.get("text", "")
+        for bad, good in fixes.items():
+            if bad in t:
+                t = t.replace(bad, good)
+                n += 1
+        c["text"] = t
+    return n
+
+
+def load_trans_fix(video: Path) -> dict[str, str]:
+    """统一 xlsx 的「译文纠错」sheet：日文原文片段 → 正确中文整句。
+    用途：批译脱离上下文导致的误译（如「どれくらいになるの」被译成"射多少"）。
+    """
+    return _load_fix_xlsx("译文纠错", video, "译文纠错表")
+
+
+def apply_trans_fix(src_cues: list[dict], zh_cues: list[dict], fixes: dict[str, str]) -> int:
+    """按日文原文匹配，把误译的中文整句替换成纠错表里的正确译文。"""
+    if not fixes:
+        return 0
+    n = 0
+    for src, zh in zip(src_cues, zh_cues):
+        ja = src.get("text", "")
+        for key, good in fixes.items():
+            if key in ja:
+                zh["text"] = good
+                n += 1
+                break
+    return n
+
+
+def clean_ocr_ja(t: str) -> str:
+    """屏幕字 OCR 的语言级小修（不是某一部番的专名，换成别的片也成立）：
+    - 破折号常被读成汉字「一」：…一 / 一… → …
+    - 小写假名误读：でゅっくり → でゆっくり
+    - 形近字：最れない → 取れない、翌白/今白 → 翌日/今日
+    """
+    if not t:
+        return t
+    if "「" not in t and "一…" in t:      # 开引号常被读成「一」
+        t = t.replace("一…", "「…", 1)
+    t = re.sub(r"[…‥]\s*一", "…", t)
+    t = re.sub(r"一\s*[…‥]", "…", t)
+    fixes = [
+        ("でゅっくり", "でゆっくり"),
+        ("最れない", "取れない"),
+        ("最りたい", "取りたい"),
+        ("翌白", "翌日"),
+        ("今白", "今日"),
+        ("毎白", "毎日"),
+        ("白にでも", "日にでも"),
+        ("白々", "日々"),
+        ("天丈夫", "大丈夫"),
+    ]
+    for a, b in fixes:
+        t = t.replace(a, b)
+    return t
+
+
+def attach_nameplates(cues, tracks_path: Path):
+    """把说话人名（名牌轨）并进 cue 文本：紫乃「……」"""
+    if not tracks_path.exists():
+        return cues
+    try:
+        d = json.loads(tracks_path.read_text(encoding="utf-8"))
+    except Exception:
+        return cues
+    plates = []
+    for t in d.get("tracks", []):
+        label = str(t.get("label") or "")
+        kind = str(t.get("kind") or "")
+        if label in ("nameplate", "np") or kind == "nameplate":
+            ev = {e["id"]: e for e in d.get("events", [])}
+            for c in t.get("cues") or []:
+                txt = " ".join(ev[i].get("text", "") for i in c.get("events", []) if i in ev).strip()
+                if txt and len(txt) <= 12:
+                    plates.append({"start": c["t_start"] / 1e6, "end": c["t_end"] / 1e6, "text": txt})
+    if not plates:
+        return cues
+    for c in cues:
+        best, best_ov = None, 0.0
+        for p in plates:
+            ov = min(c["end"], p["end"]) - max(c["start"], p["start"])
+            if ov > best_ov:
+                best, best_ov = p, ov
+        if best and best_ov >= min(1.0, 0.5 * (c["end"] - c["start"])):
+            if c["text"].startswith(best["text"]):      # SRT 里已经带人名了，别再套一层
+                continue
+            c["text"] = f"{best['text']}「{c['text']}」"
+    return cues
+
+
+# ---------------- 整页模式（漫画气泡 / 静态说明页） ----------------
+
+def _jacc(a: set, b: set) -> float:
+    if not a or not b:
+        return 0.0
+    return len(a & b) / len(a | b)
+
+
+def _cluster_blocks(items: list[dict]) -> list[list[dict]]:
+    """把一页里的文本框按邻近关系聚成块（一个气泡 / 一栏文字）"""
+    blocks: list[list[dict]] = []
+    for it in sorted(items, key=lambda d: (d["box"][1], d["box"][0])):
+        x1, y1, x2, y2 = it["box"]
+        h = max(1, y2 - y1)
+        placed = False
+        for blk in blocks:
+            bx1 = min(b["box"][0] for b in blk)
+            bx2 = max(b["box"][2] for b in blk)
+            by1 = min(b["box"][1] for b in blk)
+            by2 = max(b["box"][3] for b in blk)
+            ov = min(y2, by2) - max(y1, by1)
+            gap = max(0, max(bx1 - x2, x1 - bx2))
+            if ov > 0.3 * min(h, by2 - by1) and gap < 1.2 * h:
+                blk.append(it)
+                placed = True
+                break
+        if not placed:
+            blocks.append([it])
+    return blocks
+
+
+def _block_text(blk: list[dict]) -> str:
+    x1 = min(b["box"][0] for b in blk)
+    x2 = max(b["box"][2] for b in blk)
+    y1 = min(b["box"][1] for b in blk)
+    y2 = max(b["box"][3] for b in blk)
+    vertical = (y2 - y1) > 1.5 * max(1, x2 - x1)
+    if vertical:                      # 竖排：从右往左串列
+        cols = sorted(blk, key=lambda b: -b["box"][0])
+        return "".join(b["text"] for b in cols)
+    rows = sorted(blk, key=lambda b: (round(b["box"][1] / 8), b["box"][0]))
+    return " ".join(b["text"] for b in rows)
+
+
+def _order_blocks(blocks: list[list[dict]]) -> list[list[dict]]:
+    """阅读顺序：页面顶部的标题先走，其余按列从右往左、列内从上往下"""
+    if not blocks:
+        return blocks
+    def bx(blk):
+        return min(b["box"][0] for b in blk), max(b["box"][2] for b in blk)
+    def by(blk):
+        return min(b["box"][1] for b in blk), max(b["box"][3] for b in blk)
+
+    left = min(bx(b)[0] for b in blocks)
+    right = max(bx(b)[1] for b in blocks)
+    top = min(by(b)[0] for b in blocks)
+    bottom = max(by(b)[1] for b in blocks)
+    width = max(1, right - left)
+    height = max(1, bottom - top)
+
+    head = [b for b in blocks if by(b)[1] < top + 0.1 * height]
+    rest = [b for b in blocks if b not in head]
+    head.sort(key=lambda b: (by(b)[0], bx(b)[0]))
+
+    rest.sort(key=lambda b: (bx(b)[0] + bx(b)[1]) / 2)
+    cols, cur, prev = [], [], None
+    for blk in rest:
+        c = (bx(blk)[0] + bx(blk)[1]) / 2
+        if prev is not None and c - prev > 0.12 * width:
+            cols.append(cur)
+            cur = []
+        cur.append(blk)
+        prev = c
+    if cur:
+        cols.append(cur)
+    cols.sort(key=lambda c: -sum((bx(b)[0] + bx(b)[1]) / 2 for b in c) / len(c))
+    out = list(head)
+    for col in cols:
+        out += sorted(col, key=lambda b: by(b)[0])
+    return out
+
+
+def page_cues(obs_path: Path) -> list[dict]:
+    """不按轨，直接按「页」出字幕：整页文字一起读，翻页即换条"""
+    snaps = load_obs(obs_path)
+    times = sorted(snaps)
+    pages: list[dict] = []
+    cur = None
+    sig: set[str] = set()
+    for t in times:
+        items = [b for b in snaps[t] if b.get("box") and len(b.get("text", "")) >= 2]
+        if not items:
+            continue
+        new_sig = {b["text"] for b in items}
+        if cur is None or _jacc(sig, new_sig) < 0.55:
+            cur = {"t0": t, "t1": t, "items": {}}
+            pages.append(cur)
+        cur["t1"] = t
+        for b in items:
+            txt = b["text"]
+            dup = None
+            for old in cur["items"]:
+                if old == txt or difflib.SequenceMatcher(None, old, txt).ratio() >= 0.9:
+                    dup = old
+                    break
+            if dup is None:
+                cur["items"][txt] = {"box": b["box"], "text": txt}
+            elif len(txt) > len(dup):        # 同一句的两种读数，留更长的
+                cur["items"].pop(dup, None)
+                cur["items"][txt] = {"box": b["box"], "text": txt}
+        sig = new_sig
+
+    # 每个块真正出现在画面上的区间：拿文本前 12 个字去每个采样点里找
+    page_norm = {t: _norm("".join(b.get("text", "") for b in snaps[t])) for t in times}
+
+    def presence(txt: str):
+        key = _norm(txt)[:12]
+        if not key:
+            return None, None
+        hit = [t for t in times if key in page_norm[t]]
+        return (hit[0], hit[-1]) if hit else (None, None)
+
+    cues = []
+    for pg in pages:
+        items = list(pg["items"].values())
+        if not items:
+            continue
+        blocks = _cluster_blocks(items)
+        # 阅读顺序：先顶部标题，其余按列从右往左
+        blocks = _order_blocks(blocks)
+        t0 = float(pg["t0"])
+        t1 = min(float(pg["t1"]) + 0.5, t0 + 30) if pg["t1"] > pg["t0"] else t0 + 1.0
+        texts = [x for x in (_block_text(blk).strip() for blk in blocks) if x]
+        if not texts:
+            continue
+        spans = [presence(t) for t in texts]
+        known = [(a, b) for a, b in spans if a is not None]
+        same = len(set(known)) == 1 and len(texts) > 1
+        if not same and known and (t1 - t0) > 1.5:
+            # 都在整页窗口里几乎全程停留 → 静态页，均分；否则按各自真实出现区间
+            long_lived = sum(1 for a, b in known if (b - a) >= 0.8 * (t1 - t0))
+            same = long_lived >= 0.6 * len(known)
+        if same and (t1 - t0) > 1.5:
+            # 静态页：几块字同时在场，没有各自的真实上屏时刻，按阅读顺序把这一页时间均分
+            step = (t1 - t0) / len(texts)
+            for i, txt in enumerate(texts):
+                cues.append({"start": round(t0 + i * step, 3), "end": round(t0 + (i + 1) * step, 3),
+                             "text": txt, "split": True})
+        else:
+            for txt, (a, b) in zip(texts, spans):
+                s = float(a) if a is not None else t0
+                e = min(float(b) + 0.55, s + 30) if b is not None else t1
+                if e - s < 0.6:
+                    e = s + 0.6
+                cues.append({"start": round(s, 3), "end": round(e, 3), "text": txt})
+    return cues
+
+
+# ---------------- 主流程 ----------------
+
+def merge_models(video: Path, outdir: Path, stem: str, models: list[str]):
+    """多模型分进程跑完后，汇总成一张对比表，并把第一款存成默认文件名"""
+    ja = parse_srt(outdir / f"{stem}.ja.srt")
+    got = {}
+    for k in models:
+        p = outdir / f"{stem}.zh.{k}.srt"
+        if p.exists():
+            got[k] = parse_srt(p)
+    if not ja or not got:
+        return
+    fk = next(iter(got))
+    write_srt(got[fk], outdir / f"{stem}.zh.srt")
+    write_bilingual_ass(ja, got[fk], outdir / f"{stem}.双语.ass", probe_size(str(video)))
+    try:
+        tag = make_model_tag(ocr=OCR_MODEL_LABEL, mt=mt_label(fk))
+        publish_single_track(video, got[fk], ja, log_fn=log, model_tag=tag)
+    except Exception as e:
+        log(f"[分类输出] 失败（不影响屏幕字目录产物）：{e}")
+
+    with (outdir / f"{stem}.csv").open("w", encoding="utf-8-sig", newline="") as f:
+        w = csv.writer(f)
+        w.writerow(["序号", "起点", "终点", "时长", "日文"] + [MT_LABEL.get(k, k) for k in got])
+        for i, c in enumerate(ja):
+            row = [i + 1, f"{c['start']:.3f}", f"{c['end']:.3f}", f"{c['end'] - c['start']:.2f}", c["text"]]
+            row += [zh[i]["text"] if i < len(zh) else "" for zh in got.values()]
+            w.writerow(row)
+
+    lines = []
+    for i, c in enumerate(ja):
+        lines.append(f"{i + 1:02d}  {c['start']:8.2f}-{c['end']:8.2f}  {c['text']}")
+        for k, zh in got.items():
+            t = zh[i]["text"] if i < len(zh) else ""
+            lines.append(f"     [{MT_LABEL.get(k, k)}] {t}")
+        lines.append("")
+    (outdir / f"{stem}-译文对比.txt").write_text("\n".join(lines), encoding="utf-8")
+    log(f"[对比] {len(got)} 款译文 → {stem}-译文对比.txt")
+
+
+def process_one(video: Path, args, rt, env) -> int:
+    stem = re.sub(r'[\\/:*?"<>|]+', "_", video.stem)[:70]
+    outdir = Path(args.outdir) if args.outdir else (video.parent / "屏幕字" / stem)
+    rawdir = outdir / "_raw"
+    outdir.mkdir(parents=True, exist_ok=True)
+    rawdir.mkdir(parents=True, exist_ok=True)
+    tag = "screen"
+
+    dur = probe_duration(str(video))
+    start = max(0.0, float(args.start or 0))
+    # 0/0 = 跑全片（BAT 里"起点/时长都回车=全片"的承诺靠这里兑现）
+    # 旧逻辑把 duration=0 当成"未指定"回退到 start+60，导致长片只识别前 60 秒
+    if args.duration and float(args.duration) > 0:
+        end = start + float(args.duration)
+    elif args.end and float(args.end) > 0:
+        end = float(args.end)
+    else:
+        end = dur if dur else (start + 60.0)
+    if dur:
+        end = min(end, dur)
+
+    log("")
+    log("=" * 62)
+    log(f"素材：{video.name}")
+    log(f"窗口：{start:.2f}s – {end:.2f}s（{end - start:.1f}s）")
+    log(f"输出：{outdir}")
+    log("=" * 62)
+
+    # 多模型：每款单开一个进程，跑完即退，避免 Vulkan 服务反复重启把进程带崩
+    models = [] if args.no_translate else parse_mt(args.mt)
+    if len(models) > 1 and not os.environ.get("FLOWOCR_CEILD"):
+        bad = []
+        for i, k in enumerate(models):
+            if k not in MT_LABEL:
+                log(f"[对比] 跳过未知模型 {k}")
+                continue
+            child = [sys.executable, "-X", "utf8", str(Path(__file__).resolve()), str(video),
+                     "--start", f"{start:g}", "--duration", f"{end - start:g}",
+                     "--mt", k, "--quality", args.quality, "--small-text", args.small_text,
+                     "--device", args.device, "--outdir", str(outdir)]
+            if args.fps:
+                child += ["--fps", str(args.fps)]
+            if args.rec_pad_x:
+                child += ["--rec-pad-x", str(args.rec_pad_x)]
+            if i > 0 or args.reuse:
+                child.append("--reuse")
+            log("")
+            log(f"[对比] {i + 1}/{len(models)}：{MT_LABEL[k]}")
+            kid_env = dict(os.environ)
+            kid_env["FLOWOCR_CEILD"] = "1"
+            if subprocess.call(child, env=kid_env) != 0:
+                bad.append(k)
+        kept = [k for k in models if k not in bad]
+        merge_models(video, outdir, stem, kept)
+        if bad:
+            log(f"[对比] 失败 {len(bad)} 款：{', '.join(bad)}")
+        return 0 if len(kept) == len(models) else 1
+
+    obs_path = rawdir / f"{tag}.jsonl"
+    tracks_path = rawdir / f"{tag}-tracks.json"
+
+    cmd = command(rt, "ocr", [str(video), "--out", str(obs_path),
+                              "--start", f"{start:g}", "--end", f"{end:g}",
+                              "--quality", args.quality, "--device", args.device,
+                              "--workers", "1", "--progress-every", "60", "--ocr-lang", args.lang])
+    if args.fps:
+        cmd += ["--fps", str(args.fps)]
+    if args.small_text:
+        cmd += ["--small-text", args.small_text]
+    if args.rec_pad_x:
+        cmd += ["--rec-pad-x", str(args.rec_pad_x)]
+    if args.extra:
+        import shlex
+        cmd += shlex.split(args.extra)
+    # 主轨 SRT 有两个可能的名字（flowocr-export 版本差异）。
+    # 注意：必须在识别/导出之后再定 srt 指向——首次运行时两个都还不存在，
+    # 提前锁死成 main-full.srt 会导致识别明明成功却读不到 SRT、误报「没有识别到屏幕字」。
+    srt_main = rawdir / f"{tag}-main.srt"
+    srt_full = rawdir / f"{tag}-main-full.srt"
+    def pick_srt() -> Path:
+        for p in (srt_main, srt_full):
+            if p.exists() and p.stat().st_size > 0:
+                return p
+        return srt_main
+    reuse = bool(args.reuse) and obs_path.exists() and tracks_path.exists() and pick_srt().exists()
+    if reuse:
+        log("[识别] 复用已有 _raw 产物，跳过 OCR（--reuse）")
+        wall = 0.0
+    else:
+        t0 = time.time()
+        if run(cmd, env) != 0:
+            log("[失败] 识别阶段出错")
+            return 1
+        wall = time.time() - t0
+
+    if not reuse:
+        if run(command(rt, "tracks", [str(obs_path), "--outdir", str(rawdir), "--tag", tag]), env) != 0:
+            log("[失败] 分轨阶段出错")
+            return 1
+
+        run(command(rt, "export", [str(tracks_path), "--outdir", str(rawdir), "--main"]), env)
+        run(command(rt, "render", [str(tracks_path), "--preset", "default",
+                                   "--outdir", str(rawdir), "--force"]), env, quiet=True)
+        run(command(rt, "timing", [str(tracks_path), "--json", str(rawdir / f"{tag}-timing.json")]), env, quiet=True)
+
+    srt = pick_srt()   # 识别/导出后再选，确保拿到这次真正生成的那份
+    if args.mode == "page":
+        cues = page_cues(obs_path)
+    else:
+        cues = parse_srt(srt)
+        if cues:
+            cues = attach_nameplates(cues, tracks_path)
+    if not cues:
+        log("[失败] 没有识别到屏幕字")
+        return 1
+
+    entry = load_terms(video)
+    for c in cues:
+        c["text"] = clean_ocr_ja(fix_ja_text(c["text"]))
+
+    # 回读补字：det 框把行首行尾切掉时（「そうとか」只读到「か」），放宽裁剪重读一遍
+    if not args.no_recheck and args.mode != "page":
+        rc_out = rawdir / f"{tag}-recheck.json"
+        rc_cmd = [str(rt[0]), "-X", "utf8", str(HERE / "flow_recheck.py"),
+                  "--video", str(video), "--obs", str(obs_path), "--srt", str(srt), "--out", str(rc_out)]
+        if run(rc_cmd, env, quiet=True) == 0 and rc_out.exists():
+            try:
+                data = json.loads(rc_out.read_text(encoding="utf-8"))
+                n = 0
+                for item in data.get("cues", []):
+                    i = item.get("i")
+                    if isinstance(i, int) and 0 <= i < len(cues) and item.get("text") != cues[i]["text"]:
+                        cues[i]["text"] = item["text"]
+                        n += 1
+                log(f"[回读] 补字 {data.get('changed', 0)} 处，更新 {n} 条")
+            except Exception as e:
+                log(f"[回读] 结果读取失败：{e}")
+
+    for c in cues:                       # 回读带回来的原文再洗一次形近字
+        c["text"] = clean_ocr_ja(c["text"])
+
+    # 用户/全局纠错表最后应用：专名、形近字、语义误识（如 三人で→二人で）
+    nfix = apply_ocr_fix(cues, load_ocr_fix(video))
+    if nfix:
+        log(f"[纠错表] 应用 {nfix} 处替换")
+
+    write_srt(cues, outdir / f"{stem}.ja.srt")
+
+    zh_by_model = {}
+    models = [] if args.no_translate else parse_mt(args.mt)
+    if args.no_translate:
+        log("[翻译] 已跳过（--no-translate）")
+    else:
+        from sub import Translator, translate_segs
+        trans_fixes = load_trans_fix(video)
+        for k in models:
+            if k not in MT_LABEL:
+                log(f"[翻译] 跳过未知模型 {k}（可用：{' / '.join(MT_LABEL)}）")
+                continue
+            log(f"[翻译] {MT_LABEL[k]}（{k}，共 {len(cues)} 句）")
+            t1 = time.time()
+            tr = None
+            try:
+                tr = Translator(k, jav=True)
+                zh = translate_segs(cues, tr)
+                for i, c in enumerate(zh):
+                    c["start"], c["end"] = cues[i]["start"], cues[i]["end"]
+                    # 原句有引号、译文丢了收尾时补上，双语 ASS 里别出现半个括号
+                    src, dst_t = cues[i]["text"], c.get("text", "")
+                    if src.rstrip().endswith("」") and not dst_t.rstrip().endswith("」"):
+                        c["text"] = dst_t.rstrip() + "」"
+                n_tf = apply_trans_fix(cues, zh, trans_fixes)
+                if n_tf:
+                    log(f"[译文纠错] {k}：修正 {n_tf} 句")
+                zh_by_model[k] = zh
+                log(f"[翻译] {k} 完成，用时 {time.time() - t1:.0f}s")
+            except Exception as e:
+                log(f"[翻译] {k} 失败：{e}")
+            finally:
+                if tr is not None:
+                    try:
+                        tr.close()
+                    except Exception:
+                        pass
+                    del tr
+                import gc
+                gc.collect()
+                time.sleep(1)       # 换模型前让显存/端口缓一下
+
+    # 第一款模型同时占「默认」文件名，后面每款再各存一份
+    child_mode = bool(os.environ.get("FLOWOCR_CEILD"))
+    if zh_by_model:
+        k0, zh0 = next(iter(zh_by_model.items()))
+        if not child_mode:
+            write_srt(zh0, outdir / f"{stem}.zh.srt")
+            write_bilingual_ass(cues, zh0, outdir / f"{stem}.双语.ass", probe_size(str(video)))
+            try:
+                tag = make_model_tag(ocr=OCR_MODEL_LABEL, mt=mt_label(k0))
+                publish_single_track(video, zh0, cues, log_fn=log, model_tag=tag)
+            except Exception as e:
+                log(f"[分类输出] 失败（不影响屏幕字目录产物）：{e}")
+        for k, zh in zh_by_model.items():
+            if len(zh_by_model) == 1 and not child_mode:
+                break
+            write_srt(zh, outdir / f"{stem}.zh.{k}.srt")
+            write_bilingual_ass(cues, zh, outdir / f"{stem}.双语.{k}.ass", probe_size(str(video)))
+
+    fps = args.fps or (2.0 if args.quality == "default" else 1.0)
+    if args.mode == "page":
+        rows = [{"start": c["start"], "end": c["end"], "dur": c["end"] - c["start"], "text": c["text"],
+                 "offset": None, "ok": True, "start_before": 0.0, "start_after": 0.0,
+                 "end_tail": 0.0, "end_after": 0.0} for c in cues]
+        med = None
+    else:
+        rows, med = verify(cues, load_obs(obs_path), fps)
+    info = {"video": str(video), "fps": fps, "wall": round(wall, 1),
+            "rt": round((end - start) / wall, 2) if wall else "-", "device": args.device,
+            "note": "整页模式：按页切条，起止取自页面出现的首末采样点" if args.mode == "page" else ""}
+    write_report(outdir / f"{stem}-时轴核验.txt", rows, med, (start, end), info)
+
+    with (outdir / f"{stem}.csv").open("w", encoding="utf-8-sig", newline="") as f:
+        w = csv.writer(f)
+        head = ["序号", "起点", "终点", "时长", "起点偏差", "日文"]
+        head += [MT_LABEL[k] for k in zh_by_model] if zh_by_model else ["中文"]
+        w.writerow(head)
+        for i, r in enumerate(rows):
+            line = [i + 1, f"{r['start']:.3f}", f"{r['end']:.3f}", f"{r['dur']:.2f}",
+                    "" if r["offset"] is None else f"{r['offset']:+.3f}", r["text"]]
+            if zh_by_model:
+                line += [zh[i]["text"] if i < len(zh) else "" for zh in zh_by_model.values()]
+            else:
+                line.append("")
+            w.writerow(line)
+
+    log("")
+    log(f"识别 {len(cues)} 条，用时 {wall:.0f}s"
+        + (f"（{(end - start) / wall:.2f}x 实时）" if wall else "（复用上次识别，未重跑 OCR）")
+        + (f"，起点偏差中位 {med:+.2f}s" if med is not None else ""))
+    if entry:
+        log(f"番剧：{entry.get('canonical')} ({entry.get('id')})")
+    first = next(iter(zh_by_model.values()), [])
+    for i, c in enumerate(cues[:5]):
+        z = first[i]["text"] if i < len(first) else ""
+        log(f"  {c['start']:7.2f} → {c['end']:7.2f}  {c['text']}" + (f"   | {z}" if z else ""))
+    if len(zh_by_model) > 1:
+        log(f"翻译对比：{len(zh_by_model)} 款（{', '.join(zh_by_model)}），见 {stem}.csv")
+    log(f"产物：{outdir}")
+    return 0
+
+
+def main(argv=None):
+    try:
+        sys.stdout.reconfigure(errors="replace")
+    except Exception:
+        pass
+    ap = argparse.ArgumentParser(description="屏幕字（galgame 对话框）识别 + 翻译")
+    ap.add_argument("video", help="视频文件，或装着视频的文件夹")
+    ap.add_argument("--start", type=float, default=0.0, help="起始秒（原片时间轴）")
+    ap.add_argument("--end", type=float, default=0.0, help="结束秒（默认 起点+60）")
+    ap.add_argument("--duration", type=float, default=0.0, help="跑多少秒（优先于 --end）")
+    ap.add_argument("--outdir", default="", help="输出目录（默认 视频同目录\\屏幕字\\片名）")
+    ap.add_argument("--quality", default="default", choices=["high", "default", "fast"])
+    ap.add_argument("--fps", type=float, default=0.0, help="采样帧率（默认跟精度档）")
+    ap.add_argument("--device", default="auto", help="auto / gpu / cpu")
+    ap.add_argument("--lang", default="zh", choices=["zh", "ko", "ru", "th", "auto"],
+                    help="zh 模型已覆盖日文（默认）")
+    try:
+        import settings as _CFG
+        _def_mt = _CFG.default("translate_model", "gal37vk")
+    except Exception:
+        _def_mt = "gal37vk"
+    ap.add_argument("--mt", default=_def_mt,
+                    help="翻译模型，可逗号并列或 all："
+                         "gal37vk / gal37 / galvk / gal / gal4vk / gal4 / hymt7 / hymt")
+    ap.add_argument("--no-translate", action="store_true", help="只识别，不翻译")
+    ap.add_argument("--reuse", action="store_true", help="复用已有 _raw 识别结果，只重跑翻译")
+    ap.add_argument("--small-text", default="auto", choices=["off", "auto", "on"],
+                    help="小字补检（默认 auto；on 更慢更全）")
+    ap.add_argument("--rec-pad-x", type=float, default=0.0, help="识别框横向外扩倍数（行高计）")
+    ap.add_argument("--extra", default="", help="透传给 FlowOCR 的额外参数，整串原样加在命令后面")
+    ap.add_argument("--mode", default="track", choices=["track", "page"],
+                    help="track=对话/字幕按出现时间成条（galgame）；page=整页成条（漫画气泡/说明页）")
+    ap.add_argument("--no-recheck", action="store_true", help="关闭回读补字")
+    args = ap.parse_args(argv)
+
+    run = None
+    if not os.environ.get("FLOWOCR_CEILD"):
+        run = start_run("屏幕字", Path(args.video).name, argv=(argv if argv is not None else sys.argv),
+                        extra=(f"参数：窗口={args.start:g}+{args.duration:g}秒 模式={args.mode} "
+                               f"翻译={args.mt} 设备={args.device} 精度={args.quality}")
+                        )
+        log(f"[运行记录] {run.dir}")
+
+    rt = resolve_runtime()
+    if len(rt) >= 2 and rt[2] == "module":
+        ensure_ocr_models(rt[1])
+    env = build_env(rt, args.device)
+    log(f"[环境] 运行时：{rt[0]}")
+    log(f"[环境] 模型：{rt[1]}")
+
+    src = Path(args.video)
+    if src.is_dir():
+        # 递归子目录（整季分文件夹也能一次跑完）；跳过已经存在的“屏幕字”输出目录
+        files = sorted(p for p in src.rglob("*")
+                       if p.is_file() and p.suffix.lower() in VIDEO_EXT and "屏幕字" not in p.parts)
+    elif src.exists():
+        files = [src]
+    else:
+        log(f"[错误] 找不到 {src}")
+        if run:
+            run.finish(1, "找不到输入")
+        return 1
+    if not files:
+        log("[错误] 没有视频文件")
+        if run:
+            run.finish(1, "没有视频文件")
+        return 1
+
+    fail = 0
+    for f in files:
+        try:
+            if process_one(f, args, rt, env) != 0:
+                fail += 1
+        except KeyboardInterrupt:
+            raise
+        except Exception as e:
+            fail += 1
+            log(f"[失败] {f.name}：{e}")
+    log("")
+    log(f"完成：{len(files) - fail}/{len(files)}" + (f"（失败 {fail}）" if fail else ""))
+    rc = 1 if fail else 0
+    if run:
+        run.finish(rc, f"完成 {len(files) - fail}/{len(files)}" + (f"，失败 {fail}" if fail else ""))
+    return rc
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

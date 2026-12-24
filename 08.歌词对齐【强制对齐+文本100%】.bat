@@ -1,0 +1,43 @@
+@echo off
+setlocal EnableExtensions
+cd /d "%~dp0"
+chcp 936 >nul
+title 歌词强制对齐
+REM 歌词对齐：已有歌词txt，强制对齐时间轴；不做ASR，不会补词。
+echo   歌词对齐：已有歌词txt，强制对齐时间轴；不做ASR，不会补词。
+set "BASE=%~dp0"
+set "INIT=%~dp0init"
+set "PY=%BASE%env\Scripts\python.exe"
+set "OUT=%BASE%字幕输出"
+set "PYTHONIOENCODING=gbk:replace"
+set "PYTHONUTF8=0"
+set "FAIL=0"
+if not exist "%PY%" goto NOPY
+if not exist "%INIT%\lyrics_align.py" goto NOINIT
+if not exist "%OUT%" md "%OUT%" >nul 2>&1
+set "MEDIA="
+if not "%~1"=="" set "MEDIA=%~1"
+if "%MEDIA%"=="" set /p "MEDIA=把视频/音频拖进来后回车: "
+for %%I in ("%MEDIA%") do set "MEDIA=%%~I"
+if exist "%MEDIA%" goto MEDIA_OK
+echo [ERROR] 文件不存在：%MEDIA%
+pause
+exit /b 1
+:MEDIA_OK
+set "LYR="
+if not "%~2"=="" set "LYR=%~2"
+if "%LYR%"=="" set /p "LYR=把歌词 txt 拖进来后回车: "
+for %%I in ("%LYR%") do set "LYR=%%~I"
+if exist "%LYR%" goto LYR_OK
+echo [ERROR] 歌词不存在：%LYR%
+pause
+exit /b 1
+:LYR_OK
+echo.
+echo   媒体：%MEDIA%
+echo   歌词：%LYR%
+echo.
+"%PY%" "%INIT%\lyrics_align.py" "%MEDIA%" "%LYR%" --sep --outdir "%OUT%"
+if errorlevel 1 (echo. & echo [失败] 往上翻报错) else (echo. & echo ==== 完成，字幕在：%OUT% ====)
+pause
+exit /b 0

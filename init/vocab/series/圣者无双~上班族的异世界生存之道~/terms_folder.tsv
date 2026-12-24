@@ -1,0 +1,5 @@
+# 统一术语表（同番/同文件夹跨集共享；可手工修改 zh，改完下一集生效）
+# ja	zh（可留空：仅统一识别写法）	bad_zh	bad_ja	type	note
+シュルール共和国				place	pending_place|asr
+聖シュルール共和国				place	pending_place|asr
+聖騎士	圣骑士		生死	name	auto_variant|auto_name
