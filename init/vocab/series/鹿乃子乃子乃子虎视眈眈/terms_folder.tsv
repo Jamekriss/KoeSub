@@ -1,0 +1,30 @@
+# 统一术语表（同番/同文件夹跨集共享；可手工修改 zh，改完下一集生效）
+# ja	zh（可留空：仅统一识别写法）	bad_zh	bad_ja	type	note
+鹿乃子のこ	鹿乃子乃子			name	bangumi
+のこたん	鹿乃子乃子			name	alias_of_鹿乃子のこ
+虎視虎子	虎视虎子			name	bangumi
+こしたん	虎视虎子	虎视炭		name	alias_of_虎視虎子|auto_fix|auto_post
+虎視餡子	虎视馅子			name	bangumi
+あんこ	虎视馅子			name	alias_of_虎視餡子
+こしあん	虎视馅子			name	alias_of_虎視餡子
+馬車芽めめ	马车芽芽芽	我姓马车芽		name	bangumi|参考异体名按 Bangumi 标准归一|ref_variant
+ばしゃめ	马车芽芽芽	马车芽我也,我姓马车芽,是叫马车芽,我是马车芽		name	alias_of_馬車芽めめ|参考异体名按 Bangumi 标准归一|ref_variant
+猫山田根子	猫山田根子			name	bangumi
+ねこちゃん	猫山田根子			name	alias_of_猫山田根子
+狸小路絹	狸小路绢			name	bangumi
+たぬき	狸小路绢			name	alias_of_狸小路絹
+燕谷千春	燕谷千春			name	bangumi
+つばめ	燕谷千春			name	alias_of_燕谷千春
+鵜飼先生	鹈饲老师			name	bangumi
+燕谷善治	燕谷善治			name	bangumi
+犬養ミツ	犬养三津			name	bangumi
+つっちー	小槌			name	bangumi
+師範代	师范代			name	bangumi
+熊取宗一郎	熊取宗一郎			name	bangumi
+サザエ	海螺			name	ref_name|ref:[Moozzi2] Shikanoko Nokonoko Koshitantan - 03 (BD 1920x1080 x265-10Bit Flac).ass
+鵜飼	鹈饲			name	ref_name|ref:[Moozzi2] Shikanoko Nokonoko Koshitantan - 03 (BD 1920x1080 x265-10Bit Flac).ass
+鹿乃子	鹿乃子			name	ref_name|ref:[Moozzi2] Shikanoko Nokonoko Koshitantan - 03 (BD 1920x1080 x265-10Bit Flac).ass
+こたん	乃子炭			name	ref_name|ref:[Moozzi2] Shikanoko Nokonoko Koshitantan - 03 (BD 1920x1080 x265-10Bit Flac).ass
+の子	乃子			name	ref_name|ref:[Moozzi2] Shikanoko Nokonoko Koshitantan - 03 (BD 1920x1080 x265-10Bit Flac).ass
+ステップ	步法			name	dict|ref:[Moozzi2] Shikanoko Nokonoko Koshitantan - 03 (BD 1920x1080 x265-10Bit Flac).ass
+カオス	卡奥斯			name	global_db|ref:[Moozzi2] Shikanoko Nokonoko Koshitantan - 03 (BD 1920x1080 x265-10Bit Flac).ass

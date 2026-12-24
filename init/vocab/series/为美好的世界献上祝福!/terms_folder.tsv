@@ -1,0 +1,11 @@
+# 统一术语表（同番/同文件夹跨集共享；可手工修改 zh，改完下一集生效）
+# ja	zh（可留空：仅统一识别写法）	bad_zh	bad_ja	type	note
+ライス	莱斯			name	global_db|asr
+フフン	芙芬		夫人	name	global_db|asr|auto_variant|auto_name
+日本	日本			place	common_place|asr
+魔王	魔王			name	auto_name
+キャベツ	卷心菜			name	auto_name
+学校の	学校			name	auto_mined|auto_post
+ダクネス	达克妮斯	叫达克妮,达克妮丝,士达克妮		name	参考异体名按 Bangumi 标准归一|ref_variant
+騎士	骑士			name	ref_name|ref:[VCB-Studio] Kono Subarashii Sekai ni Shukufuku wo! [03][Ma10p_1080p][x265_flac_aac].ass
+ジャイアント	洁安德			name	global_db|ref:[VCB-Studio] Kono Subarashii Sekai ni Shukufuku wo! [03][Ma10p_1080p][x265_flac_aac].ass

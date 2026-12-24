@@ -1,0 +1,41 @@
+{
+ "title": "药屋少女的呢喃",
+ "title_ja": "薬屋のひとりごと",
+ "year": 2023,
+ "episodes": 24,
+ "generated": "2026-12-04 11:15:12",
+ "elapsed": 0.7,
+ "counts": {
+  "terms": 73,
+  "characters": 73,
+  "bangumi": 46,
+  "wikipedia": 213,
+  "moegirl": 0
+ },
+ "sources": {
+  "bangumi": {
+   "id": 420628,
+   "name": "薬屋のひとりごと",
+   "name_cn": "药屋少女的呢喃",
+   "date": "2023-10-21",
+   "platform": "TV",
+   "url": "https://bgm.tv/subject/420628"
+  },
+  "wikipedia": [
+   {
+    "lang": "zh",
+    "title": "藥師少女的獨語",
+    "count": 76,
+    "url": "https://zh.wikipedia.org/wiki/%E8%97%A5%E5%B8%AB%E5%B0%91%E5%A5%B3%E7%9A%84%E7%8D%A8%E8%AA%9E"
+   },
+   {
+    "lang": "ja",
+    "title": "薬屋のひとりごと",
+    "count": 137,
+    "url": "https://ja.wikipedia.org/wiki/%E8%96%AC%E5%B1%8B%E3%81%AE%E3%81%B2%E3%81%A8%E3%82%8A%E3%81%94%E3%81%A8"
+   }
+  ],
+  "moegirl": null
+ },
+ "errors": []
+}

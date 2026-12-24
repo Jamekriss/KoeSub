@@ -1,0 +1,29 @@
+{
+  "_说明": "KoeSub 主配置文件（UTF-8）。改完保存，下次运行 BAT/命令行即生效；命令行显式参数优先于本文件。首次使用请先按 docs/MODELS.md 手动下载模型，本脚本不会自动下载任何模型。",
+  "_说明_模型": "translate_model 可填 init/sub.py 的 MT_MODELS 键名：gal37vk / gal37 / galvk / gal / gal4vk / gal4 / hymt7 / hymt / qwen3vl8bvk 等。",
+  "_说明_路径": "paths.mode 支持 auto（自动加载项目内 init/models 与 init/flowocr_runtime，默认）和 manual（手动加载已有模型目录）。manual 时填写 models_dir（init/models 的完整路径）与可选的 flowocr_runtime（init/flowocr_runtime 的完整路径）；两者也可用相对项目根的路径。",
+  "project": {
+    "name": "KoeSub"
+  },
+  "paths": {
+    "mode": "auto",
+    "models_dir": "",
+    "flowocr_runtime": ""
+  },
+  "defaults": {
+    "translate_model": "gal37vk",
+    "translate_preset": "11",
+    "asr_engine": "cohere",
+    "main_output_languages": "bi",
+    "batch_output_languages": "sbi",
+    "formats": "srt,ass",
+    "output_dir": "字幕输出",
+    "batch": 6,
+    "source_language": "ja"
+  },
+  "ocr": {
+    "engine": "flowocr",
+    "recognizer": "PaddlePaddle PP-OCRv6",
+    "wrap_chars": 30
+  }
+}

@@ -1,0 +1,10 @@
+# 统一术语表（同番/同文件夹跨集共享；可手工修改 zh，改完下一集生效）
+# ja	zh（可留空：仅统一识别写法）	bad_zh	bad_ja	type	note
+有馬かな	有马加奈	有马佳奈		name	参考异体名按 Bangumi 标准归一|ref_variant
+冠城	镝木			name	ref_name|ref:[繁體中文] 【我推的孩子】 ep 3 .ass
+トントン	豚豚			name	global_db|ref:[繁體中文] 【我推的孩子】 ep 3 .ass
+アクア	阿库亚 / 星野爱久爱海	有没有阿库亚表演时候的录,阿库亚将来或许会成为演员,看来阿库亚的角色是最后一,会启用阿库亚大概也有这方		name	参考异体名按 Bangumi 标准归一|ref_variant
+ロリ	萝莉			name	ref_name|ref:[DMG&LoliHouse] Oshi no Ko - 03 [WebRip 1080p HEVC-10bit AAC ASSx2].ass
+鏑木	镝木			name	ref_name|ref:[DMG&LoliHouse] Oshi no Ko - 03 [WebRip 1080p HEVC-10bit AAC ASSx2].ass
+かな	加奈			name	ref_name|ref:[DMG&LoliHouse] Oshi no Ko - 03 [WebRip 1080p HEVC-10bit AAC ASSx2].ass
+原作者の	原作者			name	ref_name|ref:[DMG&LoliHouse] Oshi no Ko - 03 [WebRip 1080p HEVC-10bit AAC ASSx2].ass

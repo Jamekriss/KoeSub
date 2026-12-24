@@ -1,0 +1,3 @@
+# KoeSub 开发依赖（可选）
+pytest>=8.0
+ruff>=0.6

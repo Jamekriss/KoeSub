@@ -1,0 +1,70 @@
+# Python / 构建产物
+__pycache__/
+*.py[cod]
+*.pyo
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+
+# 虚拟环境与大运行时（由 setup 脚本生成）
+env/
+env_cohere/
+init/flowocr_runtime/
+init/vendor_tf/
+
+# 模型权重（不随仓库分发；保留说明文件）
+init/models/*
+!init/models/README.md
+*.gguf
+*.safetensors
+*.ckpt
+*.onnx
+*.bin
+
+# 运行记录 / 输出 / 测试素材 / 历史归档
+运行记录/
+字幕输出/
+测试素材/
+歌词/
+archive/
+backups/
+tests/tmp_haas/
+Changes.txt
+AGENTS.txt
+
+# 大型中间数据（可由 corpus / vocab 构建脚本重建；运行时不需要）
+init/vocab/cache/
+init/vocab/out/pairs.jsonl
+init/vocab/out/pairs_s.jsonl
+init/vocab/out/pairs_t.jsonl
+data/corpus/*.sqlite
+init/vocab/out/*.jsonl
+
+# 音视频与字幕成品
+*.mp4
+*.mkv
+*.avi
+*.mov
+*.webm
+*.flv
+*.wmv
+*.ts
+*.m2ts
+*.wav
+*.flac
+*.mp3
+*.m4a
+*.aac
+*.srt
+*.ass
+*.ssa
+*.lrc
+*.vtt
+
+# 系统文件
+.DS_Store
+Thumbs.db
+desktop.ini
+# 备份文件
+*.bak
+*.bak_*

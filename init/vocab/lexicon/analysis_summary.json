@@ -1,0 +1,109 @@
+{
+  "files_total": 36629,
+  "files_ok": 15752,
+  "files_empty": 20877,
+  "files_error": 0,
+  "pairs_total": 2382092,
+  "files_by_domain": {
+    "hentai": 5693,
+    "normal": 30936
+  },
+  "files_by_group": {
+    "high_hentai": 490,
+    "high_normal": 7249,
+    "low_or_unknown": 8108,
+    "personal_high": 45,
+    "unknown": 20737
+  },
+  "files_by_group_domain": {
+    "hentai|high_hentai": 490,
+    "hentai|high_normal": 488,
+    "hentai|low_or_unknown": 719,
+    "hentai|personal_high": 11,
+    "hentai|unknown": 3985,
+    "normal|high_normal": 6761,
+    "normal|low_or_unknown": 7389,
+    "normal|personal_high": 34,
+    "normal|unknown": 16752
+  },
+  "pairs_by_domain": {
+    "hentai": 67779,
+    "normal": 2314313
+  },
+  "pairs_by_group": {
+    "high_hentai": 638,
+    "high_normal": 1069895,
+    "low_or_unknown": 284681,
+    "personal_high": 14174,
+    "unknown": 1012704
+  },
+  "pairs_by_group_domain": {
+    "hentai|high_hentai": 638,
+    "hentai|high_normal": 2240,
+    "normal|high_normal": 1067655,
+    "hentai|low_or_unknown": 29330,
+    "normal|low_or_unknown": 255351,
+    "hentai|personal_high": 1540,
+    "normal|personal_high": 12634,
+    "hentai|unknown": 34031,
+    "normal|unknown": 978673
+  },
+  "pairs_by_kind": {
+    "dialogue": 1481485,
+    "lyric": 900607
+  },
+  "files_by_ext": {
+    "ass": 31914,
+    "srt": 4715
+  },
+  "pairs_series_distinct": 408,
+  "files_with_pairs": 15752,
+  "zh_script": {
+    "s": 1541530,
+    "t": 840562
+  },
+  "dedup": {
+    "paired_files": 15752,
+    "unique_paired_files": 6003,
+    "duplicate_paired_files": 9749,
+    "raw_pairs": 2382092,
+    "unique_pairs": 1338079,
+    "duplicate_pairs": 1044013
+  },
+  "short_keys": 334400,
+  "curated_line_constants": 37,
+  "curated_conflicts": 9,
+  "global_direct_line": 14,
+  "domain_terms_hentai": 0,
+  "domain_terms_normal": 14,
+  "series_constants": 448,
+  "variable_phrases": 6000,
+  "asr_fixes": 249,
+  "thresholds": {
+    "min_total": 8,
+    "global": {
+      "ratio": 0.98,
+      "ns": 3,
+      "nf": 8,
+      "top_n": 8,
+      "high_share": 0.55,
+      "hentai_share_max": 0.85,
+      "normal_share_min": 0.05,
+      "lyric_share_max": 0.05
+    },
+    "domain": {
+      "share": 0.9,
+      "direct_ratio": 0.97,
+      "direct_nf": 6,
+      "direct_high": 0.5,
+      "prefer_ratio": 0.92
+    },
+    "series": {
+      "min_files": 2,
+      "ratio": 0.95,
+      "min_total": 5,
+      "top_n": 4
+    }
+  },
+  "sec": 42.8
+}
