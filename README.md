@@ -6,6 +6,16 @@ GitHub 项目地址：https://github.com/Jamekriss/KoeSub
 
 English README：README.en.md
 
+【下载地址】
+
+1. GitHub Releases（最新版）：https://github.com/Jamekriss/KoeSub/releases/latest
+
+2. 123云盘备份（推荐，下载更快）：https://1666926.share.123pan.cn/123pan/5rjA-nfzHh
+
+3. 城通网盘备份：https://url07.ctfile.com/s/86955d8ca883b33bd24c4070765afb17?p=ACGN
+
+4. 若 GitHub 下载失败，请使用第 2、3 条备份地址。
+
 【免责声明与使用条款】
 
 1. 本项目仅用于个人学习、技术研究、日语学习与字幕制作辅助，不提供任何影视资源、模型权重、破解能力或侵权内容。

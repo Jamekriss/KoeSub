@@ -6,6 +6,16 @@ Local-first Japanese anime subtitle pipeline: speech recognition (ASR) + on-scre
 
 Chinese README, default: README.md
 
+【Download】
+
+1. GitHub Releases (latest): https://github.com/Jamekriss/KoeSub/releases/latest
+
+2. 123pan mirror (faster in mainland China): https://1666926.share.123pan.cn/123pan/5rjA-nfzHh
+
+3. CTfile mirror: https://url07.ctfile.com/s/86955d8ca883b33bd24c4070765afb17?p=ACGN
+
+4. If GitHub download fails, use mirror 2 or 3.
+
 【Disclaimer and Terms of Use】
 
 1. This project is provided only for personal learning, technical research, Japanese study and subtitle production assistance. It does not provide or host any video content, model weights, piracy tools or infringing material.
