@@ -124,11 +124,11 @@ Edit the root 「config.json」:
 
 【5.1 Drag and drop】
 
-Drag 「E01.mp4」 onto 「16.正片-MOSS新引擎【日简双语】.bat」.
+Drag 「E01.mp4」 onto 「启动器\16.正片-MOSS新引擎【日简双语】.bat」.
 
 Or:
 
-	16.正片-MOSS新引擎【日简双语】.bat "videos\E01.mp4"
+	启动器\16.正片-MOSS新引擎【日简双语】.bat "videos\E01.mp4"
 
 Default: MOSS-Transcribe-Diarize-0.9B + Sakura-Galtransl-7B-v3.7 Vulkan + Simplified+Japanese output.
 
@@ -152,9 +152,9 @@ Mode 「6」 creates classified folders:
 
 【5.3 Folder batch + right-click】
 
-1. Run 「右键_选择模式.bat」 or 「scripts\install_right_click.ps1」.
+1. Run 「启动器\右键_选择模式.bat」 or 「scripts\install_right_click.ps1」.
 2. Right-click in a folder → KoeSub 生成字幕 → choose engine, language, format.
-3. Or drag a folder onto 「15.文件夹-右键批量【原目录+同名】.bat」.
+3. Or drag a folder onto 「启动器\15.文件夹-右键批量【原目录+同名】.bat」.
 
 【6. Main modes】
 

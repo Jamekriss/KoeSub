@@ -66,7 +66,7 @@ The repository bundles these functional style/glossary files, so new users get t
 	8. OCR lines over 30 characters wrapped with 「\N」.
 
 	ffmpeg -ss 00:00:00 -t 180 -i "input.mp4" -c copy "测试素材\clip_3min.mp4"
-	23.正片-Galgame【OCR+C2融合】.bat "测试素材\clip_3min.mp4"
+	启动器\23.正片-Galgame【OCR+C2融合】.bat "测试素材\clip_3min.mp4"
 
 【5. Contract checks】
 

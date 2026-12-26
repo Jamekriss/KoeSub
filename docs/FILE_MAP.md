@@ -15,42 +15,45 @@
 	7. 文件 / 目录：「requirements-cohere.txt」；说明：Cohere 2.0 隔离环境依赖
 	8. 文件 / 目录：「requirements-flowocr.txt」；说明：FlowOCR 隔离环境依赖
 	9. 文件 / 目录：「requirements-dev.txt」；说明：开发依赖（pytest/ruff，可选）
-	10. 文件 / 目录：「右键_选择模式.bat」；说明：资源管理器右键 / 拖拽入口：选识别引擎、语言、格式
-	11. 文件 / 目录：「docs/」；说明：使用、架构、开发、模型、测试、文件地图（中英文）
-	12. 文件 / 目录：「scripts/」；说明：环境安装、模型下载、检查脚本、右键注册
-	13. 文件 / 目录：「init/」；说明：全部 Python 源码、配置、提示词、空白词库模板与模型目录
+	10. 文件：「KoeSub.bat」；说明：根目录一键启动图形界面（调用 「启动器/KoeSub_GUI.py」）
+	11. 文件 / 目录：「启动器/」；说明：图形界面脚本与 28 个详细 BAT 入口集中存放，避免根目录堆满 BAT
+	12. 文件：「启动器/KoeSub_GUI.py」；说明：Tkinter 图形界面：选视频/文件夹、模式、引擎、输出格式、实时日志
+	13. 文件：「启动器/右键_选择模式.bat」；说明：资源管理器右键 / 拖拽入口：选识别引擎、语言、格式
+	14. 文件 / 目录：「docs/」；说明：使用、架构、开发、模型、测试、文件地图（中英文）
+	15. 文件 / 目录：「scripts/」；说明：环境安装、模型下载、检查脚本、右键注册
+	16. 文件 / 目录：「init/」；说明：全部 Python 源码、配置、提示词、空白词库模板与模型目录
 
-【25 个一键 BAT】
+【28 个一键 BAT（位于「启动器」）】
 
 	BAT 均为 GBK 编码 + CRLF，Windows 双击运行；接收视频/文件夹路径作为第一个参数。
 
-	1. BAT：「01.正片-日简双语【TW识别+GalTransl】.bat」；作用：旧版 TW（TransWithAI）识别 + GalTransl 翻译，日简双语
-	2. BAT：「01B.正片-二合一【TW精准+v3短句补漏】.bat」；作用：TW 精准轨 + Whisper v3 短句补漏
-	3. BAT：「02.正片-纯简体【TW识别+GalTransl】.bat」；作用：TW 识别，仅简体中文
-	4. BAT：「03.正片-纯繁体【TW识别+GalTransl】.bat」；作用：TW 识别，仅繁体中文
-	5. BAT：「04.正片-自选输出【TW识别+GalTransl】.bat」；作用：TW 识别，交互选择输出语言/格式
-	6. BAT：「05.正片-快速不分离【large-v3 直识】.bat」；作用：跳过人声分离，Whisper large-v3 直接识别
-	7. BAT：「06.音乐-OPED【滑窗识别+歌词吸附】.bat」；作用：OP/ED/歌曲：滑窗识别、歌词时间轴吸附
-	8. BAT：「06B.音乐-TW识别【TransWithAI源+我们拆句】.bat」；作用：音乐用 TW 识别，内部拆句
-	9. BAT：「07.整文件夹-批量【并行分离+串行识别】.bat」；作用：文件夹批量：并行人声分离、串行识别翻译
-	10. BAT：「08.歌词对齐【强制对齐+文本100%】.bat」；作用：已有日语歌词文本，用强制对齐生成时间轴
-	11. BAT：「09.字幕回填【tsv回填成srt】.bat」；作用：将人工修改的 TSV 回填成 SRT
-	12. BAT：「10.翻译-HyMT3【30B+纯CPU】.bat」；作用：Hy-MT3 30B 纯 CPU 翻译（无独显可用）
-	13. BAT：「11.菜单版-自选引擎【full.py】.bat」；作用：旧版交互菜单，调用 「full.py」
-	14. BAT：「12.旧版-字幕生成【sub.py】.bat」；作用：旧版入口，调用 「sub.py」
-	15. BAT：「13.旧版-流水线向导【wizard.py】.bat」；作用：旧版交互向导
-	16. BAT：「14.旧版-歌曲字幕【song.py】.bat」；作用：旧版歌曲字幕流程
-	17. BAT：「15.文件夹-右键批量【原目录+同名】.bat」；作用：文件夹批量 + 右键菜单，按语言/格式输出，支持分类目录
-	18. BAT：「16.正片-MOSS新引擎【日简双语】.bat」；作用：【默认推荐】：MOSS 识别 + Sakura 翻译，日简双语
-	19. BAT：「17.屏幕字-galgame【OCR+翻译】.bat」；作用：FlowOCR 屏幕字 OCR + 翻译
-	20. BAT：「18.对比预览视频【可选参考+打码】.bat」；作用：生成字幕对比预览视频（可叠加参考字幕/打码）
-	21. BAT：「19.正片-Cohere2.0【高速识别+翻译】.bat」；作用：Cohere 2.0 识别 + 翻译
-	22. BAT：「20.正片-Cohere2.0极速草稿【跳过BS与共识】.bat」；作用：C2 极速草稿：跳过 BS 分离与共识
-	23. BAT：「21.正片-MOSS极速草稿【跳过BS补漏与共识】.bat」；作用：MOSS 极速草稿
-	24. BAT：「22.正片-Galgame【OCR+MOSS融合】.bat」；作用：OCR + MOSS 【融合】（自动取更全文本）
-	25. BAT：「23.正片-Galgame【OCR+C2融合】.bat」；作用：OCR + C2 【融合】
-	26. BAT：「24.正片-Galgame【OCR+MOSS双轨对比】.bat」；作用：OCR + MOSS 【双轨】：「Default」=语音，「Default1」=OCR
-	27. BAT：「25.正片-Galgame【OCR+C2双轨对比】.bat」；作用：OCR + C2 【双轨】
+	1. BAT：「启动器\01.正片-日简双语【TW识别+GalTransl】.bat」；作用：旧版 TW（TransWithAI）识别 + GalTransl 翻译，日简双语
+	2. BAT：「启动器\01B.正片-二合一【TW精准+v3短句补漏】.bat」；作用：TW 精准轨 + Whisper v3 短句补漏
+	3. BAT：「启动器\02.正片-纯简体【TW识别+GalTransl】.bat」；作用：TW 识别，仅简体中文
+	4. BAT：「启动器\03.正片-纯繁体【TW识别+GalTransl】.bat」；作用：TW 识别，仅繁体中文
+	5. BAT：「启动器\04.正片-自选输出【TW识别+GalTransl】.bat」；作用：TW 识别，交互选择输出语言/格式
+	6. BAT：「启动器\05.正片-快速不分离【large-v3 直识】.bat」；作用：跳过人声分离，Whisper large-v3 直接识别
+	7. BAT：「启动器\06.音乐-OPED【滑窗识别+歌词吸附】.bat」；作用：OP/ED/歌曲：滑窗识别、歌词时间轴吸附
+	8. BAT：「启动器\06B.音乐-TW识别【TransWithAI源+我们拆句】.bat」；作用：音乐用 TW 识别，内部拆句
+	9. BAT：「启动器\07.整文件夹-批量【并行分离+串行识别】.bat」；作用：文件夹批量：并行人声分离、串行识别翻译
+	10. BAT：「启动器\08.歌词对齐【强制对齐+文本100%】.bat」；作用：已有日语歌词文本，用强制对齐生成时间轴
+	11. BAT：「启动器\09.字幕回填【tsv回填成srt】.bat」；作用：将人工修改的 TSV 回填成 SRT
+	12. BAT：「启动器\10.翻译-HyMT3【30B+纯CPU】.bat」；作用：Hy-MT3 30B 纯 CPU 翻译（无独显可用）
+	13. BAT：「启动器\11.菜单版-自选引擎【full.py】.bat」；作用：旧版交互菜单，调用 「full.py」
+	14. BAT：「启动器\12.旧版-字幕生成【sub.py】.bat」；作用：旧版入口，调用 「sub.py」
+	15. BAT：「启动器\13.旧版-流水线向导【wizard.py】.bat」；作用：旧版交互向导
+	16. BAT：「启动器\14.旧版-歌曲字幕【song.py】.bat」；作用：旧版歌曲字幕流程
+	17. BAT：「启动器\15.文件夹-右键批量【原目录+同名】.bat」；作用：文件夹批量 + 右键菜单，按语言/格式输出，支持分类目录
+	18. BAT：「启动器\16.正片-MOSS新引擎【日简双语】.bat」；作用：【默认推荐】：MOSS 识别 + Sakura 翻译，日简双语
+	19. BAT：「启动器\17.屏幕字-galgame【OCR+翻译】.bat」；作用：FlowOCR 屏幕字 OCR + 翻译
+	20. BAT：「启动器\18.对比预览视频【可选参考+打码】.bat」；作用：生成字幕对比预览视频（可叠加参考字幕/打码）
+	21. BAT：「启动器\19.正片-Cohere2.0【高速识别+翻译】.bat」；作用：Cohere 2.0 识别 + 翻译
+	22. BAT：「启动器\20.正片-Cohere2.0极速草稿【跳过BS与共识】.bat」；作用：C2 极速草稿：跳过 BS 分离与共识
+	23. BAT：「启动器\21.正片-MOSS极速草稿【跳过BS补漏与共识】.bat」；作用：MOSS 极速草稿
+	24. BAT：「启动器\22.正片-Galgame【OCR+MOSS融合】.bat」；作用：OCR + MOSS 【融合】（自动取更全文本）
+	25. BAT：「启动器\23.正片-Galgame【OCR+C2融合】.bat」；作用：OCR + C2 【融合】
+	26. BAT：「启动器\24.正片-Galgame【OCR+MOSS双轨对比】.bat」；作用：OCR + MOSS 【双轨】：「Default」=语音，「Default1」=OCR
+	27. BAT：「启动器\25.正片-Galgame【OCR+C2双轨对比】.bat」；作用：OCR + C2 【双轨】
 
 【2. 「scripts/」】
 
@@ -171,7 +174,7 @@
 	2. 想改什么：输出目录名/语言分类；改哪里：「init/subtitle_export.py」（「PROJECT_NAME」、「category_paths」）
 	3. 想改什么：OCR 行宽/样式；改哪里：「init/galgame_combo.py」（「--linebreak」）、「init/ass_global_styles.txt」
 	4. 想改什么：识别流程/救援/共识；改哪里：「init/full_moss.py」、「init/consensus_asr.py」、「init/blind_gap_rescue.py」
-	5. 想改什么：右键菜单/批量；改哪里：「右键_选择模式.bat」、「init/batch_queue.py」
+	5. 想改什么：右键菜单/批量；改哪里：「启动器\右键_选择模式.bat」、「init/batch_queue.py」
 	6. 想改什么：安装/模型说明；改哪里：「scripts/setup_env.*」、「scripts/check_models.py」、「docs/MODELS.md」
 	7. 想改什么：默认模型/输出设置；改哪里：根目录 「config.json」（由 「init/settings.py」 读取）
 	8. 想改什么：文档；改哪里：「README.md」、「docs/*.md」

@@ -4,7 +4,7 @@
 # 卸载：scripts\uninstall_right_click.ps1
 $ErrorActionPreference = "Stop"
 $Root = Split-Path -Parent $PSScriptRoot
-$Bat = Join-Path $Root "右键_选择模式.bat"
+$Bat = Join-Path $Root "启动器\右键_选择模式.bat"
 if (-not (Test-Path -LiteralPath $Bat)) { throw "找不到入口：$Bat" }
 
 $Key = "HKCU:\Software\Classes\Directory\Background\shell\KoeSub"

@@ -1,12 +1,12 @@
 @echo off
 setlocal EnableExtensions
-cd /d "%~dp0"
+cd /d "%~dp0.."
 chcp 936 >nul
 title 菜单版 自选引擎
 REM 菜单：可选TW/v3、语言、格式；自定义里可加 --recall v3 做二合一。
 echo   菜单：可选TW/v3、语言、格式；自定义里可加 --recall v3 做二合一。
-set "BASE=%~dp0"
-set "INIT=%~dp0init"
+set "BASE=%~dp0.."
+set "INIT=%~dp0..\init"
 set "PY=%BASE%env\Scripts\python.exe"
 set "OUT=%BASE%字幕输出"
 set "PYTHONIOENCODING=gbk:replace"

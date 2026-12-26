@@ -134,11 +134,11 @@
 
 把 「E01.mp4」 拖到下面这个 BAT 上松开：
 
-	16.正片-MOSS新引擎【日简双语】.bat
+	启动器\16.正片-MOSS新引擎【日简双语】.bat
 
 命令行等价：
 
-	16.正片-MOSS新引擎【日简双语】.bat "videos\E01.mp4"
+	启动器\16.正片-MOSS新引擎【日简双语】.bat "videos\E01.mp4"
 
 默认行为：
 
@@ -166,11 +166,11 @@
 
 【5.3 文件夹批量 + 右键】
 
-1. 双击 「右键_选择模式.bat」（或运行 「scripts\install_right_click.ps1」 注册右键）。
+1. 双击 「启动器\右键_选择模式.bat」（或运行 「scripts\install_right_click.ps1」 注册右键）。
 2. 在任意文件夹空白处右键 → KoeSub 生成字幕 → 选识别引擎、语言、格式。
-3. 程序会调用 「15.文件夹-右键批量【原目录+同名】.bat」 处理该文件夹下所有视频。
+3. 程序会调用 「启动器\15.文件夹-右键批量【原目录+同名】.bat」 处理该文件夹下所有视频。
 
-也可以直接拖动文件夹到 「15.文件夹-右键批量【原目录+同名】.bat」。
+也可以直接拖动文件夹到 「启动器\15.文件夹-右键批量【原目录+同名】.bat」。
 
 【6. 主要模式与 BAT 对照】
 
@@ -406,7 +406,7 @@ OCR 只负责提取文字；样式由 「init\ass_global_styles.txt」 或 FlowO
 这是有意设计：单选（简日/繁日/简体/繁体/纯日文）时 flat 输出到视频同目录，避免一个视频旁出现很多文件夹；只有选「全部语言」（编号 6）才按 「语言/视频名.ext」 建分类目录并复制视频旁简体 ASS。
 
 【Q7：右键菜单来自哪里？】
-「右键_选择模式.bat」 是交互入口；也可用 「scripts\install_right_click.ps1」 注册资源管理器右键。卸载运行 「scripts\uninstall_right_click.ps1」。
+「启动器\右键_选择模式.bat」 是交互入口；也可用 「scripts\install_right_click.ps1」 注册资源管理器右键。卸载运行 「scripts\uninstall_right_click.ps1」。
 
 【Q8：翻译模型能商用吗？】
 不能。Sakura / GalTransl 系列是 CC BY-NC-SA 4.0；商业使用请换 Hy-MT3（Apache-2.0）并确认模型卡。

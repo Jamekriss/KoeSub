@@ -1,14 +1,38 @@
-KoeSub
+<div align="center">
 
-GitHub project: https://github.com/Jamekriss/KoeSub
+# KoeSub
 
-Local-first Japanese anime subtitle pipeline: speech recognition (ASR) + on-screen OCR + local LLM translation + lyric alignment + bilingual subtitle export. Fully offline: no video upload, no cloud API; one-click Windows BAT files and Explorer right-click menu.
+**The most complete local speech-subtitle + hard-subtitle OCR studio for anime**
 
-Chinese README, default: README.md
+MOSS / Cohere speech recognition · PP-OCRv6 hard-subtitle & on-screen OCR · local LLM Japanese translation · one-click SRT / ASS export · fully offline
 
-【Download】
+[![Release](https://img.shields.io/github/v/release/Jamekriss/KoeSub?style=flat-square&label=Release&color=2ea44f)](https://github.com/Jamekriss/KoeSub/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/Jamekriss/KoeSub/total?style=flat-square&label=Downloads&color=2ea44f)](https://github.com/Jamekriss/KoeSub/releases)
+[![Stars](https://img.shields.io/github/stars/Jamekriss/KoeSub?style=flat-square&label=Stars&color=ffb400)](https://github.com/Jamekriss/KoeSub/stargazers)
+[![License](https://img.shields.io/github/license/Jamekriss/KoeSub?style=flat-square&label=License&color=2ea44f)](LICENSE)
+[![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11-0078D4?style=flat-square&logo=windows&logoColor=white)](#download)
+[![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?style=flat-square&logo=python&logoColor=white)](docs/USAGE.en.md)
+![Offline](https://img.shields.io/badge/Offline-Local%20AI-6f42c1?style=flat-square)
+
+[English](README.en.md) | [简体中文](README.md) · [GUI Quick Start](#gui-quick-start) · [Download](#download) · [GitHub](https://github.com/Jamekriss/KoeSub)
+
+</div>
+
+## GUI Quick Start
+
+1. Download and extract the latest `KoeSub-v*.zip`; place models as described in `docs/USAGE.en.md` (no models are bundled and nothing is downloaded automatically).
+
+2. Double-click `KoeSub.bat` in the root folder to open the GUI: pick a video or folder → choose a mode (speech recognition + translation / OCR-only hard-subtitle extraction / Galgame OCR + ASR fusion) → choose engine and output format → click Start.
+
+3. The original 28 BAT files now live together in the `启动器\` subfolder for advanced users; install the Explorer right-click menu from the GUI or run `scripts\install_right_click.ps1` (entry: `启动器\右键_选择模式.bat`).
+
+4. The GUI shows live logs, supports stopping a task and opening the output folder without keeping a terminal window around.
+
+## Download
 
 1. GitHub Releases (latest): https://github.com/Jamekriss/KoeSub/releases/latest
+
+Keywords: subtitle generator, speech to text, speech recognition, ASR, hardcoded subtitle extractor, hardsub OCR, anime subtitles, Japanese translation, offline translation, local AI, Galgame OCR, visual novel translator, MOSS, Cohere, Whisper alternative, SRT, ASS, batch subtitles, Windows subtitle tool.
 
 【Disclaimer and Terms of Use】
 
@@ -72,7 +96,7 @@ Chinese documentation: docs/USAGE.md, docs/ARCHITECTURE.md, docs/DEVELOPMENT.md,
 
 7. Classified output: folder names include project name, recognition model, translation model and format, for example KoeSub AI翻译[MOSS-Transcribe-Diarize-0.9B识别+Sakura-Galtransl-7B-v3.7-VK翻译][SRT].
 
-8. Windows friendly: 28 Chinese BAT scripts; right-click menu selects engine (including MOSS fast translation and OCR-only), song handling (off by default), language, format, forced rerun and comparison preview; append 0 to an option (such as 70) to accept defaults for all following options.
+8. Windows friendly: one-click `KoeSub.bat` GUI in the root folder, with the 28 detailed BAT presets neatly grouped under `启动器\`; GUI and right-click menu select engine (including MOSS fast translation and OCR-only), song handling (off by default), language, format, forced rerun and comparison preview; append 0 to an option (such as 70) to accept defaults for all following options.
 
 9. Reproducible evaluation: CER calculation, conflict checks, QA reports and preview video scripts.
 
@@ -242,35 +266,35 @@ Path modes.
 
 【Step 7: Generate the first subtitle】
 
-1. Easiest: drag the video onto 16.正片-MOSS新引擎【日简双语】.bat.
+1. Easiest: drag the video onto 启动器\16.正片-MOSS新引擎【日简双语】.bat.
 
 2. Command line:
 
-16.正片-MOSS新引擎【日简双语】.bat "videos\E01.mp4"
+启动器\16.正片-MOSS新引擎【日简双语】.bat "videos\E01.mp4"
 
-3. Batch folder: drag a folder onto 15.文件夹-右键批量【原目录+同名】.bat, or right-click in the folder and choose KoeSub 生成字幕.
+3. Batch folder: drag a folder onto 启动器\15.文件夹-右键批量【原目录+同名】.bat, or right-click in the folder and choose KoeSub 生成字幕.
 
 【Common BAT scripts】
 
-1. 16.正片-MOSS新引擎【日简双语】.bat: MOSS ASR plus Sakura translation, recommended for main episodes.
+1. 启动器\16.正片-MOSS新引擎【日简双语】.bat: MOSS ASR plus Sakura translation, recommended for main episodes.
 
-2. 19.正片-Cohere2.0【高速识别+翻译】.bat: Cohere 2.0 with optional second opinion, faster.
+2. 启动器\19.正片-Cohere2.0【高速识别+翻译】.bat: Cohere 2.0 with optional second opinion, faster.
 
 3. 20 and 21: fast drafts that skip BGM separation and consensus.
 
-4. 17.屏幕字-galgame【OCR+翻译】.bat: screen OCR and translation only.
+4. 启动器\17.屏幕字-galgame【OCR+翻译】.bat: screen OCR and translation only.
 
 5. 22 and 23: OCR + MOSS or C2 fusion, automatically taking the more complete text.
 
 6. 24 and 25: OCR + MOSS or C2 dual-track, kept separate for comparison, no merging.
 
-7. 15.文件夹-右键批量【原目录+同名】.bat: folder batch and right-click menu.
+7. 启动器\15.文件夹-右键批量【原目录+同名】.bat: folder batch and right-click menu.
 
-8. 06.音乐-OPED【滑窗识别+歌词吸附】.bat: OP and ED lyrics.
+8. 启动器\06.音乐-OPED【滑窗识别+歌词吸附】.bat: OP and ED lyrics.
 
-9. 08.歌词对齐【强制对齐+文本100%】.bat: Qwen3-ForcedAligner forced alignment.
+9. 启动器\08.歌词对齐【强制对齐+文本100%】.bat: Qwen3-ForcedAligner forced alignment.
 
-10. 10.翻译-HyMT3【30B+纯CPU】.bat: large CPU translation when no GPU is available.
+10. 启动器\10.翻译-HyMT3【30B+纯CPU】.bat: large CPU translation when no GPU is available.
 
 11. Full descriptions of all 28 BAT scripts: docs/FILE_MAP.en.md.
 

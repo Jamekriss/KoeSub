@@ -86,7 +86,7 @@
 	ffmpeg -ss 00:00:00 -t 180 -i "input.mp4" -c copy "测试素材\clip_3min.mp4"
 
 	# OCR + C2 融合
-	23.正片-Galgame【OCR+C2融合】.bat "测试素材\clip_3min.mp4"
+	启动器\23.正片-Galgame【OCR+C2融合】.bat "测试素材\clip_3min.mp4"
 
 	# 查看输出
 	Get-ChildItem "测试素材" -Recurse | Where-Object { $_.Name -match "clip_3min" }
