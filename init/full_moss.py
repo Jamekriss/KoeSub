@@ -1122,9 +1122,13 @@ def main():
         _moss_orig = None
         if _cohere_backend:
             _co_env = os.path.join(BASE, "env_cohere", "Scripts", "python.exe")
+            if not os.path.exists(_co_env):
+                _alt = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(sys.executable))), "env_cohere", "Scripts", "python.exe")
+                if os.path.exists(_alt):
+                    _co_env = _alt
             _co_py = os.path.join(INIT, "cohere_asr.py")
             if not os.path.exists(_co_env):
-                raise RuntimeError("找不到 Cohere 隔离环境：%s" % _co_env)
+                raise RuntimeError("找不到 Cohere 隔离环境：%s；请先运行 scripts\\setup_env.bat 创建 env_cohere" % _co_env)
             if not os.path.exists(_co_py):
                 raise RuntimeError("找不到 Cohere 识别后端：%s" % _co_py)
             _co_out = os.path.join(tmp, "cohere_asr.json")

@@ -12,8 +12,13 @@ import settings as _st
 
 BASE = Path(__file__).resolve().parent.parent
 INIT = Path(__file__).resolve().parent
+_CUR_ENV = Path(sys.executable).resolve().parent.parent
 ENV = BASE / "env" / "Scripts" / "python.exe"
+if not ENV.exists():
+    ENV = Path(sys.executable)
 ENV_COHERE = BASE / "env_cohere" / "Scripts" / "python.exe"
+if not ENV_COHERE.exists() and (_CUR_ENV.parent / "env_cohere").exists():
+    ENV_COHERE = _CUR_ENV.parent / "env_cohere" / "Scripts" / "python.exe"
 FFMPEG = _st.model_path("runtime", "ffmpeg.exe")
 HAAS_EXE = _st.model_path("asr", "00_工具", "CrispASR", "crispasr.exe")
 HAAS_MODEL = _st.model_path("asr", "04_Haas系", "Haas-ja-v1.0", "haas-ja-v1.0-f16.gguf")

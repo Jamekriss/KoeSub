@@ -25,7 +25,7 @@ BASE = os.path.dirname(HERE) if os.path.basename(HERE).lower() == "init" else HE
 if HERE not in sys.path:
     sys.path.insert(0, HERE)
 from paths import start_run, work_dir, log_line   # 统一运行记录 / 临时文件规范
-PY = os.path.join(BASE, "env", "Scripts", "python.exe")
+PY = sys.executable  # 使用启动本脚本的同一解释器，兼容项目 env、外部 env 与打包运行
 VIDEO_EXT = {".mkv", ".mp4", ".avi", ".mov", ".webm", ".flv", ".wmv", ".ts", ".m2ts", ".m4v",
              ".m4a", ".wav", ".mp3", ".flac", ".aac", ".ogg"}
 
