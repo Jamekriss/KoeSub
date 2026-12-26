@@ -78,7 +78,7 @@ def main():
         import settings as _CFG
         _def_mo, _def_mt, _def_preset = _CFG.default("batch_output_languages", "sbi"), _CFG.default("translate_model", "gal37vk"), str(_CFG.default("translate_preset", "11"))
         _def_engine = _CFG.default("asr_engine", "cohere")
-        if _def_engine not in ("cohere", "moss", "tw"):
+        if _def_engine not in ("cohere", "moss", "moss_fast", "tw"):
             _def_engine = "cohere"
         _def_batch, _def_outdir, _def_fmt = str(_CFG.default("batch", "")), _CFG.default("output_dir", "字幕输出"), str(_CFG.default("formats", "srt")).split(",")[0].strip() or "srt"
     except Exception:
@@ -91,8 +91,11 @@ def main():
     ap.add_argument("--mt", default=_def_mt)
     ap.add_argument("--preset", default=_def_preset)
     ap.add_argument("--models", default="v3")
-    ap.add_argument("--engine", default=_def_engine, choices=["cohere", "moss", "tw"],
-                    help="识别引擎：cohere=Cohere 2.0高速；moss=新 MOSS 流程；tw=旧流程(full.py)（默认取 config.json）")
+    ap.add_argument("--engine", default=_def_engine, choices=["cohere", "moss", "moss_fast", "tw"],
+                    help="识别引擎：cohere=Cohere 2.0高速；moss=新 MOSS 流程；moss_fast=MOSS快速（跳过第二意见共识，保留精翻）；tw=旧流程(full.py)（默认取 config.json）")
+    _sg = ap.add_mutually_exclusive_group()
+    _sg.add_argument("--song", action="store_true", help="按歌曲（OP/ED）流程处理")
+    _sg.add_argument("--no-song", action="store_true", help="不按歌曲处理（默认；不按文件名猜）")
     ap.add_argument("--batch", default=_def_batch)
     ap.add_argument("--outdir", default=_def_outdir)
     ap.add_argument("--same-dir", action="store_true", help="字幕写到视频所在目录")
@@ -141,7 +144,7 @@ def main():
     log("文件夹：%s" % folder)
     log("共 %d 个视频，待处理 %d 个（已完成 %d 个自动跳过）" % (len(vids), len(todo), len(vids) - len(todo)))
     log("字幕形态：%s   并行分离：%d 进程   翻译：%s   引擎：%s   强制重跑：%s" % (
-        a.mo, a.par, a.mt, {"cohere": "Cohere 2.0", "moss": "MOSS", "tw": "TW"}.get(a.engine, a.engine),
+        a.mo, a.par, a.mt, {"cohere": "Cohere 2.0", "moss": "MOSS", "moss_fast": "MOSS快速", "tw": "TW"}.get(a.engine, a.engine),
         "是" if a.force else "否"))
     if a.compare_video:
         log("对比预览视频：开（打码=%s，%s秒起 %.0f秒，参考=%s）" % (
@@ -170,7 +173,7 @@ def main():
         os.makedirs(wd, exist_ok=True)
         voc = os.path.join(wd, "voc16.wav")
         voc_files[v] = voc
-        if a.no_sep or a.engine in ("moss", "cohere"):
+        if a.no_sep or a.engine in ("moss", "moss_fast", "cohere"):
             continue
         if os.path.exists(voc) and os.path.getmtime(voc) >= os.path.getmtime(v):
             log("  · 已有人声，跳过分离：%s" % stem)
@@ -213,17 +216,20 @@ def main():
         if a.engine == "cohere":
             cmd = [PY, os.path.join(HERE, "full_cohere.py"), v,
                    "--mt", a.mt, "--preset", str(a.preset), "--mo", a.mo]
-        elif a.engine == "moss":
+        elif a.engine in ("moss", "moss_fast"):
             cmd = [PY, os.path.join(HERE, "full_moss_series.py"), v,
                    "--mt", a.mt, "--preset", str(a.preset), "--mo", a.mo]
+            if a.engine == "moss_fast":
+                cmd += ["--fast"]
         else:
             cmd = [PY, os.path.join(HERE, "full.py"), v,
                    "--models", a.models, "--mt", a.mt, "--preset", str(a.preset), "--mo", a.mo]
+        cmd += ["--song"] if a.song else ["--no-song"]
         if same_dir:
             cmd += ["--flat"]
         else:
             cmd += ["--outdir", a.outdir]
-        if a.engine in ("moss", "cohere"):
+        if a.engine in ("moss", "moss_fast", "cohere"):
             # MOSS/Cohere 直接吃原混音，不做人声分离（省一遍 CPU 耗时，且抗 BGM）
             pass
         else:
@@ -264,7 +270,7 @@ def main():
         if ok and same_dir and _catalog_all_enabled(a.mo):
             try:
                 import subtitle_export as _SE
-                asr_lbl = _SE.ASR_MODEL_LABELS.get(a.engine, a.engine)
+                asr_lbl = _SE.ASR_MODEL_LABELS.get("moss" if a.engine == "moss_fast" else a.engine, a.engine)
                 tag = _SE.make_model_tag(asr=asr_lbl, mt=_SE.mt_label(a.mt))
                 fmts = [x.strip().lower() for x in str(a.fmt or "srt").split(",") if x.strip()]
                 log("  [分类输出] 全部语言 → 归类到 KoeSub AI翻译[%s][SRT/ASS]" % tag)

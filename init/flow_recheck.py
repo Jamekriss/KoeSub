@@ -167,9 +167,11 @@ def main() -> int:
                     added = new[-grew:]
                 else:
                     continue
-                solid = [ch for ch in added if ch not in "~〜ー…‥・,.、。()（）「」"]
+                solid = [ch for ch in added if ch not in "~〜ー…‥・,.、。()（）「」“”\"'『』"]
                 if len(solid) < 2:
-                    continue
+                    # 允许只补回行首/行尾引号（「」“”""『』）：det 框常把边界引号切掉
+                    if not added or any(ch not in "「」“”\"'『』" for ch in added):
+                        continue
                 if (old, new) in done:      # 同一条 cue 的多个采样点别重复补同一处
                     continue
                 done.add((old, new))

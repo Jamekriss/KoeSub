@@ -10,12 +10,6 @@ Chinese README, default: README.md
 
 1. GitHub Releases (latest): https://github.com/Jamekriss/KoeSub/releases/latest
 
-2. 123pan mirror (faster in mainland China): https://1666926.share.123pan.cn/123pan/5rjA-nfzHh
-
-3. CTfile mirror: https://url07.ctfile.com/s/86955d8ca883b33bd24c4070765afb17?p=ACGN
-
-4. If GitHub download fails, use mirror 2 or 3.
-
 【Disclaimer and Terms of Use】
 
 1. This project is provided only for personal learning, technical research, Japanese study and subtitle production assistance. It does not provide or host any video content, model weights, piracy tools or infringing material.
@@ -68,7 +62,7 @@ Chinese documentation: docs/USAGE.md, docs/ARCHITECTURE.md, docs/DEVELOPMENT.md,
 
 2. Multi-engine consensus: optional Haas, Whisper or Qwen3 second opinion; text changes only when models agree and pass sound-alike, length and terminology protection checks.
 
-3. Screen OCR: FlowOCR with PaddleOCR PP-OCRv6 ONNX; OCR lines longer than 30 characters wrap automatically.
+3. Screen OCR: FlowOCR with PaddleOCR PP-OCRv6 ONNX reads bottom, top or side hard subtitles and on-screen game text; restores spaces from pixel gaps, normalizes quotes to 「」 and balances missing quotes, filters scene/equipment OSD text, wraps lines over 30 characters, and supports OCR-only output as same-name ASS, SRT or both without translation.
 
 4. OCR and ASR dual-track: one ASS file uses style Default for ASR and style Default1 for OCR; supports fusion deduplication or non-merging dual-track comparison.
 
@@ -78,7 +72,7 @@ Chinese documentation: docs/USAGE.md, docs/ARCHITECTURE.md, docs/DEVELOPMENT.md,
 
 7. Classified output: folder names include project name, recognition model, translation model and format, for example KoeSub AI翻译[MOSS-Transcribe-Diarize-0.9B识别+Sakura-Galtransl-7B-v3.7-VK翻译][SRT].
 
-8. Windows friendly: 28 Chinese BAT scripts; right-click menu selects language, format, forced rerun and comparison preview.
+8. Windows friendly: 28 Chinese BAT scripts; right-click menu selects engine (including MOSS fast translation and OCR-only), song handling (off by default), language, format, forced rerun and comparison preview; append 0 to an option (such as 70) to accept defaults for all following options.
 
 9. Reproducible evaluation: CER calculation, conflict checks, QA reports and preview video scripts.
 

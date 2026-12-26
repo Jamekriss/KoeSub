@@ -805,6 +805,7 @@ def load_for_source(src: str, explicit: str | None = None):
         if central:
             print(f"[词库] 全量人名索引 {central} 条")
             try:
+                bangumi_cache.parent.mkdir(parents=True, exist_ok=True)
                 rows = ["# Bangumi 独立番术语库（自动生成，手工 terms.tsv / zh_fix.tsv 优先覆盖）",
                         "# ja\tzh\tbad_zh\tbad_ja\ttype\tnote"]
                 for _ja, _zh in sorted(DNAME.SERIES_TERMS.items()):

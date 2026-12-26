@@ -142,7 +142,10 @@ _SONG_NAME_RE = re.compile(
 
 
 def _is_song_like(path):
-    """按文件名判断是否歌曲/OP/ED/PV/OST（用于决定是否启用 4~10 分钟的歌曲精修配方）。"""
+    """按文件名判断是否歌曲/OP/ED/PV/OST（用于决定是否启用 4~10 分钟的歌曲精修配方）。
+    --no-song 时禁用自动猜测，只认用户选择。"""
+    if os.environ.get("SUBAUTO_NO_AUTO_SONG") == "1":
+        return False
     return bool(_SONG_NAME_RE.search(os.path.basename(path or "")))
 
 
@@ -814,7 +817,7 @@ def parse_args(argv):
         _mt, _preset, _batch, _fmt, _outdir, _mo, _lang = "gal37vk", "11", 6, "srt,ass", "字幕输出", "bi", "ja"
     o = dict(out_mode=_mo, outdir=_outdir, flat=False, fmt=_fmt, mt=_mt, preset=_preset,
              batch=_batch, no_tr=False, lang=_lang, song=False, sep=False, fix=None,
-             vocals=None, chunk=240.0, maxlen=290.0, fwguide=None)
+             vocals=None, chunk=240.0, maxlen=290.0, fwguide=None, fast=False)
     i = 2
     _explicit_outdir = False
     while i < len(argv):
@@ -828,7 +831,16 @@ def parse_args(argv):
         elif a == "--fmt": i += 1; o["fmt"] = argv[i].strip().lower()
         elif a == "--no-tr": o["no_tr"] = True
         elif a == "--lang": i += 1; o["lang"] = argv[i].strip().lower()
-        elif a == "--song": o["song"] = True
+        elif a == "--song":
+            o["song"] = True
+            os.environ.pop("SUBAUTO_NO_AUTO_SONG", None)
+        elif a == "--no-song":
+            o["song"] = False
+            os.environ["SUBAUTO_NO_AUTO_SONG"] = "1"
+        elif a == "--fast":
+            o["fast"] = True
+            os.environ["SUBAUTO_MOSS_CONSENSUS"] = "0"
+            os.environ["SUBAUTO_MOSS_FAST"] = "1"
         elif a == "--sep": o["sep"] = True
         elif a == "--no-sep": o["sep"] = False
         elif a == "--fix": i += 1; o["fix"] = argv[i]
@@ -1927,7 +1939,10 @@ def main():
         # 无参考/参考只覆盖片段时仍走 hw 共识。
         _ref_full = bool(_gloss_stats and float(_gloss_stats.get("ref_cover", 0) or 0) >= 0.8)
         _skip_cons = None
-        if _ref_full:
+        if o.get("fast") or os.environ.get("SUBAUTO_MOSS_FAST", "").strip().lower() in ("1", "true", "on", "yes"):
+            _skip_cons = "moss_fast"
+            print("[共识] MOSS快速模式：跳过第二意见共识（保留MOSS识别与GalTransl精翻）")
+        elif _ref_full:
             _skip_cons = "ref"
             print("[共识] 同目录双语参考覆盖 %.0f%%（>=80%%），跳过第二意见共识" % (
                 float(_gloss_stats.get("ref_cover", 0)) * 100))
