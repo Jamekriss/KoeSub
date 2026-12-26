@@ -37,6 +37,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import difflib
 import json
 import os
@@ -710,7 +711,14 @@ def main(argv=None):
         tag = "ocr_moss_dual" if a.backend == "moss" else "ocr_c2_dual"
     else:
         tag = "ocr_moss" if a.backend == "moss" else "ocr_c2"
-    work = outdir / f"_work_{tag}" / stem
+    # 缓存必须按「视频身份」隔离：同名 1.mp4 / 换素材后不能复用别的视频的 OCR/ASR 结果
+    try:
+        st = video.stat()
+        fp_src = f"{video}|{st.st_size}|{st.st_mtime_ns}"
+    except OSError:
+        fp_src = str(video)
+    fp = hashlib.sha1(fp_src.encode("utf-8", "replace")).hexdigest()[:12]
+    work = outdir / f"_work_{tag}" / f"{stem}__{fp}"
     ocr_dir = Path(a.ocr_dir).expanduser().resolve() if a.ocr_dir else (work / "ocr")
     asr_dir = Path(a.asr_dir).expanduser().resolve() if a.asr_dir else (work / "asr")
     ocr_dir.mkdir(parents=True, exist_ok=True)

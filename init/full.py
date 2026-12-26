@@ -570,6 +570,7 @@ def main():
         elif a == "--no-sep": do_sep = False
         elif a == "--sep": do_sep = True
         elif a == "--song": song = True
+        elif a == "--no-song": song = False; os.environ["SUBAUTO_NO_AUTO_SONG"] = "1"
         elif a == "--ass": ass_on = True
         elif a == "--fmt": i += 1; fmt = sys.argv[i].strip().lower()
         elif a == "--series": i += 1; series_arg = sys.argv[i].strip()

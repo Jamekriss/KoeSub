@@ -10,12 +10,6 @@ English README：README.en.md
 
 1. GitHub Releases（最新版）：https://github.com/Jamekriss/KoeSub/releases/latest
 
-2. 123云盘备份（推荐，下载更快）：https://1666926.share.123pan.cn/123pan/5rjA-nfzHh
-
-3. 城通网盘备份：https://url07.ctfile.com/s/86955d8ca883b33bd24c4070765afb17?p=ACGN
-
-4. 若 GitHub 下载失败，请使用第 2、3 条备份地址。
-
 【免责声明与使用条款】
 
 1. 本项目仅用于个人学习、技术研究、日语学习与字幕制作辅助，不提供任何影视资源、模型权重、破解能力或侵权内容。
@@ -68,7 +62,7 @@ English README：README.en.md
 
 2. 多引擎交叉验证：可选 Haas、Whisper、Qwen3 第二意见；只有多模型共识且通过近音、长度、术语保护时才改字，避免越改越错。
 
-3. 屏幕字 OCR：FlowOCR 调用 PaddleOCR PP-OCRv6 ONNX 识别画面文字；硬字幕超过 30 字自动换行。
+3. 屏幕字 OCR：FlowOCR 调用 PaddleOCR PP-OCRv6 ONNX 识别画面底部、顶部或左右硬字幕与游戏画面文字；按画面像素间隙自动补空格，统一「」引号并补齐漏掉的引号，过滤场景/器材 OSD 文字；超过 30 字自动换行；支持只识别不翻译，同名输出 ASS、SRT 或两者都要。
 
 4. OCR 与 ASR 双轨：同一份 ASS 里 Default 样式是语音识别，Default1 样式是 OCR；可融合去重，也可双轨对照不互补。
 
@@ -78,7 +72,7 @@ English README：README.en.md
 
 7. 分类归档：目录名包含项目名、识别模型、翻译模型与格式，例如「KoeSub AI翻译[MOSS-Transcribe-Diarize-0.9B识别+Sakura-Galtransl-7B-v3.7-VK翻译][SRT]」。
 
-8. Windows 友好：28 个中文 BAT 双击即用；右键菜单可选语言、格式、强制重跑与对比预览。
+8. Windows 友好：28 个中文 BAT 双击即用；右键菜单可选引擎（含 MOSS 快速精翻与 OCR 只识别）、是否按歌曲处理（默认否）、语言、格式、强制重跑与对比预览；选项后加 0 可让后续选项全部走默认值 1。
 
 9. 可复现评测：自带 CER 计算、冲突检查、QA 报告与预览视频生成脚本。
 
