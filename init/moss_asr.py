@@ -47,9 +47,46 @@ def available():
     return os.path.isdir(MODEL_DIR) and os.path.isfile(os.path.join(MODEL_DIR, "model-00000-of-00001.safetensors"))
 
 
+def _normalize_tokenizer_config():
+    """transformers 5 保存的 tokenizer_config 把 extra_special_tokens 写成 list，
+    transformers 4.x 只认 {name: token} 字典；这里把 list 原地改成字典（幂等）。"""
+    import json
+    cfg_path = os.path.join(MODEL_DIR, "tokenizer_config.json")
+    try:
+        with open(cfg_path, "r", encoding="utf-8") as f:
+            cfg = json.load(f)
+        extra = cfg.get("extra_special_tokens")
+        if isinstance(extra, list):
+            fixed = {}
+            for tok in extra:
+                name = str(tok).strip("<|>").replace("|", "_") or str(tok)
+                fixed[name] = tok
+            cfg["extra_special_tokens"] = fixed
+            with open(cfg_path, "w", encoding="utf-8") as f:
+                json.dump(cfg, f, ensure_ascii=False, indent=2)
+    except Exception:
+        pass
+
+
 def load(log=print):
     """加载 MOSS 模型到 GPU（bf16），返回 (model, processor)。"""
     import torch
+    import transformers.utils as _tfu
+    if not hasattr(_tfu, "torch_compilable_check"):
+        # transformers 4.x 没有 5.x 的 torch_compilable_check，MOSS 远程代码会用到，这里补一个极简实现
+        def _torch_compilable_check(cond, msg, error_type=ValueError):
+            try:
+                if torch.compiler.is_compiling():
+                    return
+            except Exception:
+                pass
+            if callable(cond):
+                cond = cond()
+            if isinstance(cond, torch.Tensor):
+                cond = bool(cond.all().item())
+            if not cond:
+                raise error_type(msg() if callable(msg) else msg)
+        _tfu.torch_compilable_check = _torch_compilable_check
     from transformers import AutoProcessor, AutoModelForCausalLM
     if not available():
         raise RuntimeError("找不到 MOSS 模型：%s" % MODEL_DIR)
@@ -69,6 +106,7 @@ def load(log=print):
     except Exception:
         pass
     t0 = time.time()
+    _normalize_tokenizer_config()
     proc = AutoProcessor.from_pretrained(MODEL_DIR, trust_remote_code=True, local_files_only=True)
     model = AutoModelForCausalLM.from_pretrained(
         MODEL_DIR, dtype=torch.bfloat16, attn_implementation="sdpa",

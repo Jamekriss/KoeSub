@@ -1,6 +1,6 @@
 # Cohere Transcribe 2.0 隔离环境（env_cohere）依赖
 # 先安装 torch（CUDA 12.1 示例）：
-#   pip install torch==2.5.1 torchaudio==2.5.1 --index-url https://download.pytorch.org/whl/cu121
+#   pip install torch==2.6.0 torchaudio==2.6.0 --index-url https://download.pytorch.org/whl/cu124
 # 再执行：pip install -r requirements-cohere.txt
 
 transformers>=5.20,<6

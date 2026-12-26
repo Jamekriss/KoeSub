@@ -1,9 +1,10 @@
 # KoeSub 主环境依赖（Windows x64 / Python 3.11）
 # PyTorch 建议先按显卡 CUDA 版本单独安装，例如：
-#   pip install torch==2.5.1 torchaudio==2.5.1 --index-url https://download.pytorch.org/whl/cu121
+#   pip install torch==2.6.0 torchaudio==2.6.0 --index-url https://download.pytorch.org/whl/cu124
 # 然后再执行：pip install -r requirements.txt
 
-transformers==5.14.1
+# transformers 5.x 需要 torch >= 2.6（MOSS 远程代码依赖 transformers 5 的 API），二者版本必须配套
+transformers==5.27.1
 numpy>=1.26
 soundfile>=0.12
 librosa>=0.10

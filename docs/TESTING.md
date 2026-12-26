@@ -9,7 +9,7 @@
 	1. Windows 11 x64
 	2. NVIDIA RTX 4060 Laptop GPU，8GB 显存
 	3. 内存 16GB
-	4. Python 3.11.1（主环境），PyTorch 2.5.1 + CUDA 12.1
+	4. Python 3.11.1（主环境），PyTorch 2.6.0 + CUDA 12.4
 	5. MOSS / faster-whisper / llama.cpp Vulkan / FlowOCR 1.2.0
 
 【1. ASR 原生识别 CER 对比】

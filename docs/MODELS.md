@@ -65,7 +65,7 @@
 	   │     └─ PP-OCRv6_medium_rec_onnx/
 	   │        ├─ inference.onnx                            # 手放
 	   │        └─ inference.yml                             # 手放
-	   └─ vendor_tf/                                         # 可选，不随仓库分发；默认用 env 的 transformers==5.14.1
+	   └─ vendor_tf/                                         # 可选，不随仓库分发；默认用 env 的 transformers==5.27.1 + PyTorch 2.6.x
 
 	大小均为参考值，以官方页面实际文件为准。「init/models/」 与 「init/flowocr_runtime/」 都在 「.gitignore」 中，不会提交到 Git。
 
@@ -245,7 +245,7 @@
 	5. 改 「formats」 / 「output_dir」 / 「batch」：默认输出格式、输出根目录、翻译批大小。
 	6. 「translate_preset」 默认 「11」；不要随意改，除非了解 「sub.py」 里的预设定义。
 	7. 命令行显式传 「--mt」、「--preset」 等仍会覆盖本文件（方便临时测试）。
-	8. 模型文件本身的名字不在这里改；本文件只选“用哪个已放好的模型键”。本仓库【不会自动下载任何模型】；「init\models」 目录不随仓库分发，请按上文表格手动放置。依赖中已固定 「transformers==5.14.1」 以兼容 PyTorch 2.5.x 与 MOSS 模型。
+	8. 模型文件本身的名字不在这里改；本文件只选“用哪个已放好的模型键”。本仓库【不会自动下载任何模型】；「init\models」 目录不随仓库分发，请按上文表格手动放置。依赖中已固定 「transformers==5.27.1」+「torch==2.6.0(cu124)」 以兼容 MOSS 模型。
 
 【9. 许可提醒】
 

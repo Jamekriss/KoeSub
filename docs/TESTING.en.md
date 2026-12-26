@@ -4,7 +4,7 @@
 
 	Chinese: TESTING.md · Usage: USAGE.en.md
 
-Environment: Windows 11 x64, NVIDIA RTX 4060 Laptop 8GB, 16GB RAM, Python 3.11.1, PyTorch 2.5.1 + CUDA 12.1, MOSS / faster-whisper / llama.cpp Vulkan / FlowOCR 1.2.0.
+Environment: Windows 11 x64, NVIDIA RTX 4060 Laptop 8GB, 16GB RAM, Python 3.11.1, PyTorch 2.6.0 + CUDA 12.4, MOSS / faster-whisper / llama.cpp Vulkan / FlowOCR 1.2.0.
 
 【1. Native ASR CER】
 
