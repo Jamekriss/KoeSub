@@ -1,21 +1,25 @@
 @echo off
 setlocal EnableExtensions
-cd /d "%~dp0"
+cd /d "%~dp0.."
 chcp 936 >nul
-title 正片 二合一
-REM 二合一：TW主轨保证人名/表记；v3原混音只补TW没覆盖的短句。
-echo   二合一：TW主轨保证人名/表记；v3原混音只补TW没覆盖的短句。
-REM 召回比01高，但比01慢，补漏句仍可能误听，建议扫一眼 .recall.txt。
-echo   召回比01高，但比01慢，补漏句仍可能误听，建议扫一眼 .recall.txt。
-set "BASE=%~dp0"
-set "INIT=%~dp0init"
+title 极速草稿 MOSS直识+GalTransl(无BS/补漏/共识)
+REM 组合：MOSS-0.9B直识 + 术语/校对 + GalTransl翻译；ASR_FAST=1 且 MOSS_RECIPE=off，跳过BS/尾段复检/漏句补漏/二意见共识/精修；仅粗看，定稿用16或右键MOSS精修。输出「字幕输出」目录，简日双语 SRT+ASS。
+echo   组合：MOSS直识 + GalTransl翻译；跳过 BS/尾段复检/漏句补漏/二意见共识/精修（仅粗看，定稿请用16正常版）
+ echo   输出简日双语 SRT+ASS 到「字幕输出」。
+set "BASE=%~dp0.."
+set "INIT=%~dp0..\init"
 set "PY=%BASE%env\Scripts\python.exe"
 set "OUT=%BASE%字幕输出"
 set "PYTHONIOENCODING=gbk:replace"
 set "PYTHONUTF8=0"
+set "SUBAUTO_ASR_FAST=1"
+set "SUBAUTO_MOSS_RECIPE=off"
+set "SUBAUTO_MOSS_GAP_RESCUE=0"
+set "SUBAUTO_MOSS_SHORT_RESCUE=0"
+set "SUBAUTO_MOSS_CONSENSUS=off"
 set "FAIL=0"
 if not exist "%PY%" goto NOPY
-if not exist "%INIT%\full.py" goto NOINIT
+if not exist "%INIT%\full_moss.py" goto NOINIT
 if not exist "%OUT%" md "%OUT%" >nul 2>&1
 
 if "%~1"=="" goto ASK
@@ -57,7 +61,7 @@ echo.
 echo --------------------------------------------------
 echo   处理：%~nx1
 echo --------------------------------------------------
-"%PY%" "%INIT%\full.py" "%~1" --models tw --asr tw --sep --mo bi --ass --recall v3 --outdir "%OUT%"
+"%PY%" "%INIT%\full_moss.py" "%~1" --mo bi --fmt srt,ass --outdir "%OUT%"
 if errorlevel 1 goto ONEFAIL
 echo [完成] %~nx1
 goto :eof
@@ -84,7 +88,7 @@ pause
 exit /b 1
 
 :NOINIT
-echo [ERROR] 找不到 %INIT%\full.py
+echo [ERROR] 找不到 %INIT%\full_moss.py
 echo         请确认 init 文件夹和 BAT 在同一个目录
 pause
 exit /b 1

@@ -1,12 +1,12 @@
 @echo off
 setlocal EnableExtensions
-cd /d "%~dp0"
+cd /d "%~dp0.."
 chcp 936 >nul
 title 正片 纯繁体
 REM 只出繁体：识别/分离同01，短句漏法也同01；要补短句用 01B。
 echo   只出繁体：识别/分离同01，短句漏法也同01；要补短句用 01B。
-set "BASE=%~dp0"
-set "INIT=%~dp0init"
+set "BASE=%~dp0.."
+set "INIT=%~dp0..\init"
 set "PY=%BASE%env\Scripts\python.exe"
 set "OUT=%BASE%字幕输出"
 set "PYTHONIOENCODING=gbk:replace"

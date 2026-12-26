@@ -1,20 +1,21 @@
 @echo off
 setlocal EnableExtensions
-cd /d "%~dp0"
+cd /d "%~dp0.."
 chcp 936 >nul
-title 正片 C2识别+BS按需+参考补漏+GalTransl
-REM 组合：C2(Cohere-Transcribe-2.0)识别 + 质量门/BS-Roformer尾段复检(按需) + 有参考时漏句定向补漏 + 番剧术语/人名/校对 + GalTransl gal37vk(预设11)翻译；默认不做第二意见共识。输出「字幕输出」目录，简日双语 SRT+ASS。
-echo   组合：C2(Cohere2.0)识别 + BS/尾段复检(按需) + 参考漏句补漏(有参考时) + 术语/人名/校对 + GalTransl翻译
- echo   说明：C2对白快；歌曲/ED/PV 建议改用 MOSS 版。默认不做第二意见共识；输出简日双语 SRT+ASS 到「字幕输出」。
-set "BASE=%~dp0"
-set "INIT=%~dp0init"
+title 正片 large-v3直识(不分离)+GalTransl
+REM 组合：Whisper large-v3 直识 + 原混音不分离 + GalTransl gal37vk(预设11)翻译；BGM/气声可能误听，人名表记较弱。输出「字幕输出」目录，简日双语。
+echo   组合：Whisper large-v3 直识 + 原混音不分离 + GalTransl翻译（BGM/气声可能误听，人名表记较弱）
+REM 短句/轻声更容易出；BGM/气声可能误听，人名表记较弱。
+echo   短句/轻声更容易出；BGM/气声可能误听，人名表记较弱。
+set "BASE=%~dp0.."
+set "INIT=%~dp0..\init"
 set "PY=%BASE%env\Scripts\python.exe"
 set "OUT=%BASE%字幕输出"
 set "PYTHONIOENCODING=gbk:replace"
 set "PYTHONUTF8=0"
 set "FAIL=0"
 if not exist "%PY%" goto NOPY
-if not exist "%INIT%\full_cohere.py" goto NOINIT
+if not exist "%INIT%\full.py" goto NOINIT
 if not exist "%OUT%" md "%OUT%" >nul 2>&1
 
 if "%~1"=="" goto ASK
@@ -56,7 +57,7 @@ echo.
 echo --------------------------------------------------
 echo   处理：%~nx1
 echo --------------------------------------------------
-"%PY%" "%INIT%\full_cohere.py" "%~1" --mo bi --fmt srt,ass --outdir "%OUT%"
+"%PY%" "%INIT%\full.py" "%~1" --models v3 --no-sep --mo bi --outdir "%OUT%"
 if errorlevel 1 goto ONEFAIL
 echo [完成] %~nx1
 goto :eof
@@ -83,7 +84,7 @@ pause
 exit /b 1
 
 :NOINIT
-echo [ERROR] 找不到 %INIT%\full_cohere.py
+echo [ERROR] 找不到 %INIT%\full.py
 echo         请确认 init 文件夹和 BAT 在同一个目录
 pause
 exit /b 1

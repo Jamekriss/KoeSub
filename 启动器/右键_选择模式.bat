@@ -2,10 +2,10 @@
 setlocal EnableExtensions
 chcp 936 >nul
 title KoeSub - 生成字幕（可选）
-cd /d "%~dp0"
+cd /d "%~dp0.."
 
 set "TARGET=%~1"
-if "%TARGET%"=="" set "TARGET=%~dp0"
+if "%TARGET%"=="" set "TARGET=%~dp0.."
 for %%I in ("%TARGET%") do set "TARGET=%%~fI"
 
 if not exist "%TARGET%" (
@@ -14,8 +14,8 @@ if not exist "%TARGET%" (
     exit /b 1
 )
 
-set "PY=%~dp0env\Scripts\python.exe"
-set "INIT=%~dp0init"
+set "PY=%~dp0..\env\Scripts\python.exe"
+set "INIT=%~dp0..\init"
 if not exist "%PY%" (
     echo [ERROR] 找不到 Python: "%PY%"
     pause

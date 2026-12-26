@@ -1,12 +1,12 @@
 @echo off
 setlocal EnableExtensions
-cd /d "%~dp0"
+cd /d "%~dp0.."
 chcp 936 >nul
 title 整文件夹批量
 REM 批量：整文件夹，语言/格式同04；识别同01，短句漏法同01。
 echo   批量：整文件夹，语言/格式同04；识别同01，短句漏法同01。
-set "BASE=%~dp0"
-set "INIT=%~dp0init"
+set "BASE=%~dp0.."
+set "INIT=%~dp0..\init"
 set "PY=%BASE%env\Scripts\python.exe"
 set "OUT=%BASE%字幕输出"
 set "PYTHONIOENCODING=gbk:replace"

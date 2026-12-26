@@ -1,22 +1,19 @@
 @echo off
 setlocal EnableExtensions
-cd /d "%~dp0"
+cd /d "%~dp0.."
 chcp 936 >nul
-title 极速草稿 C2直识+GalTransl(无BS/尾验/共识)
-REM 组合：C2(Cohere2.0)直识 + 术语/校对 + GalTransl翻译；ASR_FAST=1，跳过BS/尾段复检/漏句补漏/二意见共识；仅粗看，定稿用19正常版。输出「字幕输出」目录，简日双语 SRT+ASS。
-echo   组合：C2直识 + GalTransl翻译；跳过 BS/尾段复检/漏句补漏/二意见共识（仅粗看，定稿请用19正常版）
- echo   输出简日双语 SRT+ASS 到「字幕输出」。
-set "BASE=%~dp0"
-set "INIT=%~dp0init"
+title 歌曲 v3 滑窗
+REM 歌曲：v3滑窗+歌词吸附，适合有歌词的OP/ED。
+echo   歌曲：v3滑窗+歌词吸附，适合有歌词的OP/ED。
+set "BASE=%~dp0.."
+set "INIT=%~dp0..\init"
 set "PY=%BASE%env\Scripts\python.exe"
 set "OUT=%BASE%字幕输出"
 set "PYTHONIOENCODING=gbk:replace"
 set "PYTHONUTF8=0"
-set "SUBAUTO_ASR_FAST=1"
-set "SUBAUTO_COHERE_CONSENSUS=0"
 set "FAIL=0"
 if not exist "%PY%" goto NOPY
-if not exist "%INIT%\full_cohere.py" goto NOINIT
+if not exist "%INIT%\full.py" goto NOINIT
 if not exist "%OUT%" md "%OUT%" >nul 2>&1
 
 if "%~1"=="" goto ASK
@@ -58,7 +55,7 @@ echo.
 echo --------------------------------------------------
 echo   处理：%~nx1
 echo --------------------------------------------------
-"%PY%" "%INIT%\full_cohere.py" "%~1" --mo bi --fmt srt,ass --outdir "%OUT%"
+"%PY%" "%INIT%\full.py" "%~1" --models v3 --sep --song --mo bi --outdir "%OUT%"
 if errorlevel 1 goto ONEFAIL
 echo [完成] %~nx1
 goto :eof
@@ -85,7 +82,7 @@ pause
 exit /b 1
 
 :NOINIT
-echo [ERROR] 找不到 %INIT%\full_cohere.py
+echo [ERROR] 找不到 %INIT%\full.py
 echo         请确认 init 文件夹和 BAT 在同一个目录
 pause
 exit /b 1

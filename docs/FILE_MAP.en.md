@@ -11,12 +11,15 @@
 	3. File / directory：「NOTICE.md」；Purpose：Third-party models/runtimes and licenses
 	4. File / directory：「.gitignore」；Purpose：Excludes envs, models, logs, personal glossaries, subtitle/video outputs
 	5. File / directory：「requirements*.txt」；Purpose：Main, Cohere, FlowOCR, and dev dependencies
-	6. File / directory：「右键_选择模式.bat」；Purpose：Explorer right-click / drag entry for engine, language, format selection
-	7. File / directory：「docs/」；Purpose：Usage, architecture, development, models, testing, file map (ZH/EN)
-	8. File / directory：「scripts/」；Purpose：Environment setup, model checks, right-click registration
-	9. File / directory：「init/」；Purpose：Python source, configs, prompts, blank glossary templates, model directory
+	6. File：「KoeSub.bat」；Purpose：One-click GUI launcher in the repo root（runs 「启动器/KoeSub_GUI.py」）
+	7. Directory：「启动器/」；Purpose：GUI script plus all 28 detailed BAT entry points grouped out of the root
+	8. File：「启动器/KoeSub_GUI.py」；Purpose：Tkinter GUI: pick video/folder, mode, engine, format, live logs
+	9. File：「启动器/右键_选择模式.bat」；Purpose：Explorer right-click / drag entry for engine, language, format selection
+	10. File / directory：「docs/」；Purpose：Usage, architecture, development, models, testing, file map (ZH/EN)
+	11. File / directory：「scripts/」；Purpose：Environment setup, model checks, right-click registration
+	12. File / directory：「init/」；Purpose：Python source, configs, prompts, blank glossary templates, model directory
 
-【The 25 BAT entry points】
+【The 28 BAT entry points (under 「启动器」)】
 
 	1. BAT：「01」；Purpose：Legacy TW recognition + GalTransl translation, S+J
 	2. BAT：「01B」；Purpose：TW precise track + Whisper v3 short-sentence recall
@@ -130,7 +133,7 @@ Bundled data folders: 「lexicon/」, 「characters/」, 「ext/」, 「sources/
 	2. Goal：Output folder/language classification；File：「init/subtitle_export.py」
 	3. Goal：OCR wrap width/styles；File：「init/galgame_combo.py」, 「init/ass_global_styles.txt」
 	4. Goal：Recognition/rescue/consensus；File：「init/full_moss.py」, 「consensus_asr.py」, 「blind_gap_rescue.py」
-	5. Goal：Right-click/batch；File：「右键_选择模式.bat」, 「init/batch_queue.py」
+	5. Goal：Right-click/batch；File：「启动器\右键_选择模式.bat」, 「init/batch_queue.py」
 	6. Goal：Setup/model guide；File：「scripts/setup_env.*」, 「scripts/check_models.py」, 「docs/MODELS.en.md」
 	7. Goal：Default model/output；File：root 「config.json」 (loaded by 「init/settings.py」)
 	8. Goal：Documentation；File：「README.md」, 「docs/*.md」

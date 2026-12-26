@@ -1,14 +1,38 @@
-KoeSub
+<div align="center">
 
-GitHub 项目地址：https://github.com/Jamekriss/KoeSub
+# KoeSub
 
-本地优先的日语动画字幕流水线：语音识别（ASR）+ 屏幕字 OCR + 本地大模型翻译 + 歌词对齐 + 双语字幕输出。全程离线运行，不上传视频，不调用云端 API；Windows 双击 BAT 或资源管理器右键即可使用。
+**本地最全能的语音字幕 + 硬字幕 OCR 一站式字幕工作室**
 
-English README：README.en.md
+MOSS / Cohere 语音识别 · PP-OCRv6 硬字幕与画面文字 · 本地大模型日译中 · 一键导出 SRT / ASS · 全程离线
 
-【下载地址】
+[![Release](https://img.shields.io/github/v/release/Jamekriss/KoeSub?style=flat-square&label=Release&color=2ea44f)](https://github.com/Jamekriss/KoeSub/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/Jamekriss/KoeSub/total?style=flat-square&label=Downloads&color=2ea44f)](https://github.com/Jamekriss/KoeSub/releases)
+[![Stars](https://img.shields.io/github/stars/Jamekriss/KoeSub?style=flat-square&label=Stars&color=ffb400)](https://github.com/Jamekriss/KoeSub/stargazers)
+[![License](https://img.shields.io/github/license/Jamekriss/KoeSub?style=flat-square&label=License&color=2ea44f)](LICENSE)
+[![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11-0078D4?style=flat-square&logo=windows&logoColor=white)](#下载地址)
+[![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?style=flat-square&logo=python&logoColor=white)](docs/USAGE.md)
+![Offline](https://img.shields.io/badge/Offline-Local%20AI-6f42c1?style=flat-square)
+
+[中文](README.md) | [English](README.en.md) · [图形界面快速开始](#图形界面快速开始) · [下载地址](#下载地址) · [GitHub 项目](https://github.com/Jamekriss/KoeSub)
+
+</div>
+
+## 图形界面快速开始
+
+1. 下载并解压最新版 `KoeSub-v*.zip`，先按 `docs/USAGE.md` 放好模型（不内置模型，不会自动下载）。
+
+2. 双击根目录 `KoeSub.bat` 打开图形界面：选择视频或文件夹 → 选择处理模式（正片语音识别 + 翻译 / 硬字幕 OCR 只识别 / Galgame OCR + ASR 融合）→ 选择引擎与输出格式 → 点击「开始生成字幕」。
+
+3. 原来的 28 个独立 BAT 已统一收进 `启动器\` 子文件夹，需要细调参数时再进入使用；资源管理器右键菜单可在图形界面里一键安装，右键入口是 `启动器\右键_选择模式.bat`。
+
+4. 图形界面支持实时日志、停止任务、打开输出目录；识别中途会自动给出进度，无需盯着命令行窗口。
+
+## 下载地址
 
 1. GitHub Releases（最新版）：https://github.com/Jamekriss/KoeSub/releases/latest
+
+关键词：字幕生成、语音识别、语音转字幕、ASR、硬字幕提取、硬字幕 OCR、动画字幕、动漫字幕、日语翻译、本地离线翻译、Galgame OCR、视觉小说翻译、MOSS、Cohere、Whisper 替代、SRT、ASS、批量字幕、Windows 字幕工具。
 
 【免责声明与使用条款】
 
@@ -72,7 +96,7 @@ English README：README.en.md
 
 7. 分类归档：目录名包含项目名、识别模型、翻译模型与格式，例如「KoeSub AI翻译[MOSS-Transcribe-Diarize-0.9B识别+Sakura-Galtransl-7B-v3.7-VK翻译][SRT]」。
 
-8. Windows 友好：28 个中文 BAT 双击即用；右键菜单可选引擎（含 MOSS 快速精翻与 OCR 只识别）、是否按歌曲处理（默认否）、语言、格式、强制重跑与对比预览；选项后加 0 可让后续选项全部走默认值 1。
+8. Windows 友好：根目录 `KoeSub.bat` 一键打开图形界面，28 个细分配置 BAT 收在 `启动器\` 子文件夹；图形界面与右键菜单可选引擎（含 MOSS 快速精翻与 OCR 只识别）、是否按歌曲处理（默认否）、语言、格式、强制重跑与对比预览；选项后加 0 可让后续选项全部走默认值 1。
 
 9. 可复现评测：自带 CER 计算、冲突检查、QA 报告与预览视频生成脚本。
 
@@ -240,35 +264,35 @@ env\Scripts\python.exe scripts\check_models.py --all
 
 【第七步：生成第一条字幕】
 
-1. 最简单：把视频拖到「16.正片-MOSS新引擎【日简双语】.bat」上。
+1. 最简单：把视频拖到「启动器\16.正片-MOSS新引擎【日简双语】.bat」上。
 
 2. 命令行：
 
-16.正片-MOSS新引擎【日简双语】.bat "videos\E01.mp4"
+启动器\16.正片-MOSS新引擎【日简双语】.bat "videos\E01.mp4"
 
-3. 批量处理文件夹：把文件夹拖到「15.文件夹-右键批量【原目录+同名】.bat」，或在文件夹空白处右键选择「KoeSub 生成字幕」。
+3. 批量处理文件夹：把文件夹拖到「启动器\15.文件夹-右键批量【原目录+同名】.bat」，或在文件夹空白处右键选择「KoeSub 生成字幕」。
 
 【常用 BAT】
 
-1. 16.正片-MOSS新引擎【日简双语】.bat：MOSS 识别 + Sakura 翻译，正片默认推荐。
+1. 启动器\16.正片-MOSS新引擎【日简双语】.bat：MOSS 识别 + Sakura 翻译，正片默认推荐。
 
-2. 19.正片-Cohere2.0【高速识别+翻译】.bat：Cohere 2.0 + 可选第二意见，速度较快。
+2. 启动器\19.正片-Cohere2.0【高速识别+翻译】.bat：Cohere 2.0 + 可选第二意见，速度较快。
 
 3. 20 与 21：极速草稿，跳过 BGM 分离与共识。
 
-4. 17.屏幕字-galgame【OCR+翻译】.bat：仅屏幕字 OCR + 翻译。
+4. 启动器\17.屏幕字-galgame【OCR+翻译】.bat：仅屏幕字 OCR + 翻译。
 
 5. 22 与 23：OCR + MOSS 或 C2 融合，自动取更全文本。
 
 6. 24 与 25：OCR + MOSS 或 C2 双轨，不互补，分轨对照。
 
-7. 15.文件夹-右键批量【原目录+同名】.bat：文件夹批量与右键菜单。
+7. 启动器\15.文件夹-右键批量【原目录+同名】.bat：文件夹批量与右键菜单。
 
-8. 06.音乐-OPED【滑窗识别+歌词吸附】.bat：OP/ED 歌词。
+8. 启动器\06.音乐-OPED【滑窗识别+歌词吸附】.bat：OP/ED 歌词。
 
-9. 08.歌词对齐【强制对齐+文本100%】.bat：Qwen3-ForcedAligner 强制对齐。
+9. 启动器\08.歌词对齐【强制对齐+文本100%】.bat：Qwen3-ForcedAligner 强制对齐。
 
-10. 10.翻译-HyMT3【30B+纯CPU】.bat：无显卡可用的大模型翻译。
+10. 启动器\10.翻译-HyMT3【30B+纯CPU】.bat：无显卡可用的大模型翻译。
 
 11. 完整 28 个 BAT 说明：docs/FILE_MAP.md。
 

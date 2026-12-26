@@ -1,12 +1,12 @@
 @echo off
 setlocal EnableExtensions
-cd /d "%~dp0"
+cd /d "%~dp0.."
 chcp 936 >nul
 title 字幕回填
 REM 回填：人工翻译好的 tsv 转中文srt；不做识别。
 echo   回填：人工翻译好的 tsv 转中文srt；不做识别。
-set "BASE=%~dp0"
-set "INIT=%~dp0init"
+set "BASE=%~dp0.."
+set "INIT=%~dp0..\init"
 set "PY=%BASE%env\Scripts\python.exe"
 set "OUT=%BASE%字幕输出"
 set "PYTHONIOENCODING=gbk:replace"

@@ -1,12 +1,12 @@
 @echo off
 setlocal EnableExtensions
-cd /d "%~dp0"
+cd /d "%~dp0.."
 chcp 936 >nul
 title 歌词强制对齐
 REM 歌词对齐：已有歌词txt，强制对齐时间轴；不做ASR，不会补词。
 echo   歌词对齐：已有歌词txt，强制对齐时间轴；不做ASR，不会补词。
-set "BASE=%~dp0"
-set "INIT=%~dp0init"
+set "BASE=%~dp0.."
+set "INIT=%~dp0..\init"
 set "PY=%BASE%env\Scripts\python.exe"
 set "OUT=%BASE%字幕输出"
 set "PYTHONIOENCODING=gbk:replace"

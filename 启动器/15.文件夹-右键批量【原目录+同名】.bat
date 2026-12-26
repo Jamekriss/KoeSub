@@ -1,14 +1,14 @@
 @echo off
 setlocal EnableExtensions
-cd /d "%~dp0"
+cd /d "%~dp0.."
 chcp 936 >nul
 title 文件夹 原目录同名
 REM 原目录同名：右键文件夹空白处或拖文件夹；先选语言/格式；字幕写在视频旁边，文件名同视频。
 echo   原目录同名：右键文件夹空白处或拖文件夹；默认 Cohere 2.0 高速识别+翻译；字幕写在视频旁边，文件名同视频。
 REM 语言可多选（13/123），单选无后缀；多选时仅简体无后缀，其他语言保留 .bilingual/.繁/.ja 后缀。
 echo   语言可多选（13/123），单选无后缀；多选时仅简体无后缀，其他语言保留 .bilingual/.繁/.ja 后缀。
-set "BASE=%~dp0"
-set "INIT=%~dp0init"
+set "BASE=%~dp0.."
+set "INIT=%~dp0..\init"
 set "PY=%BASE%env\Scripts\python.exe"
 set "PYTHONIOENCODING=gbk:replace"
 set "PYTHONUTF8=0"

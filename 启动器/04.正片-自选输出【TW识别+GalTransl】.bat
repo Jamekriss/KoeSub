@@ -1,26 +1,49 @@
 @echo off
 setlocal EnableExtensions
-cd /d "%~dp0"
+cd /d "%~dp0.."
 chcp 936 >nul
-title 极速草稿 MOSS直识+GalTransl(无BS/补漏/共识)
-REM 组合：MOSS-0.9B直识 + 术语/校对 + GalTransl翻译；ASR_FAST=1 且 MOSS_RECIPE=off，跳过BS/尾段复检/漏句补漏/二意见共识/精修；仅粗看，定稿用16或右键MOSS精修。输出「字幕输出」目录，简日双语 SRT+ASS。
-echo   组合：MOSS直识 + GalTransl翻译；跳过 BS/尾段复检/漏句补漏/二意见共识/精修（仅粗看，定稿请用16正常版）
- echo   输出简日双语 SRT+ASS 到「字幕输出」。
-set "BASE=%~dp0"
-set "INIT=%~dp0init"
+title 正片 自选输出
+REM 自选：先选语言再选格式，默认ASS。识别同01，短句漏法同01；要补短句用01B。
+echo   自选：先选语言再选格式，默认ASS。识别同01，短句漏法同01；要补短句用01B。
+set "BASE=%~dp0.."
+set "INIT=%~dp0..\init"
 set "PY=%BASE%env\Scripts\python.exe"
 set "OUT=%BASE%字幕输出"
 set "PYTHONIOENCODING=gbk:replace"
 set "PYTHONUTF8=0"
-set "SUBAUTO_ASR_FAST=1"
-set "SUBAUTO_MOSS_RECIPE=off"
-set "SUBAUTO_MOSS_GAP_RESCUE=0"
-set "SUBAUTO_MOSS_SHORT_RESCUE=0"
-set "SUBAUTO_MOSS_CONSENSUS=off"
 set "FAIL=0"
 if not exist "%PY%" goto NOPY
-if not exist "%INIT%\full_moss.py" goto NOINIT
+if not exist "%INIT%\full.py" goto NOINIT
 if not exist "%OUT%" md "%OUT%" >nul 2>&1
+echo.
+echo   语言（可多选）：
+echo   1  简日双语
+echo   2  繁日双语
+echo   3  仅简体
+echo   4  仅繁体
+echo   5  仅日语
+echo   6  全部语言（=12345）
+echo   例：13 = 简日双语 + 仅简体；123 = 简日双语 + 繁日双语 + 仅简体
+echo ============================================
+set "MO=1"
+set /p "CH=语言数字（默认 1，可输入 13/123）: "
+if not "%CH%"=="" set "MO=%CH%"
+echo.
+echo   格式：
+echo   1  SRT
+echo   2  ASS
+echo   3  LRC 歌词
+echo   4  SRT + ASS
+echo   5  全部格式
+echo ============================================
+set "FMT=ass"
+set /p "F=格式数字（默认 2=ASS）: "
+if "%F%"=="1" set "FMT=srt"
+if "%F%"=="2" set "FMT=ass"
+if "%F%"=="3" set "FMT=lrc"
+if "%F%"=="4" set "FMT=srt,ass"
+if "%F%"=="5" set "FMT=all"
+echo   本次：%MO% / %FMT%
 
 if "%~1"=="" goto ASK
 call :EACH %*
@@ -61,7 +84,7 @@ echo.
 echo --------------------------------------------------
 echo   处理：%~nx1
 echo --------------------------------------------------
-"%PY%" "%INIT%\full_moss.py" "%~1" --mo bi --fmt srt,ass --outdir "%OUT%"
+"%PY%" "%INIT%\full.py" "%~1" --models tw --asr tw --sep --mo %MO% --fmt "%FMT%" --outdir "%OUT%"
 if errorlevel 1 goto ONEFAIL
 echo [完成] %~nx1
 goto :eof
@@ -88,7 +111,7 @@ pause
 exit /b 1
 
 :NOINIT
-echo [ERROR] 找不到 %INIT%\full_moss.py
+echo [ERROR] 找不到 %INIT%\full.py
 echo         请确认 init 文件夹和 BAT 在同一个目录
 pause
 exit /b 1

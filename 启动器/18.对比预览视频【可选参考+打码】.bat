@@ -1,11 +1,11 @@
 @echo off
 setlocal EnableExtensions
-cd /d "%~dp0"
+cd /d "%~dp0.."
 chcp 936 >nul
 title 对比预览视频 参考字幕组 vs 本流水线
 REM 独立入口：对已生成字幕的视频制作对比预览（可选参考字幕/打码/起始时间）。
-set "BASE=%~dp0"
-set "INIT=%~dp0init"
+set "BASE=%~dp0.."
+set "INIT=%~dp0..\init"
 set "PY=%BASE%env\Scripts\python.exe"
 set "PYTHONIOENCODING=gbk:replace"
 set "PYTHONUTF8=0"

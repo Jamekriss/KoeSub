@@ -1,14 +1,12 @@
 @echo off
 setlocal EnableExtensions
-cd /d "%~dp0"
+cd /d "%~dp0.."
 chcp 936 >nul
-title 正片 TW识别+Demucs人声分离+GalTransl
-REM 组合：TW识别 + Demucs人声分离 + GalTransl gal37vk(预设11)翻译；输出「字幕输出」目录，简日双语 ASS。
-echo   组合：TW识别 + Demucs人声分离 + GalTransl翻译（老流程；短句/轻声可能漏，补短句用01B或05）
-REM 短句、轻声、气声可能漏；要补短句用 01B 或 05。
-echo   短句、轻声、气声可能漏；要补短句用 01B 或 05。
-set "BASE=%~dp0"
-set "INIT=%~dp0init"
+title 歌曲 TW
+REM 歌曲：TW识别+我们拆句，适合日文歌词清楚、要人名稳的歌。
+echo   歌曲：TW识别+我们拆句，适合日文歌词清楚、要人名稳的歌。
+set "BASE=%~dp0.."
+set "INIT=%~dp0..\init"
 set "PY=%BASE%env\Scripts\python.exe"
 set "OUT=%BASE%字幕输出"
 set "PYTHONIOENCODING=gbk:replace"
@@ -57,7 +55,7 @@ echo.
 echo --------------------------------------------------
 echo   处理：%~nx1
 echo --------------------------------------------------
-"%PY%" "%INIT%\full.py" "%~1" --models tw --asr tw --sep --mo bi --ass --outdir "%OUT%"
+"%PY%" "%INIT%\full.py" "%~1" --models tw --asr tw --sep --song --mo bi --ass --outdir "%OUT%"
 if errorlevel 1 goto ONEFAIL
 echo [完成] %~nx1
 goto :eof

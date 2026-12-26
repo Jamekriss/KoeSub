@@ -1,13 +1,13 @@
 @echo off
 setlocal EnableExtensions
-cd /d "%~dp0"
+cd /d "%~dp0.."
 chcp 936 >nul
 title 屏幕字 galgame OCR+翻译
 REM 画面上的文字（galgame 对话框、气泡、提示框），不靠音轨。
 REM 识别内核 FlowOCR（PP-OCRv6 ONNX），运行时在 init\flowocr_runtime。
 REM 2026-12-18：支持整个文件夹（递归子目录，整季/OVAs 一次跑完）；默认翻译统一为 gal37vk（与右键菜单一致）；
 REM            复用重译也可选模型；每次运行自动记到 运行记录\。
-set "BASE=%~dp0"
+set "BASE=%~dp0.."
 set "PY=%BASE%env\Scripts\python.exe"
 set "SCRIPT=%BASE%init\flow_ocr.py"
 set "PYTHONIOENCODING=gbk:replace"
