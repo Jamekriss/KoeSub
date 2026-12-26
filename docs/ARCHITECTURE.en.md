@@ -54,7 +54,7 @@ No business logic lives in BAT files.
 
 【2.3 Recognition layer】
 
-	1. File：「moss_asr.py」；Engine：MOSS-Transcribe-Diarize 0.9B；Notes：Primary; model at 「init/models/asr/01_MOSS/MOSS-Transcribe-Diarize-0.9B」; uses optional 「init/vendor_tf」 if present, otherwise 「env」 transformers==5.14.1
+	1. File：「moss_asr.py」；Engine：MOSS-Transcribe-Diarize 0.9B；Notes：Primary; model at 「init/models/asr/01_MOSS/MOSS-Transcribe-Diarize-0.9B」; uses optional 「init/vendor_tf」 if present, otherwise 「env」 transformers==5.27.1 (with torch>=2.6)
 	2. File：「cohere_asr.py」；Engine：Cohere Transcribe 2.0；Notes：Runs in isolated 「env_cohere」
 	3. File：「full.py」；Engine：TransWithAI / faster-whisper；Notes：Legacy multi-model ASR/comparison and TW consensus
 	4. File：「consensus_asr.py」；Engine：Haas + Whisper (+ Qwen3)；Notes：Limited second-opinion consensus

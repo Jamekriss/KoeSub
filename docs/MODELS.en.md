@@ -57,7 +57,7 @@ To change the default translation model (e.g. 「gal37vk」 → 「gal4vk」), o
 	   │     └─ PP-OCRv6_medium_rec_onnx/
 	   │        ├─ inference.onnx
 	   │        └─ inference.yml
-	   └─ vendor_tf/                                         # optional, not shipped; env uses transformers==5.14.1
+	   └─ vendor_tf/                                         # optional, not shipped; env uses transformers==5.27.1 + torch>=2.6
 
 「init/models/」 and 「init/flowocr_runtime/」 are ignored by Git.
 

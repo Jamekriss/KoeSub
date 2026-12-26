@@ -94,7 +94,7 @@ _DEFAULT_UI_FONT = "Microsoft YaHei UI" if IS_WIN else ("PingFang SC" if IS_MAC 
 UI_FONT = _DEFAULT_UI_FONT
 FONT_DELTA = 0
 MONO_FONT = "Consolas" if IS_WIN else "Monospace"
-VERSION = "v0.6.1"
+VERSION = "v0.6.2"
 GUI_PREFS = {
     "font_family": UI_FONT,
     "font_size": 10,

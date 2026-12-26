@@ -4,7 +4,7 @@
 #   powershell -ExecutionPolicy Bypass -File scripts\setup_env.ps1 -SkipCohere
 param(
     [string]$Python = "py -3.11",
-    [string]$TorchIndex = "https://download.pytorch.org/whl/cu121",
+    [string]$TorchIndex = "https://download.pytorch.org/whl/cu124",
     [switch]$SkipCohere
 )
 $ErrorActionPreference = "Stop"
@@ -29,8 +29,8 @@ if (-not (Test-Path -LiteralPath "$Root\env\Scripts\python.exe")) {
 }
 $envPy = "$Root\env\Scripts\python.exe"
 Invoke-Py $envPy @("-m", "pip", "install", "--upgrade", "pip", "wheel", "setuptools")
-Write-Host "==> 安装 PyTorch（CUDA 12.1）"
-Invoke-Py $envPy @("-m", "pip", "install", "torch==2.5.1", "torchaudio==2.5.1", "--index-url", $TorchIndex)
+Write-Host "==> 安装 PyTorch（CUDA 12.4）"
+Invoke-Py $envPy @("-m", "pip", "install", "torch==2.6.0", "torchaudio==2.6.0", "--index-url", $TorchIndex)
 Write-Host "==> 安装主环境依赖 requirements.txt"
 Invoke-Py $envPy @("-m", "pip", "install", "-r", "$Root\requirements.txt")
 
@@ -41,7 +41,7 @@ if (-not $SkipCohere) {
     }
     $c2Py = "$Root\env_cohere\Scripts\python.exe"
     Invoke-Py $c2Py @("-m", "pip", "install", "--upgrade", "pip", "wheel", "setuptools")
-    Invoke-Py $c2Py @("-m", "pip", "install", "torch==2.5.1", "torchaudio==2.5.1", "--index-url", $TorchIndex)
+    Invoke-Py $c2Py @("-m", "pip", "install", "torch==2.6.0", "torchaudio==2.6.0", "--index-url", $TorchIndex)
     Invoke-Py $c2Py @("-m", "pip", "install", "-r", "$Root\requirements-cohere.txt")
 }
 
