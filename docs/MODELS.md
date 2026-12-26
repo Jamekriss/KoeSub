@@ -111,7 +111,7 @@
 
 	1. 下载：https://huggingface.co/CohereLabs/cohere-transcribe-2.0
 	2. 放到：「init\models\asr\07.cohere-transcribe-2.0\」（保留仓库目录结构，至少包含 「model.safetensors」、「config.json」、「alignment_tokenizer/」）
-	3. 许可：Apache-2.0。可能需要登录 Hugging Face 并同意模型协议；先在网页登录并接受，或配置 「HF_TOKEN」 后手动下载。
+	3. 许可：Apache-2.0。公开仓库，【无需登录或申请】，在 GUI 的【模型】页勾选 C2 一键下载即可（魔搭 / HF-Mirror / HuggingFace 自动测速与回退）。
 	4. 依赖：由 「scripts\setup_env.ps1」 创建的 「env_cohere」 虚拟环境提供，不要装进主 「env」。
 
 【4.2 faster-whisper large-v3】

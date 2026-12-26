@@ -1,6 +1,6 @@
 # 模型目录说明
 
-**本目录不随 Git 仓库分发，KoeSub 不会自动下载任何模型。** 请按 [`../../docs/MODELS.md`](../../docs/MODELS.md) 的官方地址手动下载，放到以下对应目录：
+本目录不随 Git 仓库分发，启动和识别时【不会静默下载】任何模型。可在新版 GUI 的【模型】页勾选后一键下载（自动测速或指定魔搭 / HF-Mirror / HuggingFace），也可按 [`../../docs/MODELS.md`](../../docs/MODELS.md) 的官方地址手动下载，放到以下对应目录：
 
 ```text
 init/models/

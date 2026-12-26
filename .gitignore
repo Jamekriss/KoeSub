@@ -5,6 +5,10 @@ __pycache__/
 .pytest_cache/
 .ruff_cache/
 *.egg-info/
+build/
+dist/
+*.spec
+KoeSub.exe
 
 # 虚拟环境与大运行时（由 setup 脚本生成）
 env/
