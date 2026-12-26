@@ -19,11 +19,14 @@ BASE = os.path.dirname(INIT)
 
 def _fix_dll():
     try:
-        tl = os.path.join(BASE, "env", "Lib", "site-packages", "torch", "lib")
-        if os.path.isdir(tl):
-            os.add_dll_directory(tl)
-            if tl.lower() not in os.environ.get("PATH", "").lower():
-                os.environ["PATH"] = tl + os.pathsep + os.environ.get("PATH", "")
+        _cands = [os.path.join(BASE, "env", "Lib", "site-packages", "torch", "lib"),
+                  os.path.join(os.path.dirname(os.path.dirname(sys.executable)), "Lib", "site-packages", "torch", "lib")]
+        for tl in _cands:
+            if os.path.isdir(tl):
+                os.add_dll_directory(tl)
+                if tl.lower() not in os.environ.get("PATH", "").lower():
+                    os.environ["PATH"] = tl + os.pathsep + os.environ.get("PATH", "")
+                break
     except Exception:
         pass
     try:

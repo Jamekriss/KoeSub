@@ -200,6 +200,7 @@ def _similar(a: str, b: str) -> float:
 
 def _load_whisper(log=print):
     for d in (os.path.join(str(BASE), "env", "Lib", "site-packages", "torch", "lib"),
+              os.path.join(os.path.dirname(os.path.dirname(sys.executable)), "Lib", "site-packages", "torch", "lib"),
               str(_st.model_path("runtime", "gpu_libs"))):
         if os.path.isdir(d):
             try:

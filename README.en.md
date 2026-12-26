@@ -26,21 +26,24 @@ Latest release: https://github.com/Jamekriss/KoeSub/releases/latest
 
 - 【One-click subtitles】Speech recognition plus local AI translation; outputs Simplified Chinese, Traditional Chinese, Chinese-Japanese bilingual, Traditional Chinese-Japanese bilingual and Japanese-only SRT / ASS.
 - 【Hardcoded subtitle OCR】Detects bottom, top, left and right hardcoded subtitles and game screen text; inserts spaces from pixel gaps, normalizes 「」 quotes and restores missing quote marks, filters scene OSD text, wraps lines over 30 characters; supports OCR-only mode with ASS, SRT or both.
-- 【Video preview and proofreading】Plays the selected video inside the GUI with audio, mute, progress bar and replay; mouse-wheel zoom around the cursor, Ctrl + / - / 0 or toolbar zoom and fit, drag to pan when zoomed and double-click to reset; draws an audio waveform timeline with cue blocks added one by one; click or drag the timeline to seek; edit cue start, end and text, add or delete cues, export SRT / ASS manually without overwriting the original subtitle.
-- 【Live recognition view】During recognition, newly produced cues and timestamped log lines appear on the timeline one by one and the video preview follows the current cue.
+- 【Video preview and proofreading】Plays the selected video inside the GUI with audio, mute, progress bar and replay; video, audio and subtitles share one timeline and advance in sync with the current cue highlighted; mouse-wheel zoom around the cursor, Ctrl + / - / 0 or toolbar zoom and fit, drag to pan when zoomed and double-click to reset; timeline shows ticks, audio waveform and cue blocks; click or drag to seek; edit cue start, end and text, add or delete cues; export SRT / ASS through a topmost save dialog without overwriting the original subtitle.
+- 【Live recognition view】Starting a job jumps straight to the preview and proofreading page; new cues are added to the timeline and cue list one by one, the latest cue is loaded into the editor, and the video follows the current cue; on completion the first cue is selected while audio and waveform are ready for synchronized playback.
 - 【Recognition engines】MOSS-Transcribe-Diarize (default, low VRAM, no application needed), Cohere Transcribe 2.0 (fast), MOSS fast quality mode (skips second-opinion consensus while keeping quality translation), optional Whisper / Haas / Parakeet / Qwen3-ASR comparisons.
 - 【Translation models】Sakura-Galtransl-7B-v3.7 recommended; supports GalTransl, Hy-MT3 and Qwen3-VL; single-instance llama.cpp management with Vulkan / CPU.
 - 【Songs】BGM / vocal separation, sliding-window recognition, lyric alignment and LRC / SRT / ASS export. Song / OP / ED mode is chosen by the user and defaults to off, never guessed from filename.
 - 【Terminology and style memory】Anime terminology, character index, translation memory, lyric style rules and 20 TV series glossaries; TV and adult research presets are strictly isolated.
 - 【Categorized output】Output folder names include recognition model, translation model and format; single-language runs write same-name files beside the video; all-language and OCR runs use categorized folders.
 - 【Model manager】Configure model paths in the GUI (automatic relative path by default, the whole folder can be copied anywhere), inspect 8 model components, download missing models and runtimes with one click.
-- 【Download sources】ModelScope, HF-Mirror and HuggingFace official; automatic mode probes latency, chooses the fastest source and falls back on failure, with progress, speed and resume support. Sakura falls back to HF-Mirror / HuggingFace when not listed on ModelScope.
-- 【Appearance and layout】Seven themes (Studio dark, Light Blue, Dark Night, Sakura Pink, Dusk Violet, Forest Green, Warm Amber), selectable UI font and size, preferences stored in the gui section of config.json; blonde elf mascot avatar and illustration; gold arrow cursor inside the window that restores the system cursor on leave or close.
+- 【Download sources】ModelScope, HF-Mirror and HuggingFace official; automatic mode probes real throughput, picks the fastest source and falls back on failure; Sakura falls back to HF-Mirror / HuggingFace when not listed on ModelScope.
+- 【Multi-connection accelerated downloader】Standalone component (启动器\koesub_downloader.py): files are split into 8 MB blocks grabbed dynamically by 8 / 16 / 24 / 32 connections depending on size (≥8 MB / ≥20 MB / ≥256 MB / ≥1.5 GB) with per-block resume. GitHub assets (ffmpeg, llama.cpp Vulkan) only go through acceleration mirrors: each mirror is speed-tested first, only fast mirrors share the load, slow ones are dropped, failures fall back mirror by mirror, and github.com is never contacted directly. The download bar shows progress, MB/s, elapsed and remaining time, and the desktop pet periodically bubbles 「已下载 x 分钟 · 还剩 x 分钟 / 已下载 x.xx GB · 还剩 x.xx GB」.
+- 【Appearance and layout】Eight themes (Studio dark, Pure White, Light Blue, Dark Night, Sakura Pink, Dusk Violet, Forest Green, Warm Amber): picking one in the Appearance page applies it in place and saves immediately, with no restart and no loss of the current page or selected options; selectable UI font and size, preferences stored in the gui section of config.json; Alicia, the blonde gold-eyed elf mascot, with Q-style transparent idle / working / happy smile / sad expressions, optional always-on-top desktop pet (drag, right-click to switch or hide) synced with the sidebar avatar; per-widget gold arrow cursor with hand cursor on buttons, comboboxes and lists, never replacing system cursors.
 - 【Card-based customizable workspace】Graphite-and-gold professional UI with native menu bar, toolbar and status bar; three workspace presets (Standard, Preview-first, Proofreading-first), hideable sidebar and shortcut card, draggable video/proofreading split persisted across restarts; full shortcuts, context menus, undo/redo, dirty marker and search filter.
 - 【Cross-platform GUI】Built with Tkinter; Windows ships KoeSub.exe; macOS / Linux use 启动器/启动图形界面.sh or Python; command-line BAT entries live in the 启动器 subfolder while root KoeSub.bat opens the GUI.
 - 【Robustness】All paths derive from the script / EXE directory, no hardcoded drive letters; without ffmpeg or OpenCV the timeline proofreading and export still work; invalid time formats, empty text and missing files show clear messages; closing the window stops playback and releases audio and cursor.
 
 ## GUI Quick Start
+
+Before the first run, execute scripts\setup_env.bat once to create the env and env_cohere Python environments (for OCR-only use also run scripts\setup_flowocr.bat). Skip if already configured, or set KOESUB_PYTHON to an existing Python 3.11 environment.
 
 1. Download and extract the latest archive, then run KoeSub.exe or KoeSub.bat in the root folder.
 
@@ -57,9 +60,9 @@ Latest release: https://github.com/Jamekriss/KoeSub/releases/latest
    - Hardcoded subtitle OCR, optional: PP-OCRv6 detection and recognition models (requires FlowOCR runtime)
    - Optional: Whisper large-v3, GalTransl-v2.6, Hy-MT3, Haas, CrispASR and other experimental comparisons
 
-4. Click 「开始生成字幕」; logs, stop button and progress stay in the GUI; when finished the preview page opens automatically.
+4. Click 「开始生成字幕」; the GUI immediately opens the preview and proofreading page, shows cues appearing live, and on completion loads the final subtitle, selects the first cue and prepares audio / waveform for synchronized video, audio and subtitle playback.
 
-5. In the preview page press Play for video with audio, toggle mute, click the timeline to seek, select a cue, edit times and text, click 「应用修改」, then 「导出 SRT」 or 「导出 ASS」.
+5. In the preview page press Play for video with audio, toggle mute, click the timeline to seek, select a cue, edit times and text, click 「应用修改」, then 「导出 SRT」 or 「导出 ASS」 and choose the destination in the save dialog.
 
 6. For fine-grained parameters use the BAT files in the 启动器 subfolder; the Explorer right-click menu can be installed from the GUI.
 
@@ -142,6 +145,14 @@ End-to-end speed on RTX 4060 8GB laptop, Windows 11:
 - 3-minute Galgame clip, OCR + C2 fusion: about 37 seconds with cached translation
 - 20-second clip, MOSS all-language categorized output: under 1 minute
 - MOSS fast quality mode skips second-opinion consensus while keeping quality translation, noticeably faster than full production mode
+
+Model download measurements (GUI "Download missing items", 32-connection dynamic segmentation, home gigabit line):
+
+- Sakura-Galtransl-7B-v3.7 (6.25GB): about 8.8 minutes, peak 13.3MB/s, local merge about 2 minutes
+- Cohere Transcribe 2.0 (4.29GB, ModelScope): peak 93.6MB/s, about 1 minute
+- PP-OCRv6 det + rec (62MB + 77MB, ModelScope): about 21 seconds, peak 59.1MB/s
+- ffmpeg runtime (119.5MB, GitHub mirror): about 70 seconds; llama.cpp Vulkan (31.2MB): about 6 seconds
+- All missing items completed in one GUI run, then auto-detected as "3/3 required · 6/6 all ready"
 
 Translation style memory on the same 278-cue episode against human reference subtitles:
 

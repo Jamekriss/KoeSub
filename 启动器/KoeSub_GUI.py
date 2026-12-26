@@ -16,8 +16,10 @@ import atexit
 import ctypes
 import hashlib
 import json
+import math
 import os
 import queue
+import random
 import re
 import shutil
 import ssl
@@ -25,6 +27,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import concurrent.futures
 import time
 import urllib.error
 import urllib.parse
@@ -43,6 +46,32 @@ except Exception as _e:  # pragma: no cover
         "Windows：重装 Python 时勾选 tcl/tk；Linux：安装 python3-tk；macOS：用 python.org 官方 Python 或 brew install python-tk。\n"
         "也可进入「启动器」目录运行现有脚本（命令行方式）。" % _e
     )
+
+try:
+    _HERE_DIR = str(Path(__file__).resolve().parent)
+    if _HERE_DIR not in sys.path:
+        sys.path.insert(0, _HERE_DIR)
+    from koesub_pet import PetController
+    PET_IMPORT_ERR = ""
+except Exception as _pet_exc:  # 桌宠模块缺失时静默禁用，不影响主界面
+    PetController = None
+    PET_IMPORT_ERR = repr(_pet_exc)
+
+try:
+    import koesub_i18n as i18n
+    i18n.set_language("zh-CN")
+except Exception:  # 多语言模块缺失时只用简体中文
+    i18n = None
+
+
+def i18(text):
+    """界面文本翻译（当前语言）。"""
+    if i18n is None or not isinstance(text, str):
+        return text
+    try:
+        return i18n.tr(text)
+    except Exception:
+        return text
 
 def _detect_base() -> Path:
     """源码运行取仓库根；PyInstaller EXE 运行取 EXE 所在目录或上一级。"""
@@ -65,12 +94,17 @@ _DEFAULT_UI_FONT = "Microsoft YaHei UI" if IS_WIN else ("PingFang SC" if IS_MAC 
 UI_FONT = _DEFAULT_UI_FONT
 FONT_DELTA = 0
 MONO_FONT = "Consolas" if IS_WIN else "Monospace"
-VERSION = "v0.5.0"
+VERSION = "v0.6.0"
 GUI_PREFS = {
     "font_family": UI_FONT,
     "font_size": 10,
     "custom_cursor": True,
     "show_mascot": True,
+    "desktop_pet": True,
+    "pet_scale": "m",
+    "pet_walk": True,
+    "pet_sound": True,
+    "language": "zh-CN",
     "download_source": "auto",
     "theme": "studio",
 }
@@ -80,6 +114,115 @@ def F(size: int = 10, bold: bool = False):
     """返回随界面字体/字号设置缩放的字体元组。"""
     s = max(8, int(round(size + FONT_DELTA + 1)))
     return (UI_FONT, s, "bold") if bold else (UI_FONT, s)
+
+# ---------------------------------------------------------------------------
+# 全局 DPI 缩放：控件尺寸/边距/字号统一按 UI_SCALE 等比缩放，窗口按屏幕工作区自适应
+# ---------------------------------------------------------------------------
+UI_SCALE = 1.0
+
+
+def S(v):
+    """把 96 DPI 设计稿像素换算为当前界面的物理像素。"""
+    try:
+        return max(0, int(round(float(v) * UI_SCALE)))
+    except Exception:
+        return v
+
+
+def _scale_len(v):
+    if isinstance(v, bool):
+        return v
+    if isinstance(v, (int, float)):
+        return S(v)
+    if isinstance(v, (tuple, list)):
+        return type(v)(_scale_len(x) for x in v)
+    return v
+
+
+def _make_scaled_widget(base, ctor_keys=(), add_keys=()):
+    class _Scaled(base):
+        def __init__(self, master=None, **kw):
+            for k in ctor_keys:
+                if k in kw and kw[k] is not None:
+                    kw[k] = _scale_len(kw[k])
+            super().__init__(master, **kw)
+
+        def pack(self, **kw):
+            for k in ("padx", "pady", "ipadx", "ipady", "width", "height"):
+                if k in kw and kw[k] is not None:
+                    kw[k] = _scale_len(kw[k])
+            return super().pack(**kw)
+
+        def grid(self, **kw):
+            for k in ("padx", "pady", "ipadx", "ipady", "width", "height"):
+                if k in kw and kw[k] is not None:
+                    kw[k] = _scale_len(kw[k])
+            return super().grid(**kw)
+
+        def place(self, **kw):
+            for k in ("x", "y", "width", "height"):
+                if k in kw and kw[k] is not None and isinstance(kw[k], (int, float)):
+                    kw[k] = _scale_len(kw[k])
+            return super().place(**kw)
+
+    _Scaled.__name__ = base.__name__
+    _Scaled.__qualname__ = base.__qualname__
+    _Scaled.__module__ = base.__module__
+    if add_keys:
+        def add(self, child, **kw):
+            for k in add_keys:
+                if k in kw and kw[k] is not None:
+                    kw[k] = _scale_len(kw[k])
+            return super(_Scaled, self).add(child, **kw)
+        _Scaled.add = add
+    return _Scaled
+
+
+def _install_scaled_widgets():
+    px = ("width", "height", "bd", "highlightthickness", "borderwidth")
+    pad = ("padx", "pady", "ipadx", "ipady")
+    for base, keys in [
+        (tk.Frame, px + pad),
+        (tk.Label, ("padx", "pady", "wraplength", "bd", "highlightthickness")),
+        (tk.Button, ("padx", "pady", "wraplength", "bd", "highlightthickness")),
+        (tk.Checkbutton, ("padx", "pady", "wraplength", "bd", "highlightthickness")),
+        (tk.Radiobutton, ("padx", "pady", "wraplength", "bd", "highlightthickness")),
+        (tk.Entry, ("bd", "highlightthickness")),
+        (tk.Text, ("padx", "pady", "bd", "highlightthickness")),
+        (tk.Canvas, px),
+        (tk.PanedWindow, ("sashwidth", "sashpad", "width", "height", "bd")),
+        (tk.Toplevel, ("padx", "pady", "bd")),
+        (tk.Menu, ()),
+        (ttk.Combobox, ()),
+        (ttk.Treeview, ()),
+        (ttk.Progressbar, ()),
+        (ttk.Scrollbar, ()),
+    ]:
+        name = base.__name__
+        setattr(tk if base.__module__.startswith("tkinter") and base.__module__ == "tkinter" else ttk, name,
+                _make_scaled_widget(base, keys, ("minsize", "width", "height", "padx", "pady") if name == "PanedWindow" else ()))
+
+
+_install_scaled_widgets()
+
+
+def _enable_dpi_awareness():
+    """Windows 高分屏按系统 DPI 渲染，界面由 UI_SCALE 整体等比放大。"""
+    if not IS_WIN:
+        return
+    try:
+        ctypes.windll.shcore.SetProcessDpiAwareness(2)
+    except Exception:
+        try:
+            ctypes.windll.shcore.SetProcessDpiAwareness(1)
+        except Exception:
+            try:
+                ctypes.windll.user32.SetProcessDPIAware()
+            except Exception:
+                pass
+
+
+_enable_dpi_awareness()
 
 
 def load_gui_prefs() -> None:
@@ -101,9 +244,16 @@ def load_gui_prefs() -> None:
         split = 480
     GUI_PREFS = {
         "font_family": family,
-        "font_size": max(10, size),
+        "font_size": size,
         "custom_cursor": bool(g.get("custom_cursor", True)),
         "show_mascot": bool(g.get("show_mascot", True)),
+        "desktop_pet": bool(g.get("desktop_pet", True)),
+        "pet_x": g.get("pet_x"),
+        "pet_y": g.get("pet_y"),
+        "pet_scale": str(g.get("pet_scale") or "m") if str(g.get("pet_scale") or "m") in ("s", "m", "l") else "m",
+        "pet_walk": bool(g.get("pet_walk", True)),
+        "pet_sound": bool(g.get("pet_sound", True)),
+        "language": (i18n.normalize(g.get("language")) if i18n is not None else "zh-CN"),
         "show_shortcut_card": bool(lay.get("show_shortcut_card", True)),
         "sidebar_visible": bool(lay.get("sidebar_visible", True)),
         "preview_split": split,
@@ -116,6 +266,9 @@ def load_gui_prefs() -> None:
 
 def python_exe() -> Path:
     """返回项目内置解释器；源码运行退回当前解释器，EXE 运行则找系统 Python。"""
+    ov = os.environ.get("KOESUB_PYTHON", "").strip().strip('"')
+    if ov and Path(ov).exists():
+        return Path(ov)
     for p in (BASE / "env" / "Scripts" / "python.exe", BASE / "env" / "bin" / "python", BASE / "env" / "bin" / "python3"):
         if p.exists():
             return p
@@ -129,7 +282,7 @@ PY = python_exe()
 
 VIDEO_EXT = {".mp4", ".mkv", ".m4v", ".avi", ".mov", ".webm", ".flv", ".wmv", ".ts", ".m2ts"}
 ASR_MODES = [
-    ("正片：语音识别 + 精翻", "asr", "适合普通番剧/电影，识别人声后交给本地大模型翻译"),
+    ("正片：语音识别 + 精翻", "asr", "识别对白后本地翻译"),
     ("硬字幕 / 画面 OCR：只识别不翻译", "ocr", "适合内嵌硬字幕视频、Galgame 画面；输出同名字幕"),
     ("Galgame：OCR + ASR 融合", "galgame", "游戏对话 OCR 与语音识别融合，单次处理一个视频"),
 ]
@@ -141,7 +294,13 @@ ENGINES = [
 ]
 LANGS = [("简日双语", "bi"), ("简体中文", "s"), ("繁体中文", "t"), ("日文原文", "ja"), ("全部语言（分类归档）", "all")]
 FMTS = [("SRT", "srt"), ("ASS", "ass"), ("SRT + ASS", "srt,ass")]
-OCR_MODES = [("对话 / 字幕轨道（推荐）", "track"), ("整页识别（漫画 / 说明页）", "page")]
+MT_CHOICES = [
+    ("Sakura-Galtransl-7B-v3.7（Vulkan）", "gal37vk"),
+    ("GalTransl-v4-4B（更快 · Vulkan）", "gal4vk"),
+    ("GalTransl-7B-v2.6（经典 · Vulkan）", "galvk"),
+    ("Hy-MT3-7B（备选 · Vulkan）", "hymt7"),
+]
+OCR_MODES = [("对话 / 字幕轨道", "track"), ("整页识别（漫画 / 说明页）", "page")]
 OCR_FMTS = [("ASS", "ass"), ("SRT", "srt"), ("ASS + SRT", "ass,srt")]
 
 
@@ -210,27 +369,48 @@ def effective_flowocr_runtime() -> Path:
 
 
 def model_status() -> list[dict]:
-    """返回模型/运行时状态行。"""
+    """模型/运行时状态行：严格按当前有效目录（默认项目目录 init/models）里是否真的存在文件来判断。"""
     mr = effective_models_root()
     fr = effective_flowocr_runtime()
     exe = lambda name: name + ".exe" if IS_WIN else name  # noqa: E731
     rows = [
         dict(name="Sakura-Galtransl-7B-v3.7", tag="必装 · 翻译", path=mr / "mt" / "Sakura-Galtransl-7B-v3.7【2025-08-15】.gguf"),
-        dict(name="ffmpeg", tag="必装 · 运行时", path=mr / "runtime" / exe("ffmpeg"), alt=exe("ffmpeg")),
-        dict(name="llama-server (Vulkan)", tag="必装 · 运行时", path=mr / "runtime" / "llamacpp-vk" / exe("llama-server"), alt=exe("llama-server")),
+        dict(name="ffmpeg", tag="必装 · 运行时", path=mr / "runtime" / exe("ffmpeg")),
+        dict(name="llama-server (Vulkan)", tag="必装 · 运行时", path=mr / "runtime" / "llamacpp-vk" / exe("llama-server")),
         dict(name="C2 Cohere 2.0", tag="语音 · 二选一（快）", path=mr / "asr" / "07.cohere-transcribe-2.0" / "model.safetensors"),
         dict(name="MOSS-Transcribe-Diarize-0.9B", tag="语音 · 二选一（免申请）", path=mr / "asr" / "01_MOSS" / "MOSS-Transcribe-Diarize-0.9B" / "model-00000-of-00001.safetensors"),
         dict(name="PP-OCRv6 det", tag="按需 · 硬字幕 OCR", path=fr / "models" / "PP-OCRv6_medium_det_onnx" / "inference.onnx"),
         dict(name="PP-OCRv6 rec", tag="按需 · 硬字幕 OCR", path=fr / "models" / "PP-OCRv6_medium_rec_onnx" / "inference.onnx"),
-        dict(name="FlowOCR 运行环境", tag="按需 · 硬字幕 OCR", path=fr / "venv" / ("Scripts" if IS_WIN else "bin") / exe("python")),
+        dict(name="FlowOCR 运行环境", tag="按需 · 由 setup_flowocr.bat 创建", path=fr / "venv" / ("Scripts" if IS_WIN else "bin") / exe("python"), managed=False),
     ]
     for row in rows:
         p = row["path"]
-        ok = p.exists()
-        if not ok and row.get("alt"):
-            ok = bool(shutil.which(row["alt"]))
-        row["ok"] = ok
+        try:
+            ok = p.is_file() and p.stat().st_size > 0
+        except Exception:
+            ok = False
+        row["ok"] = bool(ok)
     return rows
+
+
+# “全部”计数只统计可由界面自动下载的条目（FlowOCR 运行环境由 setup_flowocr.bat 创建）
+MANAGED_MODELS = ("Sakura-Galtransl-7B-v3.7", "ffmpeg", "llama-server (Vulkan)", "C2 Cohere 2.0",
+                  "MOSS-Transcribe-Diarize-0.9B", "PP-OCRv6 det", "PP-OCRv6 rec")
+
+
+def missing_download_tasks() -> list[str]:
+    """按检测结果列出需要下载的任务：runtime / sakura / c2 / ocr。"""
+    rows = {r["name"]: r["ok"] for r in model_status()}
+    tasks = []
+    if IS_WIN and not (rows.get("ffmpeg", False) and rows.get("llama-server (Vulkan)", False)):
+        tasks.append("runtime")
+    if not rows.get("Sakura-Galtransl-7B-v3.7", False):
+        tasks.append("sakura")
+    if not (rows.get("C2 Cohere 2.0", False) or rows.get("MOSS-Transcribe-Diarize-0.9B", False)):
+        tasks.append("c2")
+    if not (rows.get("PP-OCRv6 det", False) and rows.get("PP-OCRv6 rec", False)):
+        tasks.append("ocr")
+    return tasks
 
 
 # ---------------------------------------------------------------------------
@@ -589,85 +769,19 @@ class MciAudio:
 
 
 # ---------------------------------------------------------------------------
-# 下载工具（仅标准库，支持断点续传）
+# 下载组件：启动器/koesub_downloader.py（多连接动态分块 · 镜像加速 · MB/s 测速选源）
 # ---------------------------------------------------------------------------
-def _urlopen(req: urllib.request.Request, timeout: int = 60):
-    try:
-        return urllib.request.urlopen(req, timeout=timeout)
-    except urllib.error.URLError as e:
-        reason = getattr(e, "reason", None)
-        if isinstance(reason, ssl.SSLCertVerificationError) or "CERTIFICATE_VERIFY_FAILED" in str(reason):
-            return urllib.request.urlopen(req, timeout=timeout, context=ssl._create_unverified_context())
-        raise
-
-
-def _http_json(url: str) -> object:
-    req = urllib.request.Request(url, headers={"User-Agent": "KoeSub"})
-    with _urlopen(req, timeout=40) as r:
-        return json.loads(r.read().decode("utf-8", "replace"))
-
-
-def _download_file(url: str, dest: Path, label: str, log_fn, prog_fn, stop_ev: threading.Event) -> None:
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    if dest.exists() and dest.stat().st_size > 0:
-        log_fn(f"[跳过] 已存在：{dest.name}")
-        return
-    part = dest.with_name(dest.name + ".part")
-    resume = part.stat().st_size if part.exists() else 0
-    req = urllib.request.Request(url, headers={"User-Agent": "KoeSub"})
-    if resume:
-        req.add_header("Range", f"bytes={resume}-")
-    try:
-        resp = _urlopen(req, timeout=90)
-    except Exception:
-        if resume:
-            part.unlink(missing_ok=True)
-            return _download_file(url, dest, label, log_fn, prog_fn, stop_ev)
-        raise
-    with resp:
-        status = getattr(resp, "status", 200)
-        total = int(resp.headers.get("Content-Length", 0) or 0)
-        if status == 206:
-            total += resume
-        elif resume:
-            resume = 0
-        if total:
-            free = shutil.disk_usage(str(dest.parent)).free
-            if free < total * 0.98:
-                raise RuntimeError(f"磁盘空间不足：需约 {total/1e9:.2f}GB，可用 {free/1e9:.2f}GB（{dest}）")
-        done = resume
-        last = 0.0
-        with open(part, "ab" if resume else "wb") as f:
-            while True:
-                if stop_ev.is_set():
-                    raise RuntimeError("已取消")
-                chunk = resp.read(1024 * 1024)
-                if not chunk:
-                    break
-                f.write(chunk)
-                done += len(chunk)
-                now = time.time()
-                if now - last >= 0.25 or (total and done >= total):
-                    last = now
-                    prog_fn(label, done, total)
-        part.replace(dest)
-        prog_fn(label, done, total or done)
-        log_fn(f"[完成] {dest}")
-
-
-def _hf_tree_files(api_base: str, repo: str) -> list[dict]:
-    data = _http_json(f"{api_base}/api/models/{repo}/tree/main?recursive=true")
-    if not isinstance(data, list):
-        return []
-    out = []
-    for x in data:
-        if x.get("type") != "file":
-            continue
-        p = str(x.get("path", ""))
-        if p.startswith(".eval_results/") or p.startswith("."):
-            continue
-        out.append(x)
-    return out
+from koesub_downloader import (  # noqa: E402
+    GH_ACCELERATORS, MODEL_SOURCES, SOURCE_NAMES,
+    accelerated_urls as _accelerated_urls, cleanup_partials as _cleanup_partials,
+    connections_for_size as _connections_for_size, download_file as _download_file,
+    download_github as _download_github, download_segmented as _download_segmented,
+    github_release_asset as _github_release_asset, hf_tree_files as _hf_tree_files,
+    http_json as _http_json, measure_url_mbps as _measure_url_mbps, ms_tree_files as _ms_tree_files,
+    order_sources as _order_sources, probe_download as _probe_download, probe_url_ms as _probe_url_ms,
+    source_file_url as _source_file_url, source_tree_files as _source_tree_files,
+    urlopen_retry as _urlopen,
+)
 
 
 def _emergency_restore_cursors():
@@ -678,126 +792,17 @@ def _emergency_restore_cursors():
             pass
 
 
-atexit.register(_emergency_restore_cursors)
 
 
 # ---------------------------------------------------------------------------
 # 下载源：魔搭 ModelScope / HF-Mirror / HuggingFace 官方（自动测速选最快）
 # ---------------------------------------------------------------------------
 SOURCE_CHOICES = [
-    ("自动：测速选最快（推荐）", "auto"),
+    ("自动：测速选最快", "auto"),
     ("魔搭 ModelScope（国内快）", "modelscope"),
     ("HF-Mirror（国内镜像）", "hf-mirror"),
     ("HuggingFace 官方", "huggingface"),
 ]
-SOURCE_NAMES = {"modelscope": "魔搭 ModelScope", "hf-mirror": "HF-Mirror", "huggingface": "HuggingFace"}
-MODEL_SOURCES = {
-    "moss": {
-        "hf_repo": "OpenMOSS-Team/MOSS-Transcribe-Diarize",
-        "ms_repo": "OpenMOSS/MOSS-Transcribe-Diarize",
-        "probe": "config.json",
-    },
-    "c2": {
-        "hf_repo": "CohereLabs/cohere-transcribe-2.0",
-        "ms_repo": "CohereLabs/cohere-transcribe-2.0",
-        "probe": "config.json",
-    },
-    "sakura": {
-        "hf_repo": "SakuraLLM/Sakura-GalTransl-7B-v3.7",
-        "ms_repo": None,
-        "probe": "README.md",
-    },
-    "ocr_det": {
-        "hf_repo": "PaddlePaddle/PP-OCRv6_medium_det_onnx",
-        "ms_repo": "PaddlePaddle/PP-OCRv6_medium_det_onnx",
-        "probe": "inference.yml",
-    },
-    "ocr_rec": {
-        "hf_repo": "PaddlePaddle/PP-OCRv6_medium_rec_onnx",
-        "ms_repo": "PaddlePaddle/PP-OCRv6_medium_rec_onnx",
-        "probe": "inference.yml",
-    },
-}
-
-
-def _source_file_url(source: str, task_key: str, rel_path: str) -> str:
-    spec = MODEL_SOURCES[task_key]
-    q = urllib.parse.quote(rel_path)
-    if source == "modelscope":
-        return f"https://modelscope.cn/models/{spec['ms_repo']}/resolve/master/{q}"
-    base = "https://hf-mirror.com" if source == "hf-mirror" else "https://huggingface.co"
-    return f"{base}/{spec['hf_repo']}/resolve/main/{q}"
-
-
-def _ms_tree_files(repo: str) -> list[dict]:
-    data = _http_json(f"https://modelscope.cn/api/v1/models/{repo}/repo/files?Revision=master&Recursive=true")
-    files = data.get("Data", {}).get("Files", []) if isinstance(data, dict) else []
-    out = []
-    for x in files:
-        path = str(x.get("Path") or x.get("path") or "")
-        typ = str(x.get("Type") or "blob").lower()
-        if not path or typ == "tree" or path.startswith(".") or path.startswith(".eval_results/"):
-            continue
-        out.append({"path": path, "size": int(x.get("Size") or x.get("size") or 0)})
-    return out
-
-
-def _source_tree_files(source: str, task_key: str) -> list[dict]:
-    spec = MODEL_SOURCES[task_key]
-    if source == "modelscope":
-        return _ms_tree_files(spec["ms_repo"])
-    base = "https://hf-mirror.com" if source == "hf-mirror" else "https://huggingface.co"
-    return _hf_tree_files(base, spec["hf_repo"])
-
-
-def _probe_url_ms(url: str, timeout: int = 7):
-    t0 = time.time()
-    try:
-        req = urllib.request.Request(url, headers={"User-Agent": "KoeSub", "Range": "bytes=0-1023"})
-        with _urlopen(req, timeout=timeout) as r:
-            r.read(1024)
-        return int((time.time() - t0) * 1000)
-    except Exception:
-        return None
-
-
-def _order_sources(task_key: str, mode: str, log_fn) -> list[str]:
-    """返回按优先级/实测速度排序的可用下载源。"""
-    spec = MODEL_SOURCES[task_key]
-    if mode == "modelscope":
-        pref = ["modelscope", "hf-mirror", "huggingface"]
-    elif mode == "hf-mirror":
-        pref = ["hf-mirror", "huggingface"]
-    elif mode == "huggingface":
-        pref = ["huggingface", "hf-mirror"]
-    else:
-        pref = ["modelscope", "hf-mirror", "huggingface"]
-    if not spec.get("ms_repo"):
-        if mode == "modelscope":
-            log_fn("[提示] 魔搭未收录该模型（Sakura 仅 HuggingFace 提供），自动改用 HF-Mirror / 官方。")
-        pref = [x for x in pref if x != "modelscope"]
-    if mode == "hf-mirror":
-        pref = [x for x in pref if x != "modelscope"]
-    elif mode == "huggingface":
-        pref = [x for x in pref if x != "modelscope"]
-    if mode in ("auto", "modelscope") or len(pref) > 1:
-        if mode == "auto":
-            measured = {}
-            for src in pref:
-                ms = _probe_url_ms(_source_file_url(src, task_key, spec["probe"]))
-                measured[src] = ms
-                log_fn(f"[测速] {SOURCE_NAMES[src]}：{'超时/失败' if ms is None else f'{ms} ms'}")
-            ok = sorted((s for s in pref if measured.get(s) is not None), key=lambda s: measured[s])
-            if ok:
-                log_fn("[选源] " + " → ".join(SOURCE_NAMES[s] for s in ok) + "（优先最快）")
-                return ok
-            log_fn("[选源] 全部测速失败，按默认顺序重试。")
-        elif mode == "modelscope":
-            # 只指定了魔搭时也保留回退，单一源失败仍可下载
-            pass
-    return pref
-
-
 # ---------------------------------------------------------------------------
 # 主窗口
 # ---------------------------------------------------------------------------
@@ -806,40 +811,54 @@ THEMES = {
                    card="#1e2022", border="#34373b", text="#f1f0ec", muted="#a9a69f", ok="#62bd84", bad="#e57373",
                    subtitle_bg="#08090a", subtitle_fg="#ffffff", soft="#26292c", toolbar="#101112", status="#0c0d0e",
                    button="#2b2e32", button_hover="#3a3e44", table_head="#24272a", selection="#4a3a22",
-                   accent_soft="#322817", danger_bg="#42262a", sidebar_fg="#d3d1ca", sidebar_muted="#85827b"),
+                   accent_soft="#322817", danger_bg="#42262a", sidebar_fg="#d3d1ca", sidebar_muted="#85827b",
+                   on_accent="#17130b"),
+    "white": dict(sidebar="#f7f8fa", hover="#e8ecf2", accent="#2f6fdb", accent_dark="#1f5bc4", bg="#ffffff",
+                  card="#ffffff", border="#d5dae2", text="#161b22", muted="#667085", ok="#15803d", bad="#c92a2a",
+                  subtitle_bg="#101418", subtitle_fg="#ffffff", soft="#f3f5f8", toolbar="#ffffff", status="#f0f2f5",
+                  button="#edf0f4", button_hover="#dfe4eb", table_head="#f2f4f7", selection="#cfe0fb",
+                  accent_soft="#e3edfb", danger_bg="#fdecec", sidebar_fg="#242c37", sidebar_muted="#7a8695",
+                  on_accent="#ffffff"),
     "light": dict(sidebar="#1d232d", hover="#2b3442", accent="#2563eb", accent_dark="#1d4ed8", bg="#f1f3f6",
                   card="#ffffff", border="#d8dee8", text="#111827", muted="#5f6b7c", ok="#15803d", bad="#c92a2a",
                   subtitle_bg="#0f172a", subtitle_fg="#ffffff", soft="#f6f8fb", toolbar="#ffffff", status="#e9edf3",
                   button="#e6ebf2", button_hover="#d8e0ea", table_head="#eef1f6", selection="#d5e4fb",
-                  accent_soft="#e2ecfc", danger_bg="#fde8e8", sidebar_fg="#c9d1dc", sidebar_muted="#7b8798"),
+                  accent_soft="#e2ecfc", danger_bg="#fde8e8", sidebar_fg="#c9d1dc", sidebar_muted="#7b8798",
+                  on_accent="#ffffff"),
     "dark": dict(sidebar="#0c1017", hover="#1b2330", accent="#4b93ff", accent_dark="#3377e0", bg="#11151c",
                  card="#191f29", border="#2b3442", text="#edf1f7", muted="#8e9aab", ok="#56c27d", bad="#ee6b73",
                  subtitle_bg="#05070a", subtitle_fg="#ffffff", soft="#212936", toolbar="#0f131a", status="#0b0f15",
                  button="#252e3c", button_hover="#323d4e", table_head="#202836", selection="#274a78",
-                 accent_soft="#1b3254", danger_bg="#3b2227", sidebar_fg="#c4cddb", sidebar_muted="#687487"),
+                 accent_soft="#1b3254", danger_bg="#3b2227", sidebar_fg="#c4cddb", sidebar_muted="#687487",
+                 on_accent="#ffffff"),
     "sakura": dict(sidebar="#3b1f2b", hover="#5b2c3e", accent="#c92a6d", accent_dark="#a91f59", bg="#fbf4f7",
                    card="#ffffff", border="#eccbd9", text="#32101f", muted="#8a6173", ok="#157f4b", bad="#c92a2a",
                    subtitle_bg="#3b0a1f", subtitle_fg="#fff1f6", soft="#f9edf3", toolbar="#fff9fb", status="#f2e4eb",
                    button="#f6e2ec", button_hover="#efd3e1", table_head="#f6e6ee", selection="#f3c9dc",
-                   accent_soft="#fbe0ec", danger_bg="#fde8e8", sidebar_fg="#ead6df", sidebar_muted="#b58b9e"),
+                   accent_soft="#fbe0ec", danger_bg="#fde8e8", sidebar_fg="#ead6df", sidebar_muted="#b58b9e",
+                   on_accent="#ffffff"),
     "violet": dict(sidebar="#201d40", hover="#302b5c", accent="#6d4bd8", accent_dark="#5837be", bg="#f5f3fb",
                    card="#ffffff", border="#dcd5ef", text="#1c1738", muted="#685f86", ok="#157f4b", bad="#c92a2a",
                    subtitle_bg="#1e1b4b", subtitle_fg="#f5f3ff", soft="#f1eefb", toolbar="#fbfaff", status="#e9e5f6",
                    button="#e8e3f7", button_hover="#dcd5f1", table_head="#eeeaf9", selection="#d8cdf7",
-                   accent_soft="#e8e0fb", danger_bg="#fde8e8", sidebar_fg="#d6d0eb", sidebar_muted="#938bb2"),
+                   accent_soft="#e8e0fb", danger_bg="#fde8e8", sidebar_fg="#d6d0eb", sidebar_muted="#938bb2",
+                   on_accent="#ffffff"),
     "forest": dict(sidebar="#123128", hover="#1e4639", accent="#0f8a5f", accent_dark="#0a6f4b", bg="#f2f8f5",
                    card="#ffffff", border="#cfe4d9", text="#0f2b21", muted="#587568", ok="#157f4b", bad="#c92a2a",
                    subtitle_bg="#0f2e22", subtitle_fg="#ecfdf5", soft="#ebf5f0", toolbar="#fbfefc", status="#e2efe8",
                    button="#dfeee6", button_hover="#cfe4d8", table_head="#e8f3ed", selection="#c3e5d4",
-                   accent_soft="#d9f0e4", danger_bg="#fde8e8", sidebar_fg="#cfe2d9", sidebar_muted="#7e9e90"),
+                   accent_soft="#d9f0e4", danger_bg="#fde8e8", sidebar_fg="#cfe2d9", sidebar_muted="#7e9e90",
+                   on_accent="#ffffff"),
     "amber": dict(sidebar="#2d1d10", hover="#452d19", accent="#c46a0a", accent_dark="#a15506", bg="#fbf7ee",
                   card="#ffffff", border="#e8dcc2", text="#2b1b0d", muted="#82694f", ok="#157f4b", bad="#c92a2a",
                   subtitle_bg="#2d1b0e", subtitle_fg="#fffbeb", soft="#f8f1e2", toolbar="#fffdf8", status="#f2e9d7",
                   button="#f1e4cb", button_hover="#e7d5b4", table_head="#f6edda", selection="#edd3a5",
-                  accent_soft="#f8e7c8", danger_bg="#fde8e8", sidebar_fg="#e6d3bd", sidebar_muted="#a48a6e"),
+                  accent_soft="#f8e7c8", danger_bg="#fde8e8", sidebar_fg="#e6d3bd", sidebar_muted="#a48a6e",
+                  on_accent="#ffffff"),
 }
 THEME_CHOICES = [
-    ("专业深色 Studio（默认）", "studio"),
+    ("Studio 专业深色", "studio"),
+    ("纯白 White", "white"),
     ("浅色蓝 Light", "light"),
     ("深色夜 Dark", "dark"),
     ("樱花粉 Sakura", "sakura"),
@@ -851,7 +870,7 @@ LAYOUT_PRESETS = [("标准工作区", "standard"), ("预览优先", "preview"), 
 _GLOBAL_COLOR_NAMES = ["C_SIDEBAR", "C_SIDEBAR_HOVER", "C_ACCENT", "C_ACCENT_DARK", "C_BG", "C_CARD", "C_BORDER",
                        "C_TEXT", "C_MUTED", "C_OK", "C_BAD", "C_SUB_BG", "C_SUB_FG", "C_SOFT", "C_TOOLBAR",
                        "C_STATUS", "C_BUTTON", "C_BUTTON_HOVER", "C_TABLE_HEAD", "C_SELECT", "C_ACCENT_SOFT",
-                       "C_DANGER_BG", "C_SIDEBAR_FG", "C_SIDEBAR_MUTED"]
+                       "C_DANGER_BG", "C_SIDEBAR_FG", "C_SIDEBAR_MUTED", "C_ON_ACCENT"]
 globals().update({_n: None for _n in _GLOBAL_COLOR_NAMES})
 
 
@@ -880,18 +899,205 @@ def apply_theme(name: str) -> None:
                        ("accent_soft", "C_ACCENT_SOFT"), ("danger_bg", "C_DANGER_BG"), ("sidebar_fg", "C_SIDEBAR_FG"),
                        ("sidebar_muted", "C_SIDEBAR_MUTED")]:
         globals()[gname] = t.get(key, defaults[key])
+    globals()["C_ON_ACCENT"] = t.get("on_accent", "#17130b")   # 强调色按钮上的文字色（金底深字 / 蓝底白字）
+
+
+class NiceCheck(tk.Frame):
+    """自绘复选框 / 单选框：深色方框 + 金色勾（选中一眼可辨）。
+    原生 Tk Checkbutton 在 Windows 上用 selectcolor 填满整个指示块（未选中也是金色），
+    根本看不出是否勾选——这里用 Canvas 画：未选=暗底灰框，选中=金底深色勾。"""
+
+    _IGNORED = {"activebackground", "activeforeground", "selectcolor", "anchor", "indicatoron", "wraplength",
+                "disabledforeground", "relief", "overrelief", "offrelief", "takefocus", "highlightthickness", "bd"}
+
+    def __init__(self, master, text="", variable=None, value=None, radio=False, bg=None, fg=None,
+                 font=None, command=None, state="normal", **kw):
+        for _k in list(kw):
+            if _k in self._IGNORED:
+                kw.pop(_k, None)
+        bg = bg or master.cget("bg")
+        super().__init__(master, bg=bg, **kw)
+        self.variable = variable
+        self.value = value
+        self._radio = radio
+        self._command = command
+        self._state = "normal"
+        self._text = text
+        self._base_fg = fg or C_TEXT
+        self._font = font or F(9)
+        self._bg = bg
+        self._hover = False
+        box = S(18)
+        self.cv = tk.Canvas(self, width=18, height=18, bg=bg, highlightthickness=0, bd=0, cursor="hand2")
+        self.cv.pack(side="left")
+        self.lbl = tk.Label(self, text=text, bg=bg, fg=self._base_fg, font=self._font, cursor="hand2")
+        self.lbl.pack(side="left", padx=(6, 0))
+        for w in (self.cv, self.lbl):
+            w.bind("<Button-1>", self._on_click)
+            w.bind("<Enter>", lambda e: self._set_hover(True))
+            w.bind("<Leave>", lambda e: self._set_hover(False))
+        if self.variable is not None:
+            try:
+                self.variable.trace_add("write", lambda *a: self._redraw())
+            except Exception:
+                pass
+        if state == "disabled":
+            self._state = "disabled"
+        self._redraw()
+
+    def _is_on(self) -> bool:
+        if self.variable is None:
+            return False
+        try:
+            v = self.variable.get()
+        except Exception:
+            return False
+        if self._radio:
+            return str(v) == str(self.value)
+        return bool(v)
+
+    def _set_hover(self, on: bool):
+        self._hover = on
+        self._redraw()
+
+    def _on_click(self, _ev=None):
+        if self._state == "disabled":
+            return
+        if self.variable is not None:
+            if self._radio:
+                self.variable.set(self.value)
+            else:
+                self.variable.set(not bool(self.variable.get()))
+        if callable(self._command):
+            try:
+                self._command()
+            except Exception:
+                pass
+        self._redraw()
+
+    def _redraw(self):
+        cv = self.cv
+        try:
+            cv.delete("all")
+            box = S(18)
+            pad = max(1, S(1))
+            on = self._is_on()
+            dis = self._state == "disabled"
+            acc, txt, mut, card, soft = C_ACCENT, C_TEXT, C_MUTED, C_CARD, C_SOFT
+            if dis:
+                outline, fill = C_BORDER, soft
+            elif on:
+                outline, fill = acc, acc
+            else:
+                outline, fill = (acc if self._hover else mut), card
+            w = max(1, S(2))
+            if self._radio:
+                cv.create_oval(pad + 1, pad + 1, box - pad - 1, box - pad - 1, fill=fill, outline=outline, width=w)
+                if on and not dis:
+                    r = box * 0.24
+                    cx = cy = box / 2.0
+                    cv.create_oval(cx - r, cy - r, cx + r, cy + r, fill="#1b1409", outline="")
+            else:
+                rr = S(3)
+                x0, y0, x1, y1 = pad + 1, pad + 1, box - pad - 1, box - pad - 1
+                pts = [x0 + rr, y0, x1 - rr, y0, x1, y0, x1, y0 + rr, x1, y1 - rr, x1, y1,
+                       x1 - rr, y1, x0 + rr, y1, x0, y1, x0, y1 - rr, x0, y0 + rr, x0, y0]
+                cv.create_polygon(pts, smooth=True, splinesteps=8, fill=fill, outline=outline, width=w)
+                if on and not dis:
+                    cv.create_line(box * 0.26, box * 0.52, box * 0.44, box * 0.69, box * 0.76, box * 0.31,
+                                   fill="#1b1409", width=max(2, S(2.4)), capstyle="round", joinstyle="round")
+            fg = (mut if dis else (C_ACCENT if (self._radio or not on) and False else self._base_fg))
+            self.lbl.configure(text=self._text, fg=fg, cursor=("arrow" if dis else "hand2"))
+        except Exception:
+            pass
+
+    def configure(self, **kw):
+        for k in ("text", "state", "fg", "bg", "font", "command", "variable", "value", "radio"):
+            if k in kw:
+                if k == "text":
+                    self._text = kw[k]
+                elif k == "state":
+                    self._state = kw[k]
+                elif k == "fg":
+                    self._base_fg = kw[k]
+                elif k == "bg":
+                    self._bg = kw[k]
+                    try:
+                        super().configure(bg=kw[k])
+                        self.cv.configure(bg=kw[k])
+                    except Exception:
+                        pass
+                elif k == "font":
+                    self._font = kw[k]
+                else:
+                    setattr(self, {"command": "_command", "variable": "variable", "value": "value", "radio": "_radio"}[k], kw[k])
+        rest = {k: v for k, v in kw.items() if k not in ("text", "state", "fg", "bg", "font", "command", "variable", "value", "radio")}
+        if rest:
+            try:
+                super().configure(**rest)
+            except Exception:
+                pass
+        self._redraw()
+
+    config = configure
+
+    def cget(self, key):
+        if key == "state":
+            return self._state
+        if key == "text":
+            return self._text
+        return super().cget(key)
+
+    def invoke(self):
+        self._on_click()
+
+
+def NiceRadio(master, text="", variable=None, value=None, **kw):
+    return NiceCheck(master, text=text, variable=variable, value=value, radio=True, **kw)
 
 
 class KoeSubGUI(tk.Tk):
     def __init__(self):
         super().__init__()
+        global UI_SCALE
+        try:
+            dpi_scale = max(1.0, float(self.winfo_fpixels("1i")) / 96.0)
+        except Exception:
+            dpi_scale = 1.0
+        try:
+            sw, sh = int(self.winfo_screenwidth()), int(self.winfo_screenheight())
+        except Exception:
+            sw, sh = 1920, 1080
+        # 取系统 DPI 缩放与屏幕可容纳缩放中的较小值，任何分辨率/缩放下都完整显示
+        fit_w = max(0.5, (sw - 40) / 1360.0)
+        fit_h = max(0.5, (sh - 120) / 860.0)
+        UI_SCALE = max(0.55, min(dpi_scale, fit_w, fit_h))
+        _sc = os.environ.get("KOESUB_TK_SCALING", "").strip()
+        if _sc:
+            try:
+                UI_SCALE = max(0.5, float(_sc))
+            except Exception:
+                pass
+        try:
+            self.tk.call("tk", "scaling", 1.3333333 * UI_SCALE)
+        except Exception:
+            pass
         load_gui_prefs()
+        if i18n is not None:
+            i18n.set_language(GUI_PREFS.get("language", "zh-CN"))
         apply_theme(GUI_PREFS.get("theme", "studio"))
         self._cursor_active = False
         self._cursor_cur = self._find_asset("docs/images/koesub_cursor.cur")
-        self.title("KoeSub Studio — AI翻译 · 本地字幕与硬字幕工作台")
-        self.geometry("1360x860")
-        self.minsize(1120, 720)
+        self.title("KoeSub · " + i18("字幕识别与翻译工作台"))
+        try:
+            sw, sh = int(self.winfo_screenwidth()), int(self.winfo_screenheight())
+        except Exception:
+            sw, sh = 1920, 1080
+        _w, _h = min(int(1360 * UI_SCALE), sw), min(int(860 * UI_SCALE), sh)
+        _x = max(0, (sw - _w) // 2)
+        _y = max(0, (sh - _h) // 2 - S(8))
+        self.geometry(f"{_w}x{_h}+{_x}+{_y}")
+        self.minsize(min(S(1120), _w), min(S(720), _h))
         self.configure(bg=C_BG)
         if IS_WIN:
             try:
@@ -953,6 +1159,10 @@ class KoeSubGUI(tk.Tk):
         self._redo_stack: list = []
         self._photo_refs: list = []
         self._icon_refs: dict = {}
+        self._avatar_cache: dict = {}
+        self._pet = None
+        self._pet_state = "idle"
+        self._side_avatar_label = None
         self._side_visible = bool(GUI_PREFS.get("sidebar_visible", True))
         self._sidebar_user_visible = self._side_visible
         self._sash_save_after = None
@@ -961,16 +1171,24 @@ class KoeSubGUI(tk.Tk):
         self.pages: dict[str, tk.Frame] = {}
         self.nav_buttons: dict[str, tk.Button] = {}
         self.page_meta: dict[str, tuple[str, str]] = {
-            "generate": ("生成字幕", "选择视频，一键完成语音识别 / 硬字幕 OCR 与本地 AI翻译"),
-            "preview": ("预览 · 时间轴 · 校对导出", "加载视频预览画面，时间轴跳转，逐句校对并手动导出 SRT / ASS"),
-            "models": ("模型管理", "设置模型路径、检测完整性、一键下载缺失模型与运行时"),
-            "log": ("运行日志", "完整处理日志，出错时先看这里"),
-            "appearance": ("外观与布局", "主题配色、界面字体、看板娘光标与工作区布局，全部即时预览并持久化保存"),
-            "about": ("关于 KoeSub", "本地 AI翻译字幕工作室 · 作者、链接与赞助"),
+            "generate": ("生成字幕", ""),
+            "preview": ("预览 · 时间轴 · 校对导出", ""),
+            "models": ("模型管理", ""),
+            "log": ("运行日志", ""),
+            "appearance": ("外观与布局", ""),
+            "about": ("关于 KoeSub", ""),
         }
         self.dl_busy = False
         self.dl_stop: threading.Event | None = None
         self.dl_start_buttons: list[tk.Widget] = []
+        self._pending_theme: str | None = None
+        self._status_traced = False
+        self._build_all_ui(start_page="generate", trace_status=True)
+        self._poll_after = self.after(100, self._poll)
+
+    def _build_all_ui(self, start_page: str = "generate", trace_status: bool = False):
+        """按当前 C_* 调色板搭建整套界面；首次启动与原地切换主题共用同一入口。"""
+        self.configure(bg=C_BG)
         self._build_style()
         self._build_menu()
         self._build_layout()
@@ -981,12 +1199,16 @@ class KoeSubGUI(tk.Tk):
         self._build_appearance_page()
         self._build_about_page()
         self._bind_shortcuts()
-        if hasattr(self, "var_status"):
+        if trace_status and hasattr(self, "var_status") and not self._status_traced:
             self.var_status.trace_add("write", lambda *_: self._mirror_status())
-        self.show_page("generate")
+            self._status_traced = True
+        self._apply_language(self)
+        self.show_page(start_page)
         self._refresh_model_status()
-        self._setup_cursor()
-        self._poll_after = self.after(100, self._poll)
+        if not getattr(self, "_cursor_active", False):
+            self._setup_cursor()
+        if getattr(self, "_pet", None) is None:
+            self._setup_pet()
 
     # ------------------------------------------------------------------ assets
     def _find_asset(self, rel: str):
@@ -1009,60 +1231,252 @@ class KoeSubGUI(tk.Tk):
             return None
 
     # ------------------------------------------------------------------ cursor
-    def _setup_cursor(self):
-        if IS_WIN and GUI_PREFS.get("custom_cursor", True) and self._cursor_cur:
-            self.bind("<Enter>", self._cursor_on, add="+")
-            self.bind("<Leave>", self._cursor_leave, add="+")
-            self.protocol("WM_DELETE_WINDOW", self._on_close)
-            self._cursor_poll_after = self.after(250, self._cursor_poll)
-
-    def _cursor_on(self, event=None):
-        if event is not None and str(getattr(event, "detail", "")) == "NotifyInferior":
-            return
-        self._set_cursor_custom()
-
-    def _cursor_leave(self, event=None):
-        if event is not None and str(getattr(event, "detail", "")) == "NotifyInferior":
-            return
-        self._restore_cursor_system()
-
-    def _set_cursor_custom(self):
-        if self._cursor_active or not IS_WIN or not self._cursor_cur:
-            return
+    def _cursor_tk_spec(self):
+        """把金色光标复制到纯英文临时路径，返回 Tk 可用的 @光标 描述。"""
+        if not self._cursor_cur:
+            return ""
         try:
-            u = ctypes.windll.user32
-            h = u.LoadImageW(None, str(self._cursor_cur), 2, 0, 0, 0x10)
-            if h and u.SetSystemCursor(h, 32512):
-                self._cursor_active = True
+            import tempfile, shutil
+            dst = Path(tempfile.gettempdir()) / "koesub_cursor.cur"
+            src_m = self._cursor_cur.stat().st_mtime
+            if not dst.exists() or dst.stat().st_mtime != src_m:
+                shutil.copyfile(self._cursor_cur, dst)
+                try:
+                    os.utime(dst, (src_m, src_m))
+                except Exception:
+                    pass
+            return "@" + str(dst).replace("\\", "/")
+        except Exception:
+            return ""
+
+    def _setup_cursor(self):
+        """只给 Tk 控件设置光标，不调用 SetSystemCursor；按钮/下拉等统一显示手型。"""
+        self._cursor_spec = ""
+        if IS_WIN and GUI_PREFS.get("custom_cursor", True) and self._cursor_cur:
+            self._cursor_spec = self._cursor_tk_spec()
+        try:
+            self.option_add("*Listbox.cursor", "hand2")
         except Exception:
             pass
+        self._apply_custom_cursors()
+
+    def _apply_custom_cursors(self):
+        enabled = bool(IS_WIN and GUI_PREFS.get("custom_cursor", True) and self._cursor_spec)
+        base = self._cursor_spec if enabled else ""
+        try:
+            self.configure(cursor=base)
+        except Exception:
+            pass
+        hand_types = {"Button", "TButton", "TCombobox", "Combobox", "TCheckbutton", "TRadiobutton",
+                      "Treeview", "Listbox", "TScale", "Scale", "TSpinbox", "Spinbox"}
+        skip_types = {"Entry", "TEntry", "Text"}
+        popdowns = []
+
+        def visit(w):
+            try:
+                cls = w.winfo_class()
+            except Exception:
+                return
+            try:
+                if cls in hand_types:
+                    w.configure(cursor="hand2")
+                elif cls in skip_types:
+                    pass
+                else:
+                    cur = str(w.cget("cursor") or "")
+                    if cur in ("", "arrow", "left_ptr"):
+                        w.configure(cursor=base)
+                if cls in ("TCombobox", "Combobox"):
+                    popdowns.append(w)
+            except Exception:
+                pass
+            try:
+                for ch in w.winfo_children():
+                    visit(ch)
+            except Exception:
+                pass
+
+        visit(self)
+        # 下拉列表在首次弹出时由 Tk 创建，提前给它手型光标
+        for cb in popdowns:
+            try:
+                pop = str(self.tk.call("ttk::combobox::PopdownWindow", cb))
+                for rel in (".f.l",):
+                    try:
+                        self.tk.call(pop + rel, "configure", "-cursor", "hand2")
+                    except Exception:
+                        pass
+                # 递归设置弹出窗内所有 Listbox
+                def walk_tk(path):
+                    try:
+                        kids = self.tk.splitlist(self.tk.call("winfo", "children", path))
+                    except Exception:
+                        kids = ()
+                    for k in kids:
+                        k = str(k)
+                        try:
+                            if str(self.tk.call("winfo", "class", k)) == "Listbox":
+                                self.tk.call(k, "configure", "-cursor", "hand2")
+                        except Exception:
+                            pass
+                        walk_tk(k)
+                walk_tk(pop)
+            except Exception:
+                pass
 
     def _restore_cursor_system(self):
-        if not self._cursor_active or not IS_WIN:
-            self._cursor_active = False
-            return
-        try:
-            ctypes.windll.user32.SystemParametersInfoW(0x57, 0, None, 2)
-        except Exception:
-            pass
-        self._cursor_active = False
+        """兼容旧调用：不再改系统光标，系统与手型光标始终正常。"""
+        return
 
-    def _cursor_poll(self):
-        if not self.winfo_exists():
+    # ------------------------------------------------------------------ desktop pet
+    def _pet_asset(self, state: str):
+        alias = {"sleep": "idle", "pat": "happy", "drag": "idle", "dizzy": "idle"}
+        for st in (state, alias.get(state, "idle")):
+            p = self._find_asset(f"docs/images/pet_{st}.png")
+            if p:
+                return p
+        return self._find_asset("docs/images/pet_idle.png") or self._find_asset("docs/images/mascot_chibi.png")
+
+    def _avatar_photo(self, state: str, size: int = 46):
+        key = ("avatar", state, size)
+        if key in self._avatar_cache:
+            return self._avatar_cache[key]
+        p = self._pet_asset(state)
+        if not p:
+            return None
+        try:
+            from PIL import Image, ImageTk
+            px = max(1, S(size))
+            im = Image.open(p).convert("RGBA").resize((px, px), Image.LANCZOS)
+            ph = ImageTk.PhotoImage(im)
+            self._avatar_cache[key] = ph
+            return ph
+        except Exception:
+            return None
+
+    def _setup_pet(self):
+        if PetController is None:
+            self._pet = None
             return
         try:
-            x, y = self.winfo_pointerxy()
-            rx, ry = self.winfo_rootx(), self.winfo_rooty()
-            inside = rx <= x < rx + self.winfo_width() and ry <= y < ry + self.winfo_height() and self.state() != "withdrawn"
-            if inside and not self._cursor_active:
-                self._set_cursor_custom()
-            elif not inside and self._cursor_active:
-                self._restore_cursor_system()
+            self._pet = PetController(
+                self, (RES, BASE), GUI_PREFS,
+                save_cb=self._save_pet_prefs,
+                scale_fn=S, font_fn=F,
+                theme={"card": C_CARD, "text": C_TEXT, "accent": C_ACCENT},
+                open_main=self._pet_open_main,
+                hide=self._hide_pet_setting,
+                quit_app=self._on_close,
+            )
+        except Exception as _pet_exc:
+            self._pet = None
+            self._pet_err = repr(_pet_exc)
+            return
+        if i18n is not None and hasattr(self._pet, "set_translate"):
+            try:
+                self._pet.set_translate(i18n.tr)
+            except Exception:
+                pass
+        if GUI_PREFS.get("desktop_pet", True):
+            self._pet.show()
+        self._set_pet_state("idle", force=True)
+
+    def _pet_notify(self, event: str):
+        """操作事件 → 桌宠表情 / 音效 / 气泡。"""
+        pet = getattr(self, "_pet", None)
+        if pet is None:
+            return
+        try:
+            pet.notify(event)
         except Exception:
             pass
-        self._cursor_poll_after = self.after(300, self._cursor_poll)
+
+    def _set_pet_state(self, state: str, force: bool = False, reset_after: int = 0):
+        if state not in ("idle", "happy", "sad", "work", "sleep", "pat"):
+            state = "idle"
+        self._pet_state = state
+        # 侧边栏头像同步表情
+        ph_small = self._avatar_photo(state, 46)
+        if ph_small is not None and getattr(self, "_side_avatar_label", None) is not None:
+            try:
+                if self._side_avatar_label.winfo_exists():
+                    self._side_avatar_label.configure(image=ph_small)
+                    self._side_avatar_label.image = ph_small
+            except Exception:
+                pass
+        pet = getattr(self, "_pet", None)
+        if pet is not None:
+            try:
+                pet.set_state(state, reset_after=reset_after or 0, force=force)
+            except Exception:
+                pass
+
+    def _show_pet(self):
+        pet = getattr(self, "_pet", None)
+        if pet is not None:
+            try:
+                pet.show()
+            except Exception:
+                pass
+
+    def _pet_open_main(self):
+        try:
+            self.deiconify()
+            self.lift()
+            self.focus_force()
+        except Exception:
+            pass
+
+    def _save_pet_prefs(self):
+        try:
+            cfg = read_config()
+            g = cfg.setdefault("gui", {})
+            g["pet_x"] = GUI_PREFS.get("pet_x")
+            g["pet_y"] = GUI_PREFS.get("pet_y")
+            g["pet_scale"] = GUI_PREFS.get("pet_scale", "m")
+            g["pet_walk"] = bool(GUI_PREFS.get("pet_walk", True))
+            g["pet_sound"] = bool(GUI_PREFS.get("pet_sound", True))
+            save_config(cfg)
+        except Exception:
+            pass
+
+    def _destroy_pet(self):
+        pet = getattr(self, "_pet", None)
+        if pet is not None:
+            try:
+                pet.destroy()
+            except Exception:
+                pass
+
+    def _hide_pet_setting(self):
+        self._destroy_pet()
+        GUI_PREFS["desktop_pet"] = False
+        try:
+            cfg = read_config()
+            cfg.setdefault("gui", {})["desktop_pet"] = False
+            save_config(cfg)
+        except Exception:
+            pass
+        try:
+            if hasattr(self, "var_desktop_pet"):
+                self.var_desktop_pet.set(False)
+        except Exception:
+            pass
+        try:
+            self.var_status.set("桌面萌宠已隐藏（可在「外观与布局」重新开启）")
+        except Exception:
+            pass
+
+    def _apply_pet_prefs(self, enabled: bool):
+        GUI_PREFS["desktop_pet"] = bool(enabled)
+        if enabled:
+            self._show_pet()
+            self._set_pet_state("idle", force=True)
+        else:
+            self._destroy_pet()
 
     def _on_close(self):
+        self._destroy_pet()
         self._restore_cursor_system()
         self.destroy()
 
@@ -1083,10 +1497,14 @@ class KoeSubGUI(tk.Tk):
         except Exception:
             pass
         try:
+            self._destroy_pet()
+        except Exception:
+            pass
+        try:
             self._restore_cursor_system()
         except Exception:
             pass
-        for _attr in ("_poll_after", "_cursor_poll_after", "_play_after", "_live_after"):
+        for _attr in ("_poll_after", "_cursor_poll_after", "_play_after", "_live_after", "_pet_reset_after"):
             _aid = getattr(self, _attr, None)
             if _aid:
                 try:
@@ -1129,13 +1547,13 @@ class KoeSubGUI(tk.Tk):
         self.option_add("*Text.selectForeground", "#ffffff")
         self.option_add("*Listbox.background", C_CARD)
         self.option_add("*Listbox.foreground", C_TEXT)
-        style.configure("Treeview", font=F(9), rowheight=28, background=C_CARD, fieldbackground=C_CARD,
+        style.configure("Treeview", font=F(9), rowheight=S(28), background=C_CARD, fieldbackground=C_CARD,
                         foreground=C_TEXT, bordercolor=C_BORDER, lightcolor=C_CARD, darkcolor=C_CARD, borderwidth=0)
         style.map("Treeview", background=[("selected", C_SELECT)], foreground=[("selected", C_TEXT)])
         style.configure("Treeview.Heading", font=F(9, True), background=C_TABLE_HEAD, foreground=C_MUTED,
                         relief="flat", padding=(6, 5), bordercolor=C_BORDER)
         style.map("Treeview.Heading", background=[("active", C_BUTTON_HOVER)])
-        style.configure("Horizontal.TProgressbar", troughcolor=C_SOFT, background=C_ACCENT, thickness=6,
+        style.configure("Horizontal.TProgressbar", troughcolor=C_SOFT, background=C_ACCENT, thickness=S(6),
                         bordercolor=C_BORDER, lightcolor=C_ACCENT, darkcolor=C_ACCENT)
         style.configure("Vertical.TScrollbar", background=C_BUTTON, troughcolor=C_BG, bordercolor=C_BG,
                         arrowcolor=C_MUTED, width=10)
@@ -1146,18 +1564,20 @@ class KoeSubGUI(tk.Tk):
 
     def _button(self, parent, text, command, kind="secondary", **kw):
         colors = {
-            "primary": (C_ACCENT, "#17130b", C_ACCENT_DARK, C_ACCENT),
+            "primary": (C_ACCENT, C_ON_ACCENT, C_ACCENT_DARK, C_ACCENT),
             "secondary": (C_BUTTON, C_TEXT, C_BUTTON_HOVER, C_BORDER),
             "ghost": (parent.cget("bg") if "bg" not in kw else kw["bg"], C_MUTED, C_BUTTON_HOVER, C_BG),
             "danger": (C_DANGER_BG, C_BAD, C_BAD, C_DANGER_BG),
         }
         bg, fg, active, border = colors.get(kind, colors["secondary"])
         kw.pop("bg", None)
+        padx = kw.pop("padx", 14)
+        pady = kw.pop("pady", 6)
         return tk.Button(
             parent, text=text, command=command, bg=bg, fg=fg, activebackground=active, activeforeground=fg,
             relief="flat", bd=0, highlightthickness=1 if border else 0,
-            highlightbackground=border, highlightcolor=border, padx=12, pady=5, font=F(9, kind == "primary"),
-            cursor="hand2", takefocus=0, **kw,
+            highlightbackground=border, highlightcolor=border, padx=padx, pady=pady, font=F(9, kind == "primary"),
+            anchor="center", justify="center", cursor="hand2", takefocus=0, **kw,
         )
 
     def _card(self, parent, title=None, subtitle=None, pad=(14, 10)):
@@ -1255,7 +1675,7 @@ class KoeSubGUI(tk.Tk):
         try:
             from PIL import Image, ImageTk
             im = Image.open(p).convert("RGBA")
-            im.thumbnail((box_w, box_h), Image.LANCZOS)
+            im.thumbnail((max(1, S(box_w)), max(1, S(box_h))), Image.LANCZOS)
             ph = ImageTk.PhotoImage(im)
             self._photo_refs.append(ph)
             return ph
@@ -1264,7 +1684,14 @@ class KoeSubGUI(tk.Tk):
 
     # ------------------------------------------------------------------ menu
     def _build_menu(self):
-        menubar = tk.Menu(self)
+        old = getattr(self, "_menubar", None)
+        if old is not None:
+            try:
+                old.destroy()
+            except Exception:
+                pass
+        menubar = tk.Menu(self, tearoff=0)
+        self._menubar = menubar
         menu_kw = dict(tearoff=0, bg=C_CARD, fg=C_TEXT, activebackground=C_ACCENT, activeforeground="#ffffff",
                        disabledforeground=C_MUTED, relief="flat", bd=0)
 
@@ -1352,6 +1779,7 @@ class KoeSubGUI(tk.Tk):
             cmd("关于 KoeSub", lambda: self.show_page("about")),
         ])
         self.configure(menu=menubar)
+        self._i18n_menu(menubar)
 
     def _bind_shortcuts(self):
         def typing():
@@ -1436,16 +1864,151 @@ class KoeSubGUI(tk.Tk):
         keys = [k for _lab, k in THEME_CHOICES]
         cur = GUI_PREFS.get("theme", "studio")
         nxt = keys[(keys.index(cur) + 1) % len(keys)] if cur in keys else keys[0]
-        label = dict((k, lab) for lab, k in THEME_CHOICES).get(nxt, nxt)
-        if messagebox.askyesno("KoeSub · 外观", f"切换到【{label}】并重启界面？"):
+        self._apply_theme_live(nxt)
+
+    # ------------------------------------------------------------ 主题即时切换
+    def _save_theme_pref(self, key: str):
+        try:
             cfg = read_config()
-            cfg.setdefault("gui", {})["theme"] = nxt
+            cfg.setdefault("gui", {})["theme"] = key
+            save_config(cfg)
+        except Exception:
+            pass
+
+    def _on_theme_selected(self):
+        """外观页主题下拉：选中即应用（原地重建界面）并写入 config.json。"""
+        label = self.var_theme_label.get()
+        key = dict(THEME_CHOICES).get(label, "studio")
+        self._apply_theme_live(key)
+        self._update_theme_swatches()
+
+    def _apply_theme_live(self, key: str):
+        if key not in THEMES:
+            key = "studio"
+        GUI_PREFS["theme"] = key
+        self._save_theme_pref(key)
+        task_running = (self.proc is not None and self.proc.poll() is None)
+        if task_running or getattr(self, "dl_busy", False):
+            # 有任务在运行时延后到任务结束（_poll 中）自动重建，避免打断进度显示
+            self._pending_theme = key
             try:
-                save_config(cfg)
-            except Exception as e:
-                messagebox.showerror("KoeSub", f"保存失败：{e}")
-                return
-            self._restart_gui()
+                self.var_status.set("主题已保存，任务结束后自动应用")
+            except Exception:
+                pass
+            return
+        self._rebuild_ui_for_theme(key)
+
+    def _rebuild_ui_for_theme(self, key: str):
+        """不重启进程：记住所有 Tk 变量与日志内容 → 拆掉全部控件 → 按新调色板重建 → 回填。"""
+        cur_page = getattr(self, "_current_page", "generate")
+        saved_vars: dict[str, object] = {}
+        for name, val in list(self.__dict__.items()):
+            if isinstance(val, tk.Variable):
+                try:
+                    saved_vars[name] = val.get()
+                except Exception:
+                    pass
+        log_text = dl_log_text = ""
+        try:
+            if hasattr(self, "log") and self.log.winfo_exists():
+                log_text = self.log.get("1.0", "end-1c")
+        except Exception:
+            pass
+        try:
+            if hasattr(self, "dl_log") and self.dl_log.winfo_exists():
+                dl_log_text = self.dl_log.get("1.0", "end-1c")
+        except Exception:
+            pass
+        try:
+            saved_dl_pb = float(self.dl_pb["value"])
+        except Exception:
+            saved_dl_pb = 0.0
+        try:
+            self._pause()
+        except Exception:
+            pass
+        for _attr in ("_play_after", "_live_after"):
+            _aid = getattr(self, _attr, None)
+            if _aid:
+                try:
+                    self.after_cancel(_aid)
+                except Exception:
+                    pass
+                setattr(self, _attr, None)
+        try:
+            self._destroy_pet()
+        except Exception:
+            pass
+        self._pet = None
+        self._pending_theme = None
+        # 解除旧控件引用（重建时由各 _build_* 重新赋值）
+        self.pages = {}
+        self.nav_buttons = {}
+        self.nav_marks = {}
+        self.tb_nav_buttons = {}
+        self._tree_map = {}
+        self._avatar_cache = {}
+        self._icon_refs = {}
+        self._photo_refs = []
+        self._side_avatar = None
+        self._side_avatar_label = None
+        self._layout_btn = None
+        self._video_photo_item = None
+        self._video_photo = None
+        self._video_item_size = (0, 0)
+        self._tl_playhead = None
+        self._wave_peaks = []
+        self._preview_loaded_path = None
+        self._preview_selected = None
+        self._preview_split_applied = False
+        for w in self.winfo_children():
+            try:
+                w.destroy()
+            except Exception:
+                pass
+        try:
+            self.configure(menu="")
+        except Exception:
+            pass
+        self._menubar = None
+        apply_theme(key)
+        self._cursor_active = False
+        self._current_page = "generate"
+        self._build_all_ui(start_page="generate")
+        # 回填 Tk 变量（新控件绑定同名变量，set 即恢复）
+        for name, v in saved_vars.items():
+            try:
+                var = getattr(self, name, None)
+                if isinstance(var, tk.Variable):
+                    var.set(v)
+            except Exception:
+                pass
+        try:
+            self.var_theme_label.set(i18(next((lab for lab, k in THEME_CHOICES if k == key), THEME_CHOICES[0][0])))
+        except Exception:
+            pass
+        try:
+            self._mode_changed()
+        except Exception:
+            pass
+        try:
+            if log_text:
+                self.log.insert("end", log_text)
+                self.log.see("end")
+        except Exception:
+            pass
+        try:
+            if dl_log_text:
+                self.dl_log.insert("end", dl_log_text)
+                self.dl_log.see("end")
+            if saved_dl_pb:
+                self.dl_pb["value"] = saved_dl_pb
+        except Exception:
+            pass
+        self.show_page(cur_page if cur_page in self.pages else "generate")
+        if cur_page == "appearance":
+            self._update_theme_swatches()
+        self._mirror_status()
 
     def _mirror_status(self):
         if hasattr(self, "status_main") and hasattr(self, "var_status"):
@@ -1466,45 +2029,63 @@ class KoeSubGUI(tk.Tk):
         self.grid_columnconfigure(0, weight=1)
         self.grid_rowconfigure(1, weight=1)
 
-        # ---- 顶部快速工具栏 ----
-        tb = tk.Frame(self, bg=C_TOOLBAR, height=42)
+        # ---- 顶部工具栏：页面标签 + 快捷操作 ----
+        tb = tk.Frame(self, bg=C_TOOLBAR, height=48)
         tb.grid(row=0, column=0, sticky="ew")
         tb.grid_propagate(False)
         tk.Frame(tb, bg=C_BORDER, height=1).pack(side="bottom", fill="x")
         tk.Label(tb, text="KOESUB", bg=C_TOOLBAR, fg=C_TEXT, font=F(11, True)).pack(side="left", padx=(14, 4))
         tk.Label(tb, text="STUDIO", bg=C_TOOLBAR, fg=C_ACCENT, font=F(8, True)).pack(side="left", padx=(0, 12))
         tk.Frame(tb, bg=C_BORDER, width=1, height=22).pack(side="left", padx=(0, 8))
+        self.tb_nav_buttons = {}
 
-        def tb_btn(text, fn, primary=False, icon=None):
+        def tb_btn(text, fn, primary=False, icon=None, nav_key=None):
             bg = C_ACCENT if primary else C_TOOLBAR
-            fg = "#17130b" if primary else C_TEXT
+            fg = C_ON_ACCENT if primary else C_TEXT
             abg = C_ACCENT_DARK if primary else C_BUTTON_HOVER
             img = self._icon(icon, fg, 15) if icon else None
-            b = tk.Button(tb, text=text, command=fn, bg=bg, fg=fg, activebackground=abg, activeforeground="#17130b" if primary else C_TEXT,
+            b = tk.Button(tb, text=text, command=fn, bg=bg, fg=fg, activebackground=abg,
+                          activeforeground=C_ON_ACCENT if primary else C_TEXT,
                           image=img, compound="left" if img else "none", relief="flat", bd=0, highlightthickness=0,
-                          padx=8, pady=5, font=F(9, primary), cursor="hand2", takefocus=0)
+                          padx=9, pady=4, font=F(9, primary), cursor="hand2", takefocus=0,
+                          anchor="center", justify="center")
             if img:
                 b.image = img
-            b.pack(side="left", padx=1, pady=6)
+            b.pack(side="left", padx=1, pady=5)
+            if nav_key:
+                self.tb_nav_buttons[nav_key] = b
             return b
 
-        tb_btn("生成", self._run, primary=True, icon="play")
-        tb_btn("预览校对", lambda: self.show_page("preview"), icon="preview")
-        tb_btn("模型", lambda: self.show_page("models"), icon="models")
-        tk.Frame(tb, bg=C_BORDER, width=1, height=20).pack(side="left", padx=8)
+        tb_btn("生成字幕", lambda: self.show_page("generate"), icon="play", nav_key="generate")
+        tb_btn("预览校对", lambda: self.show_page("preview"), icon="preview", nav_key="preview")
+        tb_btn("模型管理", lambda: self.show_page("models"), icon="models", nav_key="models")
+        tk.Frame(tb, bg=C_BORDER, width=1, height=22).pack(side="left", padx=8)
+        self.tb_run = tb_btn("开始生成", self._run, primary=True, icon="play")
         tb_btn("打开视频", self._pick_preview_video, icon="video")
         tb_btn("导出 SRT", lambda: (self.show_page("preview"), self._export_subtitle("srt")), icon="export")
         tb_btn("导出 ASS", lambda: (self.show_page("preview"), self._export_subtitle("ass")), icon="export")
-        tk.Frame(tb, bg=C_BORDER, width=1, height=20).pack(side="left", padx=8)
+        tk.Frame(tb, bg=C_BORDER, width=1, height=22).pack(side="left", padx=8)
         self.tb_undo = tb_btn("", self._undo, icon="undo")
         self.tb_redo = tb_btn("", self._redo, icon="redo")
-        tk.Frame(tb, bg=C_BORDER, width=1, height=20).pack(side="left", padx=8)
-        self._layout_btn = tb_btn("布局 ▾", lambda: self._show_layout_menu(self._layout_btn), icon="layout")
+        tk.Frame(tb, bg=C_BORDER, width=1, height=22).pack(side="left", padx=8)
+        self._layout_btn = tb_btn("布局", lambda: self._show_layout_menu(self._layout_btn), icon="layout")
 
         self.pill_model = tk.Label(tb, text="", bg=C_ACCENT_SOFT, fg=C_ACCENT, font=F(8, True),
                                    padx=9, pady=3, highlightbackground=C_ACCENT, highlightthickness=1, cursor="hand2")
         self.pill_model.pack(side="right", padx=(6, 14), pady=8)
         self.pill_model.bind("<Button-1>", lambda e: self.show_page("models"))
+
+        # ---- 界面语言切换（工具栏右侧，原生语言名，不随翻译变化） ----
+        self.var_language = tk.StringVar(value=(i18n.language_label(GUI_PREFS.get("language")) if i18n else "简体中文"))
+        lang_box = tk.Frame(tb, bg=C_TOOLBAR, cursor="hand2")
+        lang_box.pack(side="right", padx=(0, 2), pady=6)
+        tk.Label(lang_box, text="语言", bg=C_TOOLBAR, fg=C_MUTED, font=F(8), cursor="hand2").pack(side="left", padx=(0, 4))
+        self.cb_language = ttk.Combobox(lang_box, textvariable=self.var_language,
+                                        values=[lab for _k, lab in i18n.LANGUAGES] if i18n else ["简体中文"],
+                                        state="readonly", width=8, font=F(8), cursor="hand2")
+        self.cb_language.pack(side="left")
+        self.cb_language._i18n_skip = True
+        self.cb_language.bind("<<ComboboxSelected>>", lambda e: self._on_language_selected())
 
         # ---- 主区域：左侧栏 + 工作区 ----
         main = tk.Frame(self, bg=C_BG)
@@ -1520,18 +2101,19 @@ class KoeSubGUI(tk.Tk):
         brand = tk.Frame(side, bg=C_SIDEBAR)
         brand.pack(fill="x", padx=12, pady=(12, 10))
         self._side_avatar = None
-        avatar = self._load_photo_fit("mascot_avatar.png", 46, 46) if GUI_PREFS.get("show_mascot", True) else None
+        avatar = self._avatar_photo("idle", 46) if GUI_PREFS.get("show_mascot", True) else None
         if avatar is not None:
             self._side_avatar = avatar
             top_row = tk.Frame(brand, bg=C_SIDEBAR)
             top_row.pack(fill="x")
-            tk.Label(top_row, image=avatar, bg=C_SIDEBAR, bd=0).pack(side="left", padx=(0, 8))
+            self._side_avatar_label = tk.Label(top_row, image=avatar, bg=C_SIDEBAR, bd=0)
+            self._side_avatar_label.pack(side="left", padx=(0, 8))
             txt_col = tk.Frame(top_row, bg=C_SIDEBAR)
             txt_col.pack(side="left", fill="x", expand=True)
-            tk.Label(txt_col, text="KoeSub", bg=C_SIDEBAR, fg="#ffffff", font=F(14, True)).pack(anchor="w")
+            tk.Label(txt_col, text="KoeSub", bg=C_SIDEBAR, fg=C_SIDEBAR_FG, font=F(14, True)).pack(anchor="w")
             tk.Label(txt_col, text="字幕与 OCR 工作台", bg=C_SIDEBAR, fg=C_SIDEBAR_MUTED, font=F(7)).pack(anchor="w", pady=(1, 0))
         else:
-            tk.Label(brand, text="KoeSub", bg=C_SIDEBAR, fg="#ffffff", font=F(15, True)).pack(anchor="w")
+            tk.Label(brand, text="KoeSub", bg=C_SIDEBAR, fg=C_SIDEBAR_FG, font=F(15, True)).pack(anchor="w")
             tk.Label(brand, text="字幕与 OCR 工作台", bg=C_SIDEBAR, fg=C_SIDEBAR_MUTED, font=F(8)).pack(anchor="w", pady=(2, 0))
 
         def section(text):
@@ -1549,7 +2131,7 @@ class KoeSubGUI(tk.Tk):
             _img = self._icon(icon_name, C_SIDEBAR_FG, 15) if icon_name else None
             b = tk.Button(row, text=label, anchor="w", command=lambda k=key: self.show_page(k),
                           image=_img, compound="left" if _img else "none",
-                          bg=C_SIDEBAR, fg=C_SIDEBAR_FG, activebackground=C_SIDEBAR_HOVER, activeforeground="#ffffff",
+                          bg=C_SIDEBAR, fg=C_SIDEBAR_FG, activebackground=C_SIDEBAR_HOVER, activeforeground=C_SIDEBAR_FG,
                           relief="flat", bd=0, highlightthickness=0, padx=10, pady=7, font=F(9), cursor="hand2",
                           takefocus=0)
             if _img:
@@ -1573,8 +2155,7 @@ class KoeSubGUI(tk.Tk):
         footer = tk.Frame(side, bg=C_SIDEBAR)
         footer.pack(side="bottom", fill="x", padx=12, pady=10)
         tk.Frame(footer, bg=C_BORDER, height=1).pack(fill="x", pady=(0, 8))
-        tk.Label(footer, text=f"{VERSION}  ·  本地离线运行", bg=C_SIDEBAR, fg=C_SIDEBAR_MUTED, font=F(7)).pack(anchor="w")
-        tk.Label(footer, text="视频与字幕不上传云端", bg=C_SIDEBAR, fg=C_SIDEBAR_MUTED, font=F(7)).pack(anchor="w", pady=(2, 0))
+        tk.Label(footer, text=VERSION, bg=C_SIDEBAR, fg=C_SIDEBAR_MUTED, font=F(7)).pack(anchor="w")
 
         right = tk.Frame(main, bg=C_BG)
         self._right = right
@@ -1604,8 +2185,7 @@ class KoeSubGUI(tk.Tk):
         self.status_page.pack(side="left", padx=(18, 0))
         self.status_file = tk.Label(sb, text="", bg=C_STATUS, fg=C_MUTED, font=F(8), anchor="e")
         self.status_file.pack(side="right", padx=(0, 10))
-        tk.Label(sb, text="本地离线 · 不上传视频", bg=C_STATUS, fg=C_MUTED, font=F(8)).pack(side="right", padx=(0, 18))
-
+        
     def _nav_leave(self, row, btn, key):
         if self._current_page == key:
             return
@@ -1650,15 +2230,14 @@ class KoeSubGUI(tk.Tk):
             x = max(360, min(900, int(x)))
             if hasattr(self, "_preview_body") and self._preview_body.winfo_manager():
                 self._preview_body.update_idletasks()
-                self._preview_body.sash_place(0, x, 0)
-                GUIPREFS_TMP = None
+                self._preview_body.sash_place(0, S(x), 0)
                 GUI_PREFS["preview_split"] = x
         except Exception:
             pass
 
     def _on_preview_sash(self, event=None):
         try:
-            x = int(self._preview_body.sash_coord(0)[0])
+            x = int(round(int(self._preview_body.sash_coord(0)[0]) / max(0.5, UI_SCALE)))
             if 340 <= x <= 920:
                 GUI_PREFS["preview_split"] = x
                 if self._sash_save_after:
@@ -1704,7 +2283,7 @@ class KoeSubGUI(tk.Tk):
 
     def _show_layout_menu(self, widget):
         m = tk.Menu(self, tearoff=0, bg=C_CARD, fg=C_TEXT, activebackground=C_ACCENT,
-                    activeforeground="#17130b", relief="flat", bd=1)
+                    activeforeground=C_ON_ACCENT, relief="flat", bd=1)
         cur = GUI_PREFS.get("layout_preset", "standard")
         for label, key in LAYOUT_PRESETS:
             m.add_command(label=("●  " if key == cur else "○  ") + label,
@@ -1724,6 +2303,180 @@ class KoeSubGUI(tk.Tk):
             except Exception:
                 pass
 
+    # ---------------------------------------------------------- 界面语言（i18n）
+    def _on_language_selected(self):
+        label = self.var_language.get()
+        code = "zh-CN"
+        if i18n is not None:
+            for k, lab in i18n.LANGUAGES:
+                if lab == label:
+                    code = k
+                    break
+        self._set_language(code, persist=True)
+
+    def _set_language(self, code: str, persist: bool = True):
+        """切换界面语言：即时重译全部控件 + 菜单，并保存到 config.json 的 gui.language。"""
+        if i18n is None:
+            return
+        code = i18n.set_language(code)
+        GUI_PREFS["language"] = code
+        if persist:
+            try:
+                cfg = read_config()
+                gui = cfg.setdefault("gui", {})
+                if gui.get("language") != code:
+                    gui["language"] = code
+                    save_config(cfg)
+            except Exception:
+                pass
+        try:
+            self.var_language.set(i18n.language_label(code))
+        except Exception:
+            pass
+        self._build_menu()
+        self._apply_language(self)
+        try:
+            self.title(("* " if self._dirty else "") + "KoeSub · " + i18("字幕识别与翻译工作台"))
+        except Exception:
+            pass
+        try:
+            title, sub = self.page_meta.get(self._current_page, ("", ""))
+            self.header_title.configure(text=i18(title))
+            self.header_sub.configure(text=i18(sub))
+            if hasattr(self, "status_page"):
+                self.status_page.configure(text=f"{i18(title)}  ·  {VERSION}")
+            if hasattr(self, "status_file"):
+                self._update_dirty_marker()
+        except Exception:
+            pass
+        try:
+            if self._pet is not None and hasattr(self._pet, "set_translate"):
+                self._pet.set_translate(i18n.tr)
+        except Exception:
+            pass
+        try:
+            self._refresh_model_status()
+        except Exception:
+            pass
+
+    def _i18n_menu(self, menu):
+        if i18n is None:
+            return
+        try:
+            end = menu.index("end")
+        except Exception:
+            return
+        if end is None:
+            return
+        src = getattr(menu, "_i18n_src", None)
+        if src is None:
+            src = {}
+            menu._i18n_src = src
+        for i in range(end + 1):
+            try:
+                typ = menu.type(i)
+            except Exception:
+                continue
+            if typ == "separator":
+                continue
+            if i not in src:
+                try:
+                    src[i] = menu.entrycget(i, "label")
+                except Exception:
+                    continue
+            new = i18(src[i])
+            try:
+                if menu.entrycget(i, "label") != new:
+                    menu.entryconfigure(i, label=new)
+            except Exception:
+                pass
+            if typ == "cascade":
+                try:
+                    sub = menu.nametowidget(menu.entrycget(i, "menu"))
+                    self._i18n_menu(sub)
+                except Exception:
+                    pass
+
+    def _apply_language(self, w=None):
+        """遍历控件树翻译界面文本（只翻译未被程序改写的静态文本，动态文本保持原样）。"""
+        if i18n is None:
+            return
+        if w is None:
+            w = self
+        if isinstance(w, tk.Menu):
+            self._i18n_menu(w)
+            return
+        try:
+            opts = set(w.keys())
+        except Exception:
+            opts = set()
+        skip = bool(getattr(w, "_i18n_skip", False))
+        if "text" in opts and not skip:
+            try:
+                cur = str(w.cget("text"))
+                if cur:
+                    src = getattr(w, "_i18n_src", None)
+                    last = getattr(w, "_i18n_last", None)
+                    if src is None:
+                        src = cur
+                        w._i18n_src = src
+                    if cur == src or cur == last:
+                        new = i18(src)
+                        w._i18n_last = new
+                        if new != cur:
+                            w.configure(text=new)
+            except Exception:
+                pass
+        if "values" in opts and not skip:
+            try:
+                raw = w.cget("values")
+                vals = [str(v) for v in (self.tk.splitlist(raw) if isinstance(raw, str) else raw)]
+                orig = getattr(w, "_i18n_vals_src", None)
+                if orig is None:
+                    orig = list(vals)
+                    w._i18n_vals_src = orig
+                if vals == orig or vals == [i18(v) for v in orig]:
+                    newvals = [i18(v) for v in orig]
+                    if newvals != vals:
+                        w.configure(values=newvals)
+                    try:
+                        cur = str(w.get())
+                    except Exception:
+                        cur = ""
+                    idx = vals.index(cur) if cur in vals else -1
+                    if 0 <= idx < len(newvals):
+                        var = str(w.cget("textvariable"))
+                        if var:
+                            self.setvar(var, newvals[idx])
+                        else:
+                            w.set(newvals[idx])
+            except Exception:
+                pass
+        if "columns" in opts and not skip:
+            try:
+                heads = getattr(w, "_i18n_heads", None)
+                if heads is None:
+                    heads = {}
+                    w._i18n_heads = heads
+                for col in w["columns"]:
+                    cur = w.heading(col, "text")
+                    if col not in heads:
+                        if not cur:
+                            continue
+                        heads[col] = cur
+                    if cur == heads[col] or cur == i18(heads[col]):
+                        new = i18(heads[col])
+                        if new != cur:
+                            w.heading(col, text=new)
+            except Exception:
+                pass
+        try:
+            children = w.winfo_children()
+        except Exception:
+            children = []
+        for c in children:
+            self._apply_language(c)
+
     def show_page(self, key: str):
         if key not in self.pages:
             return
@@ -1731,6 +2484,7 @@ class KoeSubGUI(tk.Tk):
             p.pack_forget()
         self.pages[key].pack(fill="both", expand=True)
         title, sub = self.page_meta.get(key, ("", ""))
+        title, sub = i18(title), i18(sub)
         self.header_title.configure(text=title)
         self.header_sub.configure(text=sub)
         if key != "preview" and getattr(self, "_preview_playing", False):
@@ -1746,12 +2500,21 @@ class KoeSubGUI(tk.Tk):
                 mk.configure(bg=C_ACCENT if active else C_SIDEBAR)
             if active and hasattr(self, "status_page"):
                 self.status_page.configure(text=f"{title}  ·  {VERSION}")
+        for k, b in getattr(self, "tb_nav_buttons", {}).items():
+            active = (k == key)
+            try:
+                b.configure(bg=C_ACCENT_SOFT if active else C_TOOLBAR,
+                            fg=C_ACCENT if active else C_TEXT,
+                            activebackground=C_ACCENT_SOFT if active else C_BUTTON_HOVER,
+                            activeforeground=C_ACCENT if active else C_TEXT)
+            except Exception:
+                pass
         self._current_page = key
         if key == "preview":
             if not getattr(self, "_preview_split_applied", False):
                 self._preview_split_applied = True
                 self.after(80, lambda: self._set_preview_split(GUI_PREFS.get("preview_split", 480)))
-            if not (self._live_active and self._live_cues):
+            if not self._live_active:
                 self._load_preview(auto=False)
             self._sync_preview_video()
         elif key == "models":
@@ -1767,7 +2530,7 @@ class KoeSubGUI(tk.Tk):
     def _build_generate_page(self):
         page = self._make_page("generate")
 
-        c1 = self._card(page, "1. 选择视频或文件夹", "支持 MP4 / MKV / AVI / MOV / WEBM 等；也可以直接把路径粘贴到输入框")
+        c1 = self._card(page, "1. 选择视频或文件夹", "")
         row = tk.Frame(c1, bg=C_CARD)
         row.pack(fill="x")
         self.var_target = tk.StringVar()
@@ -1824,18 +2587,18 @@ class KoeSubGUI(tk.Tk):
         self.cb_fmt = ttk.Combobox(grid, textvariable=self.var_fmt, values=[x[0] for x in FMTS], state="readonly", width=38)
         self.cb_fmt.grid(row=1, column=1, sticky="ew", padx=(10, 22), pady=6)
         lbl(grid, "翻译模型", 1, 2, sticky="w", pady=6)
-        self.var_mt = tk.StringVar(value="Sakura-Galtransl-7B-v3.7（推荐）")
-        self.cb_mt = ttk.Combobox(grid, textvariable=self.var_mt, values=["Sakura-Galtransl-7B-v3.7（推荐）"], state="readonly", width=30)
+        self.var_mt = tk.StringVar(value=MT_CHOICES[0][0])
+        self.cb_mt = ttk.Combobox(grid, textvariable=self.var_mt, values=[x[0] for x in MT_CHOICES], state="readonly", width=30)
         self.cb_mt.grid(row=1, column=3, sticky="ew", padx=(10, 0), pady=6)
 
         checks = tk.Frame(grid, bg=C_CARD)
         checks.grid(row=2, column=0, columnspan=4, sticky="w", pady=(6, 0))
         self.var_song = tk.BooleanVar(value=False)
-        self.chk_song = tk.Checkbutton(checks, text="按歌曲 / OP / ED 处理（默认否；交给用户判断，不按文件名猜）", variable=self.var_song,
+        self.chk_song = NiceCheck(checks, text="按歌曲 / OP / ED 处理", variable=self.var_song,
                                        bg=C_CARD, activebackground=C_CARD, fg=C_TEXT, selectcolor=C_ACCENT, font=F(9), anchor="w")
         self.chk_song.pack(side="left")
         self.var_force = tk.BooleanVar(value=False)
-        self.chk_force = tk.Checkbutton(checks, text="强制重跑（忽略已完成标记）", variable=self.var_force,
+        self.chk_force = NiceCheck(checks, text="强制重跑（忽略已完成标记）", variable=self.var_force,
                                         bg=C_CARD, activebackground=C_CARD, fg=C_TEXT, selectcolor=C_ACCENT, font=F(9), anchor="w")
         self.chk_force.pack(side="left", padx=(18, 0))
 
@@ -1857,13 +2620,13 @@ class KoeSubGUI(tk.Tk):
         self.cb_gal_backend = ttk.Combobox(self.gal_box, textvariable=self.var_gal_backend, values=["MOSS 精修", "C2 高速"], state="readonly", width=18)
         self.cb_gal_backend.pack(side="left", padx=(10, 0))
 
-        self.asr_hint = tk.Label(grid, text="提示：C2 最快；MOSS 最准；MOSS 快速跳过第二意见共识，速度与质量折中。", bg=C_CARD, fg=C_MUTED, font=F(8))
+        self.asr_hint = tk.Label(grid, text="C2 最快，MOSS 最准，MOSS 快速兼顾速度与质量。", bg=C_CARD, fg=C_MUTED, font=F(8))
         self.asr_hint.grid(row=4, column=0, columnspan=4, sticky="w", pady=(8, 0))
 
         bar_card = self._card(page, pad=(14, 12))
         bar = tk.Frame(bar_card, bg=C_CARD)
         bar.pack(fill="x")
-        self.btn_run = self._button(bar, "▶  开始生成字幕", self._run, kind="primary", width=18)
+        self.btn_run = self._button(bar, "开始生成字幕", self._run, kind="primary", padx=24, pady=7)
         self.btn_run.pack(side="left")
         self.btn_stop = self._button(bar, "■  停止", self._stop, kind="danger", state="disabled", width=9)
         self.btn_stop.pack(side="left", padx=(8, 0))
@@ -1905,12 +2668,12 @@ class KoeSubGUI(tk.Tk):
         self.gal_box.grid_remove()
         if mode == "ocr":
             self.ocr_box.grid()
-            self.asr_hint.configure(text="OCR 模式只识别硬字幕/画面文字，不翻译；输出与原视频同名的 ASS / SRT。")
+            self.asr_hint.configure(text="OCR 仅识别硬字幕与画面文字，输出同名 ASS / SRT。")
         elif mode == "galgame":
             self.gal_box.grid()
-            self.asr_hint.configure(text="Galgame 融合模式：OCR 对话 + 语音识别互补，一次处理一个视频。")
+            self.asr_hint.configure(text="OCR 与语音识别互补，处理单个视频。")
         else:
-            self.asr_hint.configure(text="提示：C2 最快；MOSS 最准；MOSS 快速跳过第二意见共识，速度与质量折中。")
+            self.asr_hint.configure(text="C2 最快，MOSS 最准，MOSS 快速兼顾速度与质量。")
 
     # -------------------------------------------------------------- 预览页
     def _build_preview_page(self):
@@ -1944,13 +2707,13 @@ class KoeSubGUI(tk.Tk):
         tk.Button(head, text="选择视频…", command=self._pick_preview_video, bg=C_SOFT, fg=C_TEXT,
                   activebackground=C_BORDER, relief="flat", bd=0, padx=8, pady=3, font=F(8), cursor="hand2").pack(side="right")
 
-        holder = tk.Frame(lw, bg="#000000", height=286)
+        holder = tk.Frame(lw, bg="#000000", height=252)
         holder.pack(fill="x")
         holder.pack_propagate(False)
         self.video_canvas = tk.Canvas(holder, bg="#000000", highlightthickness=0, bd=0, cursor="hand2")
         self.video_canvas.pack(fill="both", expand=True)
         self._video_item = self.video_canvas.create_text(
-            220, 143, text="尚未加载视频\n在「生成字幕」选择视频后会自动显示，或点右上角「选择视频…」",
+            220, 143, text="尚未加载视频\n在「生成字幕」选择视频，或点右上角「选择视频…」",
             fill="#a9a69f", font=F(9), justify="center", anchor="center", width=380)
         self._video_photo_item = self.video_canvas.create_image(
             220, 143, image="", state="hidden", anchor="center")
@@ -1969,8 +2732,8 @@ class KoeSubGUI(tk.Tk):
 
         ctrl = tk.Frame(lw, bg=C_CARD)
         ctrl.pack(fill="x", pady=(0, 4))
-        self.btn_play = tk.Button(ctrl, text="▶ 播放", command=self._toggle_play, bg=C_ACCENT, fg="#17130b",
-                                  activebackground=C_ACCENT_DARK, activeforeground="#17130b", relief="flat", bd=0,
+        self.btn_play = tk.Button(ctrl, text="▶ 播放", command=self._toggle_play, bg=C_ACCENT, fg=C_ON_ACCENT,
+                                  activebackground=C_ACCENT_DARK, activeforeground=C_ON_ACCENT, relief="flat", bd=0,
                                   padx=12, pady=5, font=F(9, True), cursor="hand2")
         self.btn_play.pack(side="left")
         tk.Button(ctrl, text="−1s", command=lambda: self._seek_to(self._preview_time - 1.0), bg=C_SOFT, fg=C_TEXT,
@@ -1997,27 +2760,27 @@ class KoeSubGUI(tk.Tk):
         self.play_pb = ttk.Progressbar(lw, maximum=1000, mode="determinate", style="Horizontal.TProgressbar")
         self.play_pb.pack(fill="x", pady=(0, 4))
 
-        self.tl_canvas = tk.Canvas(lw, height=98, bg=C_SUB_BG, highlightthickness=1, highlightbackground=C_BORDER, bd=0)
+        self.tl_canvas = tk.Canvas(lw, height=108, bg=C_SUB_BG, highlightthickness=1, highlightbackground=C_BORDER, bd=0)
         self.tl_canvas.pack(fill="x", pady=(4, 2))
         self.tl_canvas.bind("<Button-1>", self._on_timeline_click)
         self.tl_canvas.bind("<B1-Motion>", self._on_timeline_drag)
         self.tl_canvas.bind("<Configure>", lambda e: self._draw_timeline())
-        tk.Label(lw, text="波形 / 字幕段（高亮=当前句）/ 红线=播放头；点击或拖动跳转",
-                 bg=C_CARD, fg=C_MUTED, font=F(8), anchor="w").pack(fill="x")
+        tk.Label(lw, text="波形 · 字幕段 · 红线为播放头，点击或拖动跳转",
+                 bg=C_CARD, fg=C_MUTED, font=F(8), anchor="w", wraplength=430, justify="left").pack(fill="x")
         keys = tk.Frame(lw, bg=C_SOFT, highlightbackground=C_BORDER, highlightthickness=1)
         self.shortcut_card = keys
         if GUI_PREFS.get("show_shortcut_card", True):
             keys.pack(side="bottom", fill="x", pady=(8, 0))
         tk.Label(keys, text="快捷操作", bg=C_SOFT, fg=C_MUTED, font=F(7, True), anchor="w").grid(
-            row=0, column=0, columnspan=2, sticky="w", padx=8, pady=(5, 2))
+            row=0, column=0, columnspan=2, sticky="w", padx=8, pady=(4, 1))
         for _i, (_k, _d) in enumerate([("Space", "播放 / 暂停"), ("← / →", "上一句 / 下一句"),
                                        ("Insert", "新增字幕"), ("Delete", "删除选中"),
                                        ("Ctrl+Z / Y", "撤销 / 重做"), ("Ctrl+E", "导出 SRT")]):
             _r, _c = 1 + _i // 2, _i % 2
             tk.Label(keys, text=_k, bg=C_SOFT, fg=C_TEXT, font=(MONO_FONT, 8), anchor="w").grid(
-                row=_r, column=_c * 2, sticky="w", padx=(8, 4), pady=1)
+                row=_r, column=_c * 2, sticky="w", padx=(8, 4), pady=0)
             tk.Label(keys, text=_d, bg=C_SOFT, fg=C_MUTED, font=F(8), anchor="w").grid(
-                row=_r, column=_c * 2 + 1, sticky="w", padx=(0, 8), pady=1)
+                row=_r, column=_c * 2 + 1, sticky="w", padx=(0, 8), pady=0)
         keys.grid_columnconfigure(1, weight=1)
         keys.grid_columnconfigure(3, weight=1)
 
@@ -2029,11 +2792,11 @@ class KoeSubGUI(tk.Tk):
         ed = tk.Frame(right, bg=C_CARD, highlightbackground=C_BORDER, highlightthickness=1)
         ed.pack(fill="x")
         edw = tk.Frame(ed, bg=C_CARD)
-        edw.pack(fill="x", padx=12, pady=9)
+        edw.pack(fill="x", padx=12, pady=7)
         trow = tk.Frame(edw, bg=C_CARD)
         trow.pack(fill="x")
         tk.Label(trow, text="手动校对", bg=C_CARD, fg=C_TEXT, font=F(10, True)).pack(side="left")
-        tk.Label(trow, text="时间格式：00:00:01.234 或秒数", bg=C_CARD, fg=C_MUTED, font=F(8)).pack(side="left", padx=(8, 0))
+        tk.Label(trow, text="00:00:01.234 或秒数", bg=C_CARD, fg=C_MUTED, font=F(8)).pack(side="left", padx=(8, 0))
 
         timerow = tk.Frame(edw, bg=C_CARD)
         timerow.pack(fill="x", pady=(6, 4))
@@ -2046,7 +2809,7 @@ class KoeSubGUI(tk.Tk):
         self.var_edit_idx = tk.StringVar(value="未选中")
         tk.Label(timerow, textvariable=self.var_edit_idx, bg=C_CARD, fg=C_ACCENT, font=F(9, True)).pack(side="right")
 
-        self.txt_edit_text = tk.Text(edw, height=4, font=F(10), wrap="word", relief="solid", bd=1, highlightthickness=0,
+        self.txt_edit_text = tk.Text(edw, height=4, width=24, font=F(10), wrap="word", relief="solid", bd=1, highlightthickness=0,
                                      bg=C_CARD, fg=C_TEXT, insertbackground=C_TEXT, padx=6, pady=4)
         self.txt_edit_text.pack(fill="x")
 
@@ -2055,7 +2818,7 @@ class KoeSubGUI(tk.Tk):
 
         def sbtn(parent, text, cmd, primary=False, danger=False):
             if primary:
-                bg, fg, act = C_ACCENT, "#17130b", C_ACCENT_DARK
+                bg, fg, act = C_ACCENT, C_ON_ACCENT, C_ACCENT_DARK
             elif danger:
                 bg, fg, act = C_DANGER_BG, C_BAD, C_BAD
             else:
@@ -2085,11 +2848,11 @@ class KoeSubGUI(tk.Tk):
         inner = tk.Frame(tbl, bg=C_CARD)
         inner.pack(fill="both", expand=True, padx=6, pady=6)
         cols = ("idx", "start", "end", "text")
-        self.tree = ttk.Treeview(inner, columns=cols, show="headings", height=12, selectmode="browse")
-        for c, title, w, anchor in [("idx", "#", 32, "center"), ("start", "开始", 88, "center"),
-                                    ("end", "结束", 88, "center"), ("text", "字幕内容", 210, "w")]:
-            self.tree.heading(c, text=title)
-            self.tree.column(c, width=w, anchor=anchor, stretch=(c == "text"))
+        self.tree = ttk.Treeview(inner, columns=cols, show="headings", height=8, selectmode="browse")
+        for c, title, w, anchor in [("idx", "#", 36, "center"), ("start", "开始", 104, "center"),
+                                    ("end", "结束", 104, "center"), ("text", "字幕内容", 210, "w")]:
+            self.tree.heading(c, text=title, anchor=anchor)
+            self.tree.column(c, width=S(w), minwidth=S(w), anchor=anchor, stretch=(c == "text"))
         ysb = ttk.Scrollbar(inner, orient="vertical", command=self.tree.yview)
         self.tree.configure(yscrollcommand=ysb.set)
         self.tree.pack(side="left", fill="both", expand=True)
@@ -2112,7 +2875,7 @@ class KoeSubGUI(tk.Tk):
         ex.pack(fill="x", pady=(8, 0))
         sbtn(ex, "导出 SRT", lambda: self._export_subtitle("srt"), primary=True).pack(side="left")
         sbtn(ex, "导出 ASS", lambda: self._export_subtitle("ass")).pack(side="left", padx=(6, 0))
-        tk.Label(ex, text="修改仅存内存，导出写入新文件",
+        tk.Label(ex, text="导出写入新文件",
                  bg=C_BG, fg=C_MUTED, font=F(8)).pack(side="left", padx=(8, 0))
 
     # ------------------------------------------------------------ 视频/时间轴
@@ -2138,7 +2901,15 @@ class KoeSubGUI(tk.Tk):
         return mx
 
     def _pick_preview_video(self):
-        p = filedialog.askopenfilename(title="选择要预览的视频",
+        init_dir = ""
+        try:
+            if self.preview_video and self.preview_video.parent.exists():
+                init_dir = str(self.preview_video.parent)
+            elif self.last_target:
+                init_dir = str(self.last_target if self.last_target.is_dir() else self.last_target.parent)
+        except Exception:
+            init_dir = ""
+        p = filedialog.askopenfilename(parent=self, title="选择要预览的视频", initialdir=init_dir or None,
                                        filetypes=[("视频文件", "*.mp4 *.mkv *.m4v *.avi *.mov *.webm *.flv *.wmv *.ts *.m2ts"), ("所有文件", "*.*")])
         if not p:
             return
@@ -2158,6 +2929,9 @@ class KoeSubGUI(tk.Tk):
             self._preview_loaded_path = None
             self._load_preview(auto=True)
             self.var_status.set(f"已加载视频与字幕：{cands[0].name}")
+            self.show_page("preview")
+            if self.preview_cues:
+                self._select_idx(0, seek=True)
         else:
             self.last_subtitle = None
             self.last_output_dir = vp.parent
@@ -2170,6 +2944,7 @@ class KoeSubGUI(tk.Tk):
             self._draw_timeline()
             self.var_preview.set(f"已加载视频：{vp.name}（未找到同名字幕，可点「打开字幕文件…」）")
             self.var_status.set("已加载视频预览；未找到同名字幕")
+            self.show_page("preview")
 
     def _sync_preview_video(self):
         if not hasattr(self, "video_canvas"):
@@ -2285,7 +3060,7 @@ class KoeSubGUI(tk.Tk):
             self._request_frame(0.0)
         else:
             try:
-                self._set_video_message("未找到 ffmpeg / OpenCV，暂时不能显示视频画面\n可在「模型管理 → 一键安装」安装运行时；时间轴与字幕校对/导出仍可用")
+                self._set_video_message("未找到 ffmpeg / OpenCV，无法显示视频\n请在「模型管理」安装运行时；时间轴、校对与导出可用")
                 self._video_photo = None
             except Exception:
                 pass
@@ -2519,7 +3294,7 @@ class KoeSubGUI(tk.Tk):
             return
         fps = max(1.0, float(self._cv_fps or 25.0))
         try:
-            if force or t < self._cv_next_t - 0.35 or t > self._cv_next_t + 2.5:
+            if force or t < self._cv_next_t - 0.35 or t > self._cv_next_t + 0.10:
                 cap.set(cv2.CAP_PROP_POS_MSEC, max(0.0, float(t)) * 1000.0)
                 ok, fr = cap.read()
                 self._cv_next_t = float(t) + 1.0 / fps
@@ -2530,7 +3305,7 @@ class KoeSubGUI(tk.Tk):
                 if self._cv_next_t > t + 0.006:
                     return
                 n = int(round((t - self._cv_next_t) * fps)) + 1
-                n = max(1, min(15, n))
+                n = max(1, min(2, n))
                 frame = None
                 for _ in range(n):
                     ok, fr = cap.read()
@@ -2586,23 +3361,35 @@ class KoeSubGUI(tk.Tk):
         except Exception:
             return
         c.delete("all")
-        w = max(160, c.winfo_width())
-        h = max(60, c.winfo_height())
-        pad = 10
+        self._tl_cue_items = []
+        w = max(S(160), c.winfo_width())
+        h = max(S(76), c.winfo_height())
+        pad = max(4, S(10))
         self._tl_pad = pad
         span = w - 2 * pad
         dur = self._preview_duration if self._preview_duration > 0 else self._fallback_duration()
         self._preview_duration = dur
-        band_top = h - 24
-        wave_mid = (6 + band_top) / 2.0
-        amp = max(6.0, (band_top - 6) / 2.0 - 3)
+        ruler_h = max(8, S(13))
+        band_y1 = h - max(10, S(24))
+        band_y2 = h - max(3, S(6))
+        wave_top = ruler_h + max(1, S(2))
+        wave_mid = (wave_top + band_y1) / 2.0
+        amp = max(float(S(6)), (band_y1 - wave_top) / 2.0 - S(2))
 
-        # 波形（像 Aegisub 一样显示音频振幅）
+        # 刻度与网格
+        if dur > 0:
+            for frac in (0.0, 0.25, 0.5, 0.75, 1.0):
+                x = pad + frac * span
+                c.create_line(x, ruler_h, x, band_y1 - 1, fill=C_BORDER, dash=(max(1, S(2)), max(2, S(4))))
+                anchor = "nw" if frac == 0 else ("ne" if frac == 1 else "n")
+                c.create_text(x, max(0, S(1)), anchor=anchor, text=self._fmt_ui_time(dur * frac),
+                              fill=C_MUTED, font=(MONO_FONT, 7))
+
+        # 波形
         peaks = self._wave_peaks
         if peaks:
             n = len(peaks)
-            cols = max(40, int(span))
-            wave_color = "#60a5fa"
+            cols = max(S(40), int(span))
             for col in range(cols):
                 i0 = int(col * n / cols)
                 i1 = max(i0 + 1, int((col + 1) * n / cols))
@@ -2612,17 +3399,15 @@ class KoeSubGUI(tk.Tk):
                     pk = 0
                 x = pad + col
                 y = max(1.0, pk * amp)
-                c.create_line(x, wave_mid - y, x, wave_mid + y, fill=wave_color, width=1)
+                c.create_line(x, wave_mid - y, x, wave_mid + y, fill=C_ACCENT, width=max(1, S(1)))
         else:
-            c.create_line(pad, wave_mid, w - pad, wave_mid, fill="#334155", width=1)
+            c.create_line(pad, wave_mid, w - pad, wave_mid, fill=C_BORDER, width=max(1, S(1)))
             if self.preview_video:
-                tip = "正在提取音频波形… 稍后即可听到声音" if not self._audio_wav else "暂无波形（音频可能为空）"
-                c.create_text(w / 2.0, wave_mid, text=tip, fill="#94a3b8", font=(UI_FONT, 7))
+                tip = "正在提取音频波形…" if not self._audio_wav else "暂无波形（音频可能为空）"
+                c.create_text(w / 2.0, wave_mid, text=tip, fill=C_MUTED, font=(UI_FONT, 7))
 
-        # 字幕块（底部一条带上一条条显示，识别/校对时逐步增加）
-        band_y1 = h - 21
-        band_y2 = h - 6
-        c.create_rectangle(pad, band_y1, w - pad, band_y2, fill="#1e293b", outline="")
+        # 字幕轨道
+        c.create_rectangle(pad, band_y1, w - pad, band_y2, fill=C_SOFT, outline="")
         if dur > 0:
             for idx, (st, en, _tx) in enumerate(self.preview_cues):
                 a, b = _cue_times(st, en, fallback=0.0)
@@ -2630,14 +3415,14 @@ class KoeSubGUI(tk.Tk):
                 b = max(a, min(dur, b))
                 x1 = pad + a / dur * span
                 x2 = pad + b / dur * span
-                if x2 - x1 < 2.5:
-                    x2 = x1 + 2.5
-                selected = (idx == self._preview_selected)
-                c.create_rectangle(x1, band_y1 + 2, x2, band_y2 - 2,
-                                   fill="#f472b6" if selected else "#a78bfa", outline="")
-            c.create_text(pad + 2, 2, anchor="nw", text=self._fmt_ui_time(0), fill="#94a3b8", font=(MONO_FONT, 7))
-            c.create_text(w - pad - 2, 2, anchor="ne", text=self._fmt_ui_time(dur), fill="#94a3b8", font=(MONO_FONT, 7))
-        self._tl_playhead = c.create_line(-10, 4, -10, h - 4, fill="#ef4444", width=2, tags=("playhead",))
+                if x2 - x1 < max(2.0, S(2)):
+                    x2 = x1 + max(2.0, S(2))
+                inset = max(1, S(2))
+                item = c.create_rectangle(x1, band_y1 + inset, x2, band_y2 - inset,
+                                          fill="#4b5563", outline="")
+                self._tl_cue_items.append((idx, item))
+        hide_x = -max(4, S(10))
+        self._tl_playhead = c.create_line(hide_x, max(1, S(2)), hide_x, h - max(1, S(2)), fill=C_BAD, width=max(2, S(2)), tags=("playhead",))
         self._update_playhead()
 
     def _update_playhead(self):
@@ -2648,15 +3433,37 @@ class KoeSubGUI(tk.Tk):
             if not c.winfo_exists():
                 return
             dur = self._preview_duration if self._preview_duration > 0 else self._fallback_duration()
-            w = max(160, c.winfo_width())
-            h = max(60, c.winfo_height())
+            w = max(S(160), c.winfo_width())
+            h = max(S(76), c.winfo_height())
+            t = max(0.0, min(dur, self._preview_time)) if dur > 0 else 0.0
+            active_idx = None
+            if dur > 0:
+                for idx in range(len(self.preview_cues)):
+                    try:
+                        a, b = self._cue_span(idx)
+                    except Exception:
+                        continue
+                    if a <= t <= b:
+                        active_idx = idx
+                        break
+            for idx, item in getattr(self, "_tl_cue_items", []):
+                try:
+                    if idx == active_idx:
+                        fill = C_ACCENT
+                    elif idx == self._preview_selected:
+                        fill = "#94a3b8"
+                    else:
+                        fill = "#4b5563"
+                    c.itemconfigure(item, fill=fill)
+                except Exception:
+                    pass
+            hide_x = -max(4, S(10))
             if self._tl_playhead is None or dur <= 0:
                 if self._tl_playhead is not None:
-                    c.coords(self._tl_playhead, -10, 4, -10, h - 4)
+                    c.coords(self._tl_playhead, hide_x, max(1, S(2)), hide_x, h - max(1, S(2)))
                 return
-            t = max(0.0, min(dur, self._preview_time))
             x = self._tl_pad + t / dur * (w - 2 * self._tl_pad)
-            c.coords(self._tl_playhead, x, 4, x, h - 4)
+            c.coords(self._tl_playhead, x, max(1, S(2)), x, h - max(1, S(2)))
             c.tag_raise("playhead")
         except Exception:
             pass
@@ -2801,7 +3608,18 @@ class KoeSubGUI(tk.Tk):
         self.txt_edit_text.delete("1.0", "end")
 
     def _pick_subtitle(self):
-        p = filedialog.askopenfilename(title="选择字幕文件", filetypes=[("字幕文件", "*.srt *.ass"), ("所有文件", "*.*")])
+        init_dir = ""
+        try:
+            if self.last_output_dir and self.last_output_dir.exists():
+                init_dir = str(self.last_output_dir)
+            elif self.preview_video and self.preview_video.parent.exists():
+                init_dir = str(self.preview_video.parent)
+            elif self.last_subtitle and self.last_subtitle.parent.exists():
+                init_dir = str(self.last_subtitle.parent)
+        except Exception:
+            init_dir = ""
+        p = filedialog.askopenfilename(parent=self, title="导入字幕文件", initialdir=init_dir or None,
+                                       filetypes=[("字幕文件", "*.srt *.ass"), ("所有文件", "*.*")])
         if not p:
             return
         self.last_subtitle = Path(p)
@@ -2816,6 +3634,8 @@ class KoeSubGUI(tk.Tk):
                     self._load_video(vp)
                     break
         self._fill_video_from_cues_if_needed()
+        if self.preview_cues:
+            self._select_idx(0, seek=True)
 
     def _fill_video_from_cues_if_needed(self):
         if self._preview_duration <= 0:
@@ -3002,7 +3822,7 @@ class KoeSubGUI(tk.Tk):
             self.var_status.set(f"已重做（可撤销 {len(self._undo_stack)} 步）")
 
     def _update_dirty_marker(self):
-        base = "KoeSub Studio — AI翻译 · 本地字幕与硬字幕工作台"
+        base = "KoeSub · " + i18("字幕识别与翻译工作台")
         try:
             self.title(("* " if self._dirty else "") + base)
         except Exception:
@@ -3041,6 +3861,7 @@ class KoeSubGUI(tk.Tk):
         self._draw_timeline()
         self._update_overlay()
         self.var_status.set(f"已应用第 {idx + 1} 条修改（导出后写入新文件）")
+        self._pet_notify("saved")
 
     def _prev_cue(self):
         if not self.preview_cues:
@@ -3132,7 +3953,7 @@ class KoeSubGUI(tk.Tk):
         elif self.preview_video and self.preview_video.parent.exists():
             init_dir = str(self.preview_video.parent)
         try:
-            path = filedialog.asksaveasfilename(title=f"导出 {fmt.upper()} 字幕", defaultextension=f".{fmt}",
+            path = filedialog.asksaveasfilename(parent=self, title=f"导出 {fmt.upper()} 字幕", defaultextension=f".{fmt}",
                                                 initialdir=init_dir, initialfile=default_name, filetypes=ftypes + [("所有文件", "*.*")])
         except Exception:
             path = ""
@@ -3143,13 +3964,14 @@ class KoeSubGUI(tk.Tk):
         try:
             Path(path).write_text(data, encoding="utf-8-sig")
         except Exception as e:
-            messagebox.showerror("KoeSub", f"导出失败：{e}")
+            messagebox.showerror("KoeSub", f"导出失败：{e}", parent=self)
             return
         self.last_output_dir = Path(path).parent
         self._dirty = False
         self._update_dirty_marker()
         self.var_status.set(f"已导出 {fmt.upper()}：{Path(path).name}")
-        messagebox.showinfo("KoeSub", f"导出成功（{fmt.upper()}）\n{path}")
+        self._pet_notify("export_done")
+        messagebox.showinfo("KoeSub", f"导出成功（{fmt.upper()}）\n{path}", parent=self)
 
     def _locate_latest_output(self):
         t = self.last_target
@@ -3185,7 +4007,7 @@ class KoeSubGUI(tk.Tk):
         tabbar = tk.Frame(page, bg=C_BG)
         tabbar.pack(fill="x", pady=(0, 10))
         self._model_tabs = {}
-        for _key, _label in (("path", "模型路径与状态"), ("install", "一键安装模型与运行时")):
+        for _key, _label in (("path", "模型路径与状态"), ("install", "安装模型与运行时")):
             _b = tk.Button(tabbar, text=_label, relief="flat", bd=0, highlightthickness=0, padx=18, pady=8,
                            font=F(10, True), cursor="hand2", command=lambda k=_key: self._show_models_tab(k))
             _b.pack(side="left", padx=(0, 6))
@@ -3198,13 +4020,13 @@ class KoeSubGUI(tk.Tk):
         self._model_tab_key = "path"
         self._show_models_tab("path")
 
-        c1 = self._card(tab_path, "模型路径", "所有入口共用 config.json；复制整个 KoeSub 文件夹到别处也能用（推荐自动）")
+        c1 = self._card(tab_path, "模型路径")
         self.var_path_mode = tk.StringVar(value="auto")
         rrow = tk.Frame(c1, bg=C_CARD)
         rrow.pack(fill="x", pady=(0, 8))
-        tk.Radiobutton(rrow, text="自动：使用项目内 init/models 与 init/flowocr_runtime", variable=self.var_path_mode, value="auto",
+        NiceRadio(rrow, text="自动：使用项目内模型目录", variable=self.var_path_mode, value="auto",
                        bg=C_CARD, activebackground=C_CARD, selectcolor=C_ACCENT, fg=C_TEXT, font=F(9), command=self._toggle_manual).pack(side="left")
-        tk.Radiobutton(rrow, text="手动：使用已有模型目录", variable=self.var_path_mode, value="manual",
+        NiceRadio(rrow, text="手动：使用已有模型目录", variable=self.var_path_mode, value="manual",
                        bg=C_CARD, activebackground=C_CARD, selectcolor=C_ACCENT, fg=C_TEXT, font=F(9), command=self._toggle_manual).pack(side="left", padx=(22, 0))
 
         self.ent_models_dir = self._path_row(c1, "models 目录", "models_dir")
@@ -3218,21 +4040,28 @@ class KoeSubGUI(tk.Tk):
         self.var_path_hint = tk.StringVar(value="")
         tk.Label(c1, textvariable=self.var_path_hint, bg=C_CARD, fg=C_MUTED, font=F(8), wraplength=820, justify="left").pack(anchor="w", pady=(6, 0))
 
-        c2 = self._card(tab_path, "模型状态", "绿色=就绪，红色=缺失；当前有效路径随设置实时更新")
+        c2 = self._card(tab_path, "模型状态")
         stbody = tk.Frame(c2, bg=C_CARD)
         stbody.pack(fill="x")
         cols = ("state", "tag", "name", "path")
         self.status_tree = ttk.Treeview(stbody, columns=cols, show="headings", height=7)
         for c, title, w, anchor in [("state", "状态", 78, "center"), ("tag", "分类", 170, "w"), ("name", "项目", 230, "w"), ("path", "路径", 560, "w")]:
             self.status_tree.heading(c, text=title)
-            self.status_tree.column(c, width=w, anchor=anchor, stretch=(c == "path"))
+            self.status_tree.column(c, width=S(w), anchor=anchor, stretch=(c == "path"))
         self.status_tree.tag_configure("ok", foreground=C_OK)
         self.status_tree.tag_configure("missing", foreground=C_BAD)
         self.status_tree.pack(fill="x")
-        tk.Label(c2, text="C2 与 MOSS 均可直接一键下载（无需登录或申请）；缺失模型请在「一键安装模型与运行时」勾选下载。",
-                 bg=C_CARD, fg=C_MUTED, font=F(8), anchor="w", justify="left").pack(fill="x", pady=(6, 0))
+        mrow = tk.Frame(c2, bg=C_CARD)
+        mrow.pack(fill="x", pady=(6, 0))
+        self.var_model_summary = tk.StringVar(value="")
+        tk.Label(mrow, textvariable=self.var_model_summary, bg=C_CARD, fg=C_MUTED, font=F(8),
+                 anchor="w", justify="left").pack(side="left", fill="x", expand=True)
+        self.btn_dl_missing = self._button(mrow, "下载缺失项", self._download_missing, kind="primary")
+        self.btn_dl_missing.pack(side="right", padx=(10, 0))
+        self.btn_check_models = self._button(mrow, "重新检测", self._refresh_model_status)
+        self.btn_check_models.pack(side="right")
 
-        c3 = self._card(tab_install, "一键安装（只下载权重与运行时，支持断点续传）", "按需勾选，建议零冗余：必装先装，语音二选一，OCR 按需")
+        c3 = self._card(tab_install, "安装模型与运行时")
         optbox = tk.Frame(c3, bg=C_CARD)
         optbox.pack(fill="x")
         self.var_dl_runtime = tk.BooleanVar(value=False)
@@ -3240,26 +4069,25 @@ class KoeSubGUI(tk.Tk):
         self.var_dl_c2 = tk.BooleanVar(value=False)
         self.var_dl_moss = tk.BooleanVar(value=False)
         self.var_dl_ocr = tk.BooleanVar(value=False)
-        self.chk_dl_runtime = tk.Checkbutton(optbox, text="运行时 ffmpeg + llama.cpp Vulkan（Windows，约 250MB）", variable=self.var_dl_runtime,
+        self.chk_dl_runtime = NiceCheck(optbox, text="运行时 ffmpeg + llama.cpp（Windows，约 250MB）", variable=self.var_dl_runtime,
                                              bg=C_CARD, activebackground=C_CARD, selectcolor=C_ACCENT, fg=C_TEXT, font=F(9), anchor="w")
-        self.chk_dl_runtime.pack(anchor="w", pady=1)
-        tk.Checkbutton(optbox, text="必装 · 翻译：Sakura-Galtransl-7B-v3.7（约 6.3GB）", variable=self.var_dl_sakura,
-                       bg=C_CARD, activebackground=C_CARD, selectcolor=C_ACCENT, fg=C_TEXT, font=F(9), anchor="w").pack(anchor="w", pady=1)
-        tk.Checkbutton(optbox, text="语音二选一 · C2 Cohere Transcribe 2.0（约 4GB，高速首选，免登录直接下载）", variable=self.var_dl_c2,
-                       bg=C_CARD, activebackground=C_CARD, selectcolor=C_ACCENT, fg=C_TEXT, font=F(9), anchor="w").pack(anchor="w", pady=1)
-        tk.Checkbutton(optbox, text="语音二选一 · MOSS 0.9B（约 1.8GB，省显存；与 C2 二选一即可）", variable=self.var_dl_moss,
-                       bg=C_CARD, activebackground=C_CARD, selectcolor=C_ACCENT, fg=C_TEXT, font=F(9), anchor="w").pack(anchor="w", pady=1)
-        tk.Checkbutton(optbox, text="按需 · 硬字幕 OCR：PP-OCRv6 检测+识别（约几十 MB，需先有 FlowOCR 环境）", variable=self.var_dl_ocr,
-                       bg=C_CARD, activebackground=C_CARD, selectcolor=C_ACCENT, fg=C_TEXT, font=F(9), anchor="w").pack(anchor="w", pady=1)
+        self.chk_dl_runtime.pack(anchor="w", pady=(3, 1))
+        NiceCheck(optbox, text="Sakura-Galtransl-7B-v3.7 翻译模型（约 6.3GB）", variable=self.var_dl_sakura,
+                       bg=C_CARD, activebackground=C_CARD, selectcolor=C_ACCENT, fg=C_TEXT, font=F(9), anchor="w").pack(anchor="w", pady=(3, 1))
+        NiceCheck(optbox, text="C2 Cohere Transcribe 2.0 语音模型（约 4GB）", variable=self.var_dl_c2,
+                       bg=C_CARD, activebackground=C_CARD, selectcolor=C_ACCENT, fg=C_TEXT, font=F(9), anchor="w").pack(anchor="w", pady=(3, 1))
+        NiceCheck(optbox, text="MOSS 0.9B 语音模型（约 1.8GB）", variable=self.var_dl_moss,
+                       bg=C_CARD, activebackground=C_CARD, selectcolor=C_ACCENT, fg=C_TEXT, font=F(9), anchor="w").pack(anchor="w", pady=(3, 1))
+        NiceCheck(optbox, text="PP-OCRv6 硬字幕 OCR（约 30MB，需 FlowOCR 环境）", variable=self.var_dl_ocr,
+                       bg=C_CARD, activebackground=C_CARD, selectcolor=C_ACCENT, fg=C_TEXT, font=F(9), anchor="w").pack(anchor="w", pady=(3, 1))
         src_row = tk.Frame(optbox, bg=C_CARD)
-        src_row.pack(fill="x", pady=(6, 1))
+        src_row.pack(fill="x", pady=(10, 2))
         tk.Label(src_row, text="下载源", bg=C_CARD, fg=C_MUTED, font=F(9)).pack(side="left")
         cur_src = GUI_PREFS.get("download_source", "auto")
         cur_label = next((lab for lab, key in SOURCE_CHOICES if key == cur_src), SOURCE_CHOICES[0][0])
         self.var_dl_source = tk.StringVar(value=cur_label)
         self.cb_dl_source = ttk.Combobox(src_row, textvariable=self.var_dl_source, values=[x[0] for x in SOURCE_CHOICES], state="readonly", width=26)
-        self.cb_dl_source.pack(side="left", padx=(10, 12))
-        tk.Label(src_row, text="自动 = 魔搭 ModelScope / HF-Mirror / HuggingFace 测速后选最快并自动回退", bg=C_CARD, fg=C_MUTED, font=F(8)).pack(side="left")
+        self.cb_dl_source.pack(side="left", padx=(10, 0))
         if not IS_WIN:
             self.chk_dl_runtime.configure(state="disabled", text="运行时 ffmpeg + llama.cpp（非 Windows 请用系统包管理器安装）")
 
@@ -3282,13 +4110,6 @@ class KoeSubGUI(tk.Tk):
         self.dl_log.configure(yscrollcommand=dlsb.set)
         dlsb.pack(side="right", fill="y")
         self.dl_log.pack(side="left", fill="both", expand=True)
-
-        c4 = self._card(tab_install, "下载建议（零冗余）")
-        for text, color in [
-            ("必装：Sakura 翻译模型 + ffmpeg + llama.cpp；语音在 C2 与 MOSS 中二选一。", C_TEXT),
-            ("硬字幕再加 PP-OCRv6；Whisper large-v3、GalTransl-v2.6、Hy-MT3、Haas、CrispASR、TW 仅实验对照，可不装。", C_MUTED),
-        ]:
-            tk.Label(c4, text=text, bg=C_CARD, fg=color, font=F(9), anchor="w", justify="left").pack(fill="x", pady=1)
 
         self._load_paths_to_entries()
 
@@ -3320,7 +4141,7 @@ class KoeSubGUI(tk.Tk):
         return ent
 
     def _browse_dir_into(self, entry):
-        p = filedialog.askdirectory(title="选择目录")
+        p = filedialog.askdirectory(parent=self, title="选择目录")
         if p:
             entry.delete(0, "end")
             entry.insert(0, p)
@@ -3355,7 +4176,7 @@ class KoeSubGUI(tk.Tk):
         try:
             save_config(cfg)
         except Exception as e:
-            messagebox.showerror("KoeSub", f"保存 config.json 失败：{e}")
+            messagebox.showerror("KoeSub", f"保存配置失败：{e}")
             return
         self._refresh_model_status()
         self._refresh_dl_defaults()
@@ -3372,13 +4193,60 @@ class KoeSubGUI(tk.Tk):
             for row in rows:
                 self.status_tree.insert("", "end", values=("● 就绪" if row["ok"] else "● 缺失", row["tag"], row["name"], str(row["path"])),
                                         tags=("ok" if row["ok"] else "missing",))
-        core = ["Sakura-Galtransl-7B-v3.7", "ffmpeg", "llama-server (Vulkan)"]
-        core_ok = sum(1 for r in rows if r["name"] in core and r["ok"])
-        all_ok = sum(1 for r in rows if r["ok"])
+        core = ("Sakura-Galtransl-7B-v3.7", "ffmpeg", "llama-server (Vulkan)")
+        st = {r["name"]: r["ok"] for r in rows}
+        core_ok = sum(1 for name in core if st.get(name, False))
+        asr_ok = bool(st.get("C2 Cohere 2.0") or st.get("MOSS-Transcribe-Diarize-0.9B"))
+        ocr_ok = sum(1 for name in ("PP-OCRv6 det", "PP-OCRv6 rec") if st.get(name, False))
+        total_slots = 6  # 3 核心 + ASR 二选一(1) + OCR det/rec(2)
+        all_ok = core_ok + (1 if asr_ok else 0) + ocr_ok
         if hasattr(self, "pill_model"):
-            self.pill_model.configure(text=f"必装 {core_ok}/3 · 全部 {all_ok}/{len(rows)}")
+            self.pill_model.configure(text=f"必装 {core_ok}/3 · 全部 {all_ok}/{total_slots}")
+            try:
+                if core_ok < 3:
+                    self.pill_model.configure(bg=C_DANGER_BG, fg=C_BAD, highlightbackground=C_BAD)
+                elif all_ok < total_slots:
+                    self.pill_model.configure(bg=C_SOFT, fg=C_MUTED, highlightbackground=C_BORDER)
+                else:
+                    self.pill_model.configure(bg=C_ACCENT_SOFT, fg=C_ACCENT, highlightbackground=C_ACCENT)
+            except Exception:
+                pass
         if hasattr(self, "var_path_hint"):
             self.var_path_hint.set(f"当前有效 models：{mr}\n当前有效 flowocr_runtime：{fr}")
+        if hasattr(self, "var_model_summary"):
+            tasks = missing_download_tasks()
+            miss = [name for name in core if not st.get(name, False)]
+            if not asr_ok:
+                miss.append("ASR")
+            miss += [name for name in ("PP-OCRv6 det", "PP-OCRv6 rec") if not st.get(name, False)]
+            if not tasks:
+                self.var_model_summary.set(f"全部 {total_slots} 项就绪（{mr}）")
+            else:
+                self.var_model_summary.set(f"目录 {mr} 中缺失 {len(miss)} 项 · 待下载：{' / '.join(tasks)}")
+        if hasattr(self, "btn_dl_missing"):
+            try:
+                self.btn_dl_missing.configure(state="disabled" if (self.dl_busy or not missing_download_tasks()) else "normal")
+            except Exception:
+                pass
+
+    def _download_missing(self):
+        """检测到缺失 → 按缺失项自动勾选并下载到当前有效目录（默认项目目录 init/models）。"""
+        if getattr(self, "dl_busy", False):
+            messagebox.showinfo("KoeSub", "已有下载任务在进行。")
+            return
+        tasks = missing_download_tasks()
+        if not tasks:
+            self._refresh_model_status()
+            messagebox.showinfo("KoeSub", "模型已全部就绪，无需下载。")
+            return
+        self.show_page("models")
+        self._show_models_tab("install")
+        self.var_dl_runtime.set(IS_WIN and "runtime" in tasks)
+        self.var_dl_sakura.set("sakura" in tasks)
+        self.var_dl_c2.set("c2" in tasks)
+        self.var_dl_moss.set(False)
+        self.var_dl_ocr.set("ocr" in tasks)
+        self._start_download()
 
     def _refresh_dl_defaults(self):
         """按当前状态给推荐默认勾选：缺什么勾什么，已有 C2/MOSS 一个就不勾 MOSS。"""
@@ -3386,7 +4254,7 @@ class KoeSubGUI(tk.Tk):
             return
         rows = {r["name"]: r["ok"] for r in model_status()}
         self.var_dl_sakura.set(not rows.get("Sakura-Galtransl-7B-v3.7", False))
-        self.var_dl_ocr.set(rows.get("FlowOCR 运行环境", False) and not (rows.get("PP-OCRv6 det", False) and rows.get("PP-OCRv6 rec", False)))
+        self.var_dl_ocr.set(not (rows.get("PP-OCRv6 det", False) and rows.get("PP-OCRv6 rec", False)))
         need_asr = not rows.get("MOSS-Transcribe-Diarize-0.9B", False) and not rows.get("C2 Cohere 2.0", False)
         self.var_dl_c2.set(need_asr)
         self.var_dl_moss.set(False)
@@ -3432,6 +4300,12 @@ class KoeSubGUI(tk.Tk):
             return
         self.dl_busy = True
         self.dl_stop = threading.Event()
+        self._dl_hist = []
+        self._dl_speed = 0.0
+        self._dl_t0 = time.time()                       # 本次下载开始时刻（用于「已下载 x 分钟」）
+        self._dl_pet_next = time.time() + random.uniform(1.5, 3.5)  # 萌宠下次播报下载进度的时刻（不定时）
+        self._dl_pet_label = ""
+        self._pet_notify("dl_start")
         self.dl_pb["value"] = 0
         self.var_dl_status.set("准备下载…")
         self.dl_log.delete("1.0", "end")
@@ -3458,6 +4332,9 @@ class KoeSubGUI(tk.Tk):
         prog = lambda label, done, total: self.q.put(("dl_prog", (label, done, total)))
         ok_all = True
         try:
+            log(f"[目标] models = {effective_models_root()}")
+            log(f"[目标] flowocr_runtime = {effective_flowocr_runtime()}")
+            log(f"[任务] {' / '.join(tasks)}")
             if "runtime" in tasks:
                 self._install_runtimes(log, prog, stop_ev)
             if "sakura" in tasks:
@@ -3466,7 +4343,7 @@ class KoeSubGUI(tk.Tk):
                 if dest.exists() and dest.stat().st_size > 0:
                     log(f"[跳过] 已存在：{dest.name}")
                 else:
-                    ordered = _order_sources("sakura", source_mode, log)
+                    ordered = _order_sources("sakura", source_mode, log, sample_rel="Sakura-Galtransl-7B-v3.7.gguf")
                     last_err = None
                     done = False
                     for src in ordered:
@@ -3486,7 +4363,7 @@ class KoeSubGUI(tk.Tk):
             if "c2" in tasks:
                 log("== 安装 Cohere Transcribe 2.0（C2 语音识别，免登录直接下载）==")
                 dest_root = effective_models_root() / "asr" / "07.cohere-transcribe-2.0"
-                ordered = _order_sources("c2", source_mode, log)
+                ordered = _order_sources("c2", source_mode, log, sample_rel="model.safetensors")
                 files = None
                 last_err = None
                 for src in ordered:
@@ -3570,8 +4447,8 @@ class KoeSubGUI(tk.Tk):
             if "ocr" in tasks:
                 log("== 安装 PP-OCRv6 硬字幕 OCR 模型（按需）==")
                 fr = effective_flowocr_runtime()
-                det_ordered = _order_sources("ocr_det", source_mode, log)
-                rec_ordered = _order_sources("ocr_rec", source_mode, log)
+                det_ordered = _order_sources("ocr_det", source_mode, log, sample_rel="inference.onnx")
+                rec_ordered = _order_sources("ocr_rec", source_mode, log, sample_rel="inference.onnx")
                 pairs = [
                     ("ocr_det", det_ordered, "inference.onnx", fr / "models" / "PP-OCRv6_medium_det_onnx" / "inference.onnx"),
                     ("ocr_det", det_ordered, "inference.yml", fr / "models" / "PP-OCRv6_medium_det_onnx" / "inference.yml"),
@@ -3614,8 +4491,13 @@ class KoeSubGUI(tk.Tk):
             tmp = rt / "_downloads"
             tmp.mkdir(parents=True, exist_ok=True)
             zip_path = tmp / "ffmpeg-release-essentials.zip"
-            url = "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip"
-            _download_file(url, zip_path, "ffmpeg 运行时压缩包", log, prog, stop_ev)
+            try:
+                gh_url = _github_release_asset("GyanD/codexffmpeg",
+                                               lambda n: n.endswith(".zip") and "essentials_build" in n)
+            except Exception as e:
+                log(f"[运行时] 获取 ffmpeg 版本信息失败：{e}")
+                raise RuntimeError("无法获取 ffmpeg 发行信息，请检查网络后重试") from e
+            _download_github(gh_url, zip_path, "ffmpeg 运行时压缩包", log, prog, stop_ev)
             try:
                 with zipfile.ZipFile(zip_path) as zf:
                     for info in zf.infolist():
@@ -3635,13 +4517,10 @@ class KoeSubGUI(tk.Tk):
             tmp = rt / "_downloads"
             tmp.mkdir(parents=True, exist_ok=True)
             try:
-                rel = _http_json("https://api.github.com/repos/ggml-org/llama.cpp/releases/latest")
-                assets = rel.get("assets", []) if isinstance(rel, dict) else []
-                asset = next((a for a in assets if "win-vulkan-x64.zip" in str(a.get("name", "")).lower()), None)
-                if not asset:
-                    raise RuntimeError("未找到 win-vulkan-x64.zip 资产，请按 docs/MODELS.md 手动下载")
-                zip_path = tmp / str(asset["name"])
-                _download_file(str(asset["browser_download_url"]), zip_path, "llama.cpp Vulkan 压缩包", log, prog, stop_ev)
+                gh_url = _github_release_asset("ggml-org/llama.cpp",
+                                               lambda n: n.endswith(".zip") and "win-vulkan-x64" in n)
+                zip_path = tmp / Path(gh_url).name
+                _download_github(gh_url, zip_path, "llama.cpp Vulkan 压缩包", log, prog, stop_ev)
                 extract_dir = tmp / "llamacpp_extract"
                 if extract_dir.exists():
                     shutil.rmtree(extract_dir, ignore_errors=True)
@@ -3661,7 +4540,7 @@ class KoeSubGUI(tk.Tk):
                 shutil.rmtree(extract_dir, ignore_errors=True)
             except Exception as e:
                 log(f"[运行时] llama.cpp 下载失败：{e}")
-                log("[运行时] 可手动下载：https://github.com/ggml-org/llama.cpp/releases")
+                log("[运行时] 可手动下载 llama.cpp 发布包：https://github.com/ggml-org/llama.cpp/releases")
                 raise
         else:
             log("[跳过] llama.cpp Vulkan 已存在")
@@ -3681,7 +4560,7 @@ class KoeSubGUI(tk.Tk):
         _cv.bind("<Enter>", lambda e: _cv.bind_all("<MouseWheel>", lambda ev: _cv.yview_scroll(int(-ev.delta / 120), "units")))
         _cv.bind("<Leave>", lambda e: _cv.unbind_all("<MouseWheel>"))
         self._appearance_canvas = _cv
-        tc = self._card(page, "界面主题（7 套）", "配色保存在 config.json 的 gui.theme（JSON 配置），点保存并重启界面后整体生效")
+        tc = self._card(page, "界面主题（8 套）", "选择即生效并自动保存")
         trow = tk.Frame(tc, bg=C_CARD)
         trow.pack(fill="x")
         tk.Label(trow, text="主题", bg=C_CARD, fg=C_TEXT, font=F(9)).pack(side="left")
@@ -3696,12 +4575,10 @@ class KoeSubGUI(tk.Tk):
             lb = tk.Label(trow, text="  ", bg=C_CARD, width=4, height=1, relief="flat")
             lb.pack(side="left", padx=(0, 4))
             self.theme_swatches.append(lb)
-        self.cb_theme.bind("<<ComboboxSelected>>", lambda e: self._update_theme_swatches())
+        self.cb_theme.bind("<<ComboboxSelected>>", lambda e: self._on_theme_selected())
         self._update_theme_swatches()
-        tk.Label(tc, text="专业深色 Studio（默认）/ 浅色蓝 / 深色夜 / 樱花粉 / 薄暮紫 / 森林绿 / 暖阳橙",
-                 bg=C_CARD, fg=C_MUTED, font=F(8), anchor="w").pack(fill="x", pady=(5, 0))
 
-        c1 = self._card(page, "界面字体与字号", "改写 config.json 的 gui 设置，点保存后自动重启界面生效（团子 / Luna 风格可调字体）")
+        c1 = self._card(page, "界面字体与字号", "")
         row = tk.Frame(c1, bg=C_CARD)
         row.pack(fill="x", pady=4)
         tk.Label(row, text="界面字体", bg=C_CARD, fg=C_TEXT, font=F(9)).pack(side="left")
@@ -3719,26 +4596,47 @@ class KoeSubGUI(tk.Tk):
         self.var_font_size = tk.StringVar(value=str(GUI_PREFS.get("font_size", 10)))
         self.cb_font_size = ttk.Combobox(row, textvariable=self.var_font_size, values=[str(x) for x in range(8, 17)], state="readonly", width=5)
         self.cb_font_size.pack(side="left", padx=(10, 0))
-        self.var_font_preview = tk.StringVar(value="预览：你好，KoeSub！AI翻译字幕工作室 0123")
+        self.var_font_preview = tk.StringVar(value="预览：你好，KoeSub 0123")
         self.lbl_font_preview = tk.Label(c1, textvariable=self.var_font_preview, bg=C_SOFT, fg=C_TEXT, font=F(10), anchor="w", padx=12, pady=10)
         self.lbl_font_preview.pack(fill="x", pady=(10, 0))
         self.cb_font_family.bind("<<ComboboxSelected>>", lambda e: self._update_font_preview())
         self.cb_font_size.bind("<<ComboboxSelected>>", lambda e: self._update_font_preview())
 
-        c2 = self._card(page, "看板娘与鼠标光标", "取自 VNR 的体验：进入窗口自动换成精灵看板娘光标，移出窗口立即恢复系统光标")
+        c2 = self._card(page, "看板娘、桌面萌宠与鼠标光标", "")
         self.var_show_mascot = tk.BooleanVar(value=bool(GUI_PREFS.get("show_mascot", True)))
+        self.var_desktop_pet = tk.BooleanVar(value=bool(GUI_PREFS.get("desktop_pet", True)))
+        self.var_pet_walk = tk.BooleanVar(value=bool(GUI_PREFS.get("pet_walk", True)))
+        self.var_pet_sound = tk.BooleanVar(value=bool(GUI_PREFS.get("pet_sound", True)))
         self.var_custom_cursor = tk.BooleanVar(value=bool(GUI_PREFS.get("custom_cursor", True)))
-        tk.Checkbutton(c2, text="在侧边栏与关于页显示看板娘头像 / 立绘（金发金眼精灵）", variable=self.var_show_mascot,
-                       bg=C_CARD, activebackground=C_CARD, selectcolor=C_ACCENT, fg=C_TEXT, font=F(9), anchor="w").pack(anchor="w", pady=2)
-        self.chk_custom_cursor = tk.Checkbutton(c2, text="启用自定义鼠标光标（仅 Windows 主窗口内生效，移出 / 关闭自动恢复）", variable=self.var_custom_cursor,
-                                                 bg=C_CARD, activebackground=C_CARD, selectcolor=C_ACCENT, fg=C_TEXT, font=F(9), anchor="w")
-        self.chk_custom_cursor.pack(anchor="w", pady=2)
-        self._appearance_preview = self._load_photo_fit("mascot_avatar.png", 88, 88)
+        NiceCheck(c2, text="显示看板娘", variable=self.var_show_mascot,
+                       bg=C_CARD, activebackground=C_CARD, selectcolor=C_ACCENT, fg=C_TEXT, font=F(9), anchor="w", cursor="hand2").pack(anchor="w", pady=(3, 1))
+        NiceCheck(c2, text="启用桌面萌宠（左键摸头、按住拖动拎起）", variable=self.var_desktop_pet,
+                       bg=C_CARD, activebackground=C_CARD, selectcolor=C_ACCENT, fg=C_TEXT, font=F(9), anchor="w", cursor="hand2").pack(anchor="w", pady=(3, 1))
+        prow = tk.Frame(c2, bg=C_CARD)
+        prow.pack(fill="x", pady=2)
+        NiceCheck(prow, text="自动散步 / 打盹", variable=self.var_pet_walk,
+                       bg=C_CARD, activebackground=C_CARD, selectcolor=C_ACCENT, fg=C_TEXT, font=F(9), anchor="w", cursor="hand2").pack(side="left")
+        NiceCheck(prow, text="互动音效", variable=self.var_pet_sound,
+                       bg=C_CARD, activebackground=C_CARD, selectcolor=C_ACCENT, fg=C_TEXT, font=F(9), anchor="w", cursor="hand2").pack(side="left", padx=(18, 0))
+        tk.Label(prow, text="桌宠大小", bg=C_CARD, fg=C_TEXT, font=F(9)).pack(side="left", padx=(18, 0))
+        _pet_size_label = {"s": "小", "m": "中", "l": "大"}.get(str(GUI_PREFS.get("pet_scale", "m")), "中")
+        self.var_pet_scale = tk.StringVar(value=_pet_size_label)
+        self.cb_pet_scale = ttk.Combobox(prow, textvariable=self.var_pet_scale, values=["小", "中", "大"], state="readonly", width=5)
+        self.cb_pet_scale.pack(side="left", padx=(6, 0))
+        self.cb_pet_scale.bind("<<ComboboxSelected>>", lambda e: self._apply_pet_controls_now())
+        self.chk_custom_cursor = NiceCheck(c2, text="启用金色光标与手型交互", variable=self.var_custom_cursor,
+                                                 bg=C_CARD, activebackground=C_CARD, selectcolor=C_ACCENT, fg=C_TEXT, font=F(9), anchor="w", cursor="hand2")
+        self.chk_custom_cursor.pack(anchor="w", pady=(3, 1))
+        for _v in (self.var_pet_walk, self.var_pet_sound):
+            try:
+                _v.trace_add("write", lambda *_: self._apply_pet_controls_now())
+            except Exception:
+                pass
+        self._appearance_preview = self._load_photo_fit("pet_preview.png", 560, 100)
         if self._appearance_preview is not None:
             tk.Label(c2, image=self._appearance_preview, bg=C_CARD).pack(anchor="w", pady=(8, 0))
-        tk.Label(c2, text="光标素材：docs/images/koesub_cursor.cur（原创金色箭头，仅窗口内生效，不持久化替换系统光标）", bg=C_CARD, fg=C_MUTED, font=F(8), anchor="w").pack(fill="x", pady=(6, 0))
 
-        lc = self._card(page, "工作区布局（卡片式 · 可自定义）", "选择预设或单独开关面板；预览区分栏也能直接拖动，布局自动保存到 config.json 的 gui.layout")
+        lc = self._card(page, "工作区布局", "")
         l1 = tk.Frame(lc, bg=C_CARD)
         l1.pack(fill="x", pady=(2, 5))
         tk.Label(l1, text="布局预设", bg=C_CARD, fg=C_TEXT, font=F(9)).pack(side="left")
@@ -3759,9 +4657,9 @@ class KoeSubGUI(tk.Tk):
         l2.pack(fill="x", pady=(2, 4))
         self.var_layout_side = tk.BooleanVar(value=bool(GUI_PREFS.get("sidebar_visible", True)))
         self.var_layout_shortcut = tk.BooleanVar(value=bool(GUI_PREFS.get("show_shortcut_card", True)))
-        tk.Checkbutton(l2, text="显示侧边导航栏", variable=self.var_layout_side, bg=C_CARD, activebackground=C_CARD,
+        NiceCheck(l2, text="显示侧边导航栏", variable=self.var_layout_side, bg=C_CARD, activebackground=C_CARD,
                        selectcolor=C_ACCENT, fg=C_TEXT, font=F(9), anchor="w").pack(side="left")
-        tk.Checkbutton(l2, text="显示预览页快捷键卡片", variable=self.var_layout_shortcut, bg=C_CARD, activebackground=C_CARD,
+        NiceCheck(l2, text="显示预览页快捷键卡片", variable=self.var_layout_shortcut, bg=C_CARD, activebackground=C_CARD,
                        selectcolor=C_ACCENT, fg=C_TEXT, font=F(9), anchor="w").pack(side="left", padx=(18, 0))
         self._button(l2, "应用布局", self._apply_layout_from_appearance, kind="primary").pack(side="right")
 
@@ -3797,7 +4695,7 @@ class KoeSubGUI(tk.Tk):
         self._set_shortcut_card(bool(self.var_layout_shortcut.get()))
         self._save_layout_prefs()
         if hasattr(self, "var_status"):
-            self.var_status.set("工作区布局已应用并保存（自定义布局）")
+            self.var_status.set("工作区布局已应用并保存")
 
     def _update_theme_swatches(self):
         key = dict(THEME_CHOICES).get(self.var_theme_label.get(), "studio")
@@ -3823,6 +4721,19 @@ class KoeSubGUI(tk.Tk):
         except Exception:
             pass
 
+    def _apply_pet_controls_now(self):
+        """外观页里的桌宠开关/大小即时生效（无需重启）。"""
+        pet = getattr(self, "_pet", None)
+        if pet is None:
+            return
+        try:
+            pet.set_walk_enabled(bool(self.var_pet_walk.get()))
+            pet.set_sound_enabled(bool(self.var_pet_sound.get()))
+            key = {"小": "s", "中": "m", "大": "l"}.get(self.var_pet_scale.get(), "m")
+            pet.set_scale(key)
+        except Exception:
+            pass
+
     def _save_appearance(self):
         try:
             size = int(self.var_font_size.get())
@@ -3833,20 +4744,36 @@ class KoeSubGUI(tk.Tk):
         g["font_family"] = self.var_font_family.get().strip() or _DEFAULT_UI_FONT
         g["font_size"] = max(8, min(16, size))
         g["show_mascot"] = bool(self.var_show_mascot.get())
+        g["desktop_pet"] = bool(self.var_desktop_pet.get())
+        g["pet_walk"] = bool(self.var_pet_walk.get())
+        g["pet_sound"] = bool(self.var_pet_sound.get())
+        g["pet_scale"] = {"小": "s", "中": "m", "大": "l"}.get(self.var_pet_scale.get(), "m")
         g["custom_cursor"] = bool(self.var_custom_cursor.get())
         g["theme"] = dict(THEME_CHOICES).get(self.var_theme_label.get(), "studio")
         try:
             save_config(cfg)
         except Exception as e:
-            messagebox.showerror("KoeSub", f"保存失败：{e}")
+            messagebox.showerror("KoeSub", f"保存失败：{e}", parent=self)
             return
-        if messagebox.askyesno("KoeSub", "外观设置已保存，是否立即重启界面使其生效？"):
+        try:
+            GUI_PREFS["pet_walk"] = bool(self.var_pet_walk.get())
+            GUI_PREFS["pet_sound"] = bool(self.var_pet_sound.get())
+            GUI_PREFS["pet_scale"] = {"小": "s", "中": "m", "大": "l"}.get(self.var_pet_scale.get(), "m")
+            self._apply_pet_prefs(bool(self.var_desktop_pet.get()))
+            self._apply_pet_controls_now()
+        except Exception:
+            pass
+        if messagebox.askyesno("KoeSub", "外观设置已保存，是否立即重启界面使其全部生效？", parent=self):
             self._restart_gui()
 
     def _reset_appearance(self):
         self.var_font_family.set(_DEFAULT_UI_FONT)
         self.var_font_size.set("10")
         self.var_show_mascot.set(True)
+        self.var_desktop_pet.set(True)
+        self.var_pet_walk.set(True)
+        self.var_pet_sound.set(True)
+        self.var_pet_scale.set("中")
         self.var_custom_cursor.set(True)
         self.var_theme_label.set(THEME_CHOICES[0][0])
         self._update_theme_swatches()
@@ -3880,18 +4807,16 @@ class KoeSubGUI(tk.Tk):
         right.pack(side="right", anchor="n")
 
         tk.Label(left, text="KoeSub", bg=C_CARD, fg=C_TEXT, font=F(26, True)).pack(anchor="w")
-        tk.Label(left, text=f"AI翻译 · 本地语音字幕 + 硬字幕 OCR 工作室    {VERSION}", bg=C_CARD, fg=C_ACCENT,
+        tk.Label(left, text=f"字幕识别与翻译工具    {VERSION}", bg=C_CARD, fg=C_ACCENT,
                  font=F(10, True)).pack(anchor="w", pady=(2, 14))
 
         intro = (
-            "KoeSub 是一个本地优先的字幕制作工具：既能用 MOSS / Cohere 做语音识别字幕，"
-            "也能用 PP-OCRv6 提取硬字幕与游戏画面文字；配合本地大模型完成日译中，"
-            "自动补空格、补引号、过滤场景文字并导出 SRT / ASS。全程离线，不上传视频。"
+            "本地语音识别与硬字幕 OCR，配合本地模型完成翻译，导出 SRT / ASS。"
         )
         tk.Label(left, text=intro, bg=C_CARD, fg=C_TEXT, font=F(10), wraplength=560, justify="left").pack(anchor="w")
 
         tk.Label(left, text="作者", bg=C_CARD, fg=C_MUTED, font=F(9, True)).pack(anchor="w", pady=(16, 2))
-        tk.Label(left, text="Jamekriss（GitHub）· 欢迎 Issue 反馈与 PR 共建", bg=C_CARD, fg=C_TEXT, font=F(10)).pack(anchor="w")
+        tk.Label(left, text="Jamekriss（GitHub）", bg=C_CARD, fg=C_TEXT, font=F(10)).pack(anchor="w")
 
         tk.Label(left, text="链接", bg=C_CARD, fg=C_MUTED, font=F(9, True)).pack(anchor="w", pady=(14, 4))
         links = [
@@ -3903,18 +4828,18 @@ class KoeSubGUI(tk.Tk):
         ]
         for text, url in links:
             row = tk.Frame(left, bg=C_CARD)
-            row.pack(anchor="w", pady=2)
+            row.pack(anchor="w", pady=(3, 1))
             lb = tk.Label(row, text=text, bg=C_CARD, fg=C_ACCENT, cursor="hand2", font=(UI_FONT, max(7, 10 + FONT_DELTA), "underline"))
             lb.pack(side="left")
             lb.bind("<Button-1>", lambda e, u=url: self._open_url(u))
 
-        tk.Label(left, text="开源协议详见仓库 LICENSE；模型与第三方组件归各自权利人所有。", bg=C_CARD, fg=C_MUTED,
+        tk.Label(left, text="遵循仓库 LICENSE；第三方模型归各自权利人所有。", bg=C_CARD, fg=C_MUTED,
                  font=F(8), wraplength=560, justify="left").pack(anchor="w", pady=(14, 0))
 
         self._about_mascot = self._load_photo_fit("mascot_about.png", 250, 300) if GUI_PREFS.get("show_mascot", True) else None
         if self._about_mascot is not None:
             tk.Label(right, image=self._about_mascot, bg=C_CARD, bd=0).pack(pady=(0, 4))
-            tk.Label(right, text="看板娘 · 金发金眼精灵", bg=C_CARD, fg=C_MUTED, font=F(8)).pack(pady=(0, 10))
+            tk.Label(right, text="看板娘 · 艾莉西亚", bg=C_CARD, fg=C_MUTED, font=F(8)).pack(pady=(0, 10))
 
         tk.Label(right, text="☕ 赞助支持", bg=C_CARD, fg=C_TEXT, font=F(10, True)).pack()
         tk.Label(right, text="如果帮到了您，完全自愿", bg=C_CARD, fg=C_MUTED, font=F(8)).pack(pady=(0, 4))
@@ -3929,9 +4854,9 @@ class KoeSubGUI(tk.Tk):
             except Exception:
                 shown = False
         if not shown:
-            tk.Label(right, text="支付宝收款码\n（docs/images/donate_alipay.jpg）", bg=C_SOFT, fg=C_MUTED,
+            tk.Label(right, text="支付宝收款码", bg=C_SOFT, fg=C_MUTED,
                      font=F(9), padx=14, pady=28, justify="center").pack(pady=4)
-        tk.Label(right, text="不影响任何功能 · 感谢支持", bg=C_CARD, fg=C_MUTED, font=F(8)).pack(pady=(2, 0))
+        tk.Label(right, text="感谢支持", bg=C_CARD, fg=C_MUTED, font=F(8)).pack(pady=(2, 0))
 
     def _open_url(self, url: str):
         try:
@@ -4010,12 +4935,17 @@ class KoeSubGUI(tk.Tk):
                     self.proc = None
                     self._live_active = False
                     self.var_status.set("完成" if rc == 0 else f"已结束（返回码 {rc}）")
+                    self._pet_notify("run_done" if rc == 0 else "run_fail")
                     self._append("\n✔ 处理完成。\n" if rc == 0 else f"\n✘ 进程结束，返回码 {rc}，请查看日志。\n")
                     if rc == 0:
                         self._locate_latest_output()
-                        self._load_preview(auto=True)
                         self._sync_preview_video()
+                        self._load_preview(auto=True)
                         self.show_page("preview")
+                        if self.preview_cues:
+                            self._select_idx(0, seek=True)
+                        self.var_status.set(f"完成 · 已进入预览校对（共 {len(self.preview_cues)} 条）")
+                        self._pet_notify("preview")
                 elif kind == "dl_log":
                     if hasattr(self, "dl_log"):
                         self.dl_log.insert("end", payload)
@@ -4023,38 +4953,112 @@ class KoeSubGUI(tk.Tk):
                     self._append(payload)
                 elif kind == "dl_prog":
                     label, done, total = payload
+                    now = time.time()
+                    hist = getattr(self, "_dl_hist", None)
+                    if not isinstance(hist, list):
+                        hist = self._dl_hist = []
+                    if hist and label != hist[-1][2]:
+                        hist.clear()
+                    hist.append((now, done, label))
+                    while len(hist) > 2 and now - hist[0][0] > 2.5:
+                        hist.pop(0)
+                    speed = 0.0
+                    if len(hist) >= 2 and hist[-1][0] - hist[0][0] > 0.2:
+                        db = done - hist[0][1]
+                        if db >= 0:
+                            speed = db / (hist[-1][0] - hist[0][0]) / 1048576.0
+                    self._dl_speed = speed
+                    sp = f"{speed:.1f} MB/s"
+                    def _dur(sec: float, ceil_min: bool = False) -> str:
+                        sec = max(0.0, float(sec))
+                        if sec < 60:
+                            return f"{max(1, int(sec))} 秒"
+                        m = math.ceil(sec / 60.0) if ceil_min else int(sec // 60)
+                        return f"{m} 分钟"
+                    def _dur_clock(sec: float) -> str:
+                        sec = max(0.0, float(sec))
+                        if sec < 60:
+                            return f"{max(1, int(sec))} 秒"
+                        return f"{int(sec // 60)}:{int(sec % 60):02d}"
+                    t0 = getattr(self, "_dl_t0", None) or now
+                    elapsed = max(0.0, now - t0)
                     if total:
                         pct = min(100.0, done * 100.0 / total)
                         self.dl_pb["value"] = pct
-                        self.var_dl_status.set(f"{label}  {done/1e9:.2f}/{total/1e9:.2f} GB  {pct:.1f}%")
+                        eta = ""
+                        rem_sec = None
+                        if speed > 0.01 and done < total:
+                            rem_sec = (total - done) / (speed * 1048576.0)
+                            eta = f" · 还剩 {_dur_clock(rem_sec)}"
+                        head = (f"{label}  {done/1e9:.2f}/{total/1e9:.2f} GB  {pct:.1f}%  ·  {sp}"
+                                if total >= 1_000_000_000 else
+                                f"{label}  {done/1e6:.1f}/{total/1e6:.1f} MB  {pct:.1f}%  ·  {sp}")
+                        self.var_dl_status.set(f"{head}  ·  已下载 {_dur_clock(elapsed)}{eta}")
+                        # ---- 萌宠不定时播报下载进度（三行气泡，独立于普通气泡，走动时不消失）
+                        pet = getattr(self, "_pet", None)
+                        if pet is not None and rem_sec is not None and done < total:
+                            next_at = getattr(self, "_dl_pet_next", 0.0) or 0.0
+                            if label != getattr(self, "_dl_pet_label", ""):
+                                self._dl_pet_label = label
+                                next_at = min(next_at, now + random.uniform(0.8, 1.8))
+                            if now >= next_at:
+                                short = label if len(label) <= 22 else label[:21] + "…"
+                                if total >= 1_000_000_000:
+                                    size_line = f"已下载 {done/1e9:.2f} GB · 还剩 {(total-done)/1e9:.2f} GB"
+                                else:
+                                    size_line = f"已下载 {done/1e6:.0f} MB · 还剩 {(total-done)/1e6:.0f} MB"
+                                bubble = (f"⏳ {short}\n"
+                                          f"已下载 {_dur(elapsed)} · 还剩 {_dur(rem_sec, ceil_min=True)}\n"
+                                          f"{size_line}")
+                                try:
+                                    pet.set_download_status(bubble, seconds=random.uniform(11.0, 16.0))
+                                except Exception:
+                                    pass
+                                self._dl_pet_next = now + random.uniform(15.0, 34.0)  # 不定时：每次间隔不同
                     else:
-                        self.var_dl_status.set(f"{label}  已下载 {done/1e6:.1f} MB")
+                        self.var_dl_status.set(f"{label}  {done/1e6:.1f} MB  ·  {sp}  ·  已下载 {_dur_clock(elapsed)}")
                 elif kind == "dl_done":
                     ok, tasks = payload
                     self.dl_busy = False
                     self.btn_dl.configure(state="normal")
                     self.btn_dl_stop.configure(state="disabled")
+                    pet = getattr(self, "_pet", None)
+                    if pet is not None:
+                        try:
+                            pet.set_download_status(None)
+                        except Exception:
+                            pass
+                    self._pet_notify("dl_done" if ok else "dl_fail")
                     if ok:
                         self.dl_pb["value"] = 100
                         self.var_dl_status.set("全部安装完成 ✔")
                         self._refresh_model_status()
-                        self._append("\n[一键安装] 完成。\n")
+                        self._append("\n[安装] 完成。\n")
                     else:
                         self.var_dl_status.set("未完成或已取消（查看日志）")
-                        self._append("\n[一键安装] 未完成或已取消。\n")
+                        self._append("\n[安装] 未完成或已取消。\n")
         except queue.Empty:
             pass
+        pending = getattr(self, "_pending_theme", None)
+        if pending and not getattr(self, "dl_busy", False) and not (self.proc is not None and self.proc.poll() is None):
+            self._pending_theme = None
+            try:
+                self._rebuild_ui_for_theme(pending)
+            except Exception:
+                pass
         self._poll_after = self.after(100, self._poll)
 
     def _pick_file(self):
-        p = filedialog.askopenfilename(title="选择视频", filetypes=[("视频文件", "*.mp4 *.mkv *.m4v *.avi *.mov *.webm *.flv *.wmv *.ts *.m2ts"), ("所有文件", "*.*")])
+        p = filedialog.askopenfilename(parent=self, title="选择视频", filetypes=[("视频文件", "*.mp4 *.mkv *.m4v *.avi *.mov *.webm *.flv *.wmv *.ts *.m2ts"), ("所有文件", "*.*")])
         if p:
             self.var_target.set(p)
+            self._pet_notify("file_ready")
 
     def _pick_dir(self):
-        p = filedialog.askdirectory(title="选择视频所在文件夹")
+        p = filedialog.askdirectory(parent=self, title="选择视频所在文件夹")
         if p:
             self.var_target.set(p)
+            self._pet_notify("file_ready")
 
     def _open_path(self, path: Path):
         try:
@@ -4070,22 +5074,17 @@ class KoeSubGUI(tk.Tk):
         except Exception as e:
             messagebox.showinfo("KoeSub", f"无法打开：{path}\n{e}")
 
-    def _run(self):
-        target = self.var_target.get().strip().strip('"')
-        if not target or not Path(target).exists():
-            messagebox.showwarning("KoeSub", "请先选择存在的视频文件或文件夹。")
-            return
-        if self.proc is not None:
-            return
+    def _build_command(self, target: str):
         label = self.var_mode_label.get()
         mode = next((k for name, k, _ in ASR_MODES if name == label), "asr")
         args: list[str]
+        mt = dict(MT_CHOICES).get(self.var_mt.get(), "gal37vk")
         if mode == "asr":
             script = INIT / "batch_queue.py"
             eng = dict(ENGINES)[self.var_eng.get()]
             lang = dict(LANGS)[self.var_lang.get()]
             fmt = dict(FMTS)[self.var_fmt.get()]
-            args = [target, "--engine", eng, "--mo", lang, "--fmt", fmt, "--same-dir", "--flat", "--par", "2", "--mt", "gal37vk", "--preset", "11", "--models", "tw"]
+            args = [target, "--engine", eng, "--mo", lang, "--fmt", fmt, "--same-dir", "--flat", "--par", "2", "--mt", mt, "--preset", "11", "--models", "tw"]
             args += ["--song" if self.var_song.get() else "--no-song"]
             if self.var_force.get():
                 args += ["--force"]
@@ -4097,16 +5096,35 @@ class KoeSubGUI(tk.Tk):
         else:
             if Path(target).is_dir():
                 messagebox.showwarning("KoeSub", "Galgame 融合模式一次处理一个视频文件，请选择具体视频。")
-                return
+                return None
             script = INIT / "galgame_combo.py"
             backend = "moss" if self.var_gal_backend.get().startswith("MOSS") else "cohere"
-            args = [target, "--backend", backend, "--mode", "fuse", "--mt", "gal37vk", "--preset", "11"]
+            args = [target, "--backend", backend, "--mode", "fuse", "--mt", mt, "--preset", "11"]
             if self.var_force.get():
                 args += ["--fresh"]
         if not script.exists():
             messagebox.showerror("KoeSub", f"找不到脚本：{script}")
+            return None
+        return [str(PY), "-X", "utf8", str(script)] + args
+
+    def _run(self):
+        target = self.var_target.get().strip().strip('"')
+        if not target or not Path(target).exists():
+            messagebox.showwarning("KoeSub", "请先选择存在的视频文件或文件夹。")
             return
-        cmd = [str(PY), "-X", "utf8", str(script)] + args
+        if self.proc is not None:
+            return
+        py = Path(PY)
+        has_env = (BASE / "env").exists() or bool(os.environ.get("KOESUB_PYTHON", "").strip())
+        if not py.exists() and not shutil.which(str(PY)):
+            messagebox.showwarning("KoeSub", "未找到 Python 运行环境。\n请先运行 scripts\\setup_env.bat 完成一次性环境安装，或设置环境变量 KOESUB_PYTHON 指向可用的 Python。")
+            return
+        if getattr(sys, "frozen", False) and not has_env:
+            messagebox.showwarning("KoeSub", "未检测到 Python 依赖环境（env / env_cohere）。\n请先运行 scripts\\setup_env.bat 完成安装。")
+            return
+        cmd = self._build_command(target)
+        if not cmd:
+            return
         env = dict(os.environ)
         env["PYTHONUTF8"] = "1"
         env["PYTHONIOENCODING"] = "utf-8"
@@ -4123,6 +5141,7 @@ class KoeSubGUI(tk.Tk):
             return
         self.btn_run.configure(state="disabled")
         self.btn_stop.configure(state="normal")
+        self._pet_notify("run_start")
         self.var_status.set("运行中…（进程输出中的字幕时间轴会实时显示在「预览·时间轴·校对导出」页）")
         self.task_pb.pack(fill="x", pady=(0, 6))
         self.task_pb.start(12)
@@ -4139,7 +5158,13 @@ class KoeSubGUI(tk.Tk):
         self._update_overlay()
         if run_target.is_file() and run_target.suffix.lower() in VIDEO_EXT:
             self._load_video(run_target)
-        self.var_preview.set("识别中：等待第一条字幕出现…（可切到「预览」页观看视频与时间轴逐条增长）")
+        else:
+            self._sync_preview_video()
+        self.var_preview.set("识别中：等待第一条字幕出现…（视频、音轨与时间轴已就绪，完成后自动进入校对）")
+        self.show_page("preview")
+        if run_target.is_dir():
+            self._sync_preview_video()
+        self._draw_timeline()
         threading.Thread(target=self._reader, args=(self.proc,), daemon=True).start()
         threading.Thread(target=self._live_watch, args=(self.proc, run_target, time.time()), daemon=True).start()
 
@@ -4219,13 +5244,18 @@ class KoeSubGUI(tk.Tk):
             n = len(self.preview_cues)
             self.var_preview.set(f"识别中：已实时出现 {n} 条字幕（完成后自动载入成片字幕）")
             self.var_cue_count.set(f"识别中 · 已出现 {n} 条")
+            focus = self.focus_get()
+            editing = isinstance(focus, (tk.Text, tk.Entry, ttk.Combobox))
             if not self._preview_playing and self.preview_video:
-                a, _b = self._cue_span(n - 1)
-                self._preview_time = a
-                self._update_time_label()
-                self._update_overlay()
-                self._update_playhead()
-                self._show_frame(a, force=True)
+                if not editing:
+                    self._select_idx(n - 1, seek=True)
+                else:
+                    a, _b = self._cue_span(n - 1)
+                    self._preview_time = a
+                    self._update_time_label()
+                    self._update_overlay()
+                    self._update_playhead()
+                    self._show_frame(a, force=True)
         except Exception:
             pass
 
