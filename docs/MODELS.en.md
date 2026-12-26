@@ -102,7 +102,7 @@ To change the default translation model (e.g. 「gal37vk」 → 「gal4vk」), o
 
 	1. Page: https://huggingface.co/CohereLabs/cohere-transcribe-2.0
 	2. Target: 「init\models\asr\07.cohere-transcribe-2.0\」 (keep repository structure; must include 「model.safetensors」, 「config.json」, 「alignment_tokenizer/」).
-	3. License: Apache-2.0. May require HF login and accepting the model terms; do this in a browser first, or configure 「HF_TOKEN」 for manual downloads.
+	3. License: Apache-2.0. Public repository, no HuggingFace login or access request required; tick C2 on the 「模型」 page for one-click download via the speed-tested source.
 	4. Runtime: uses the separate 「env_cohere」 created by 「scripts\setup_env.ps1」.
 
 【4.2 faster-whisper large-v3】

@@ -61,7 +61,7 @@ If you use a different CUDA version, install PyTorch manually first and then run
 
 【4. Download and place models manually (no auto-download)】
 
-	KoeSub 【ships no weights and never auto-downloads any model or OCR file】. 「setup_*.bat」 only installs Python dependencies; 「scripts\check_models.py」 is read-only.
+	KoeSub 【ships no weights and never silently auto-downloads any model or OCR file at startup or recognition】. Downloads only start when you tick items on the GUI 【Models】 page and click 【One-click install】; auto speed test or a fixed ModelScope / HF-Mirror / HuggingFace source can be chosen. 「setup_*.bat」 only installs Python dependencies; 「scripts\check_models.py」 is read-only.
 
 【4.1 Minimal set (enough for BAT 16)】
 
