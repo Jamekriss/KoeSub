@@ -94,7 +94,7 @@ _DEFAULT_UI_FONT = "Microsoft YaHei UI" if IS_WIN else ("PingFang SC" if IS_MAC 
 UI_FONT = _DEFAULT_UI_FONT
 FONT_DELTA = 0
 MONO_FONT = "Consolas" if IS_WIN else "Monospace"
-VERSION = "v0.6.0"
+VERSION = "v0.6.1"
 GUI_PREFS = {
     "font_family": UI_FONT,
     "font_size": 10,
@@ -107,6 +107,8 @@ GUI_PREFS = {
     "language": "zh-CN",
     "download_source": "auto",
     "theme": "studio",
+    "export_auto_dir": True,
+    "export_style": "bi",
 }
 
 
@@ -260,6 +262,8 @@ def load_gui_prefs() -> None:
         "layout_preset": str(lay.get("preset") or "standard"),
         "download_source": str(g.get("download_source") or "auto"),
         "theme": str(g.get("theme") or "studio"),
+        "export_auto_dir": bool(g.get("export_auto_dir", True)),
+        "export_style": str(g.get("export_style") or "bi") if str(g.get("export_style") or "bi") in ("bi", "s", "t", "all", "ja") else "bi",
     }
 
 
@@ -293,6 +297,14 @@ ENGINES = [
     ("TW 旧流程（TransWithAI）", "tw"),
 ]
 LANGS = [("简日双语", "bi"), ("简体中文", "s"), ("繁体中文", "t"), ("日文原文", "ja"), ("全部语言（分类归档）", "all")]
+EXPORT_STYLES = [
+    ("双语（日文 + 中文）", "bi"),
+    ("简体中文", "s"),
+    ("繁体中文", "t"),
+    ("只要日语原文", "ja"),
+    ("都要（双语 / 简体 / 繁体 / 日语）", "all"),
+]
+EXPORT_SUFFIX = {"bi": "bi", "s": "zh-Hans", "t": "zh-Hant", "ja": "ja"}
 FMTS = [("SRT", "srt"), ("ASS", "ass"), ("SRT + ASS", "srt,ass")]
 MT_CHOICES = [
     ("Sakura-Galtransl-7B-v3.7（Vulkan）", "gal37vk"),
@@ -548,6 +560,109 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         text = str(tx).replace("\r\n", "\n").replace("\r", "\n").strip().replace("\n", r"\N")
         lines.append(f"Dialogue: 0,{sec_to_ass(a)},{sec_to_ass(b)},Default,,0,0,0,,{text}")
     return "\n".join(lines) + "\n"
+
+
+# ---------------------------------------------------------------- 导出字幕：分语言 / 简繁转换
+_KANA_RE = re.compile(r"[\u3040-\u30ff\u31f0-\u31ff]")
+_OPENCC_CACHE = {}
+
+
+def _opencc_conv(*configs):
+    """返回 opencc 转换函数（依次尝试配置名）；不可用时返回 None。"""
+    key = tuple(configs)
+    if key in _OPENCC_CACHE:
+        return _OPENCC_CACHE[key]
+    fn = None
+    try:
+        import opencc  # type: ignore
+        for cfg in configs:
+            try:
+                cc = opencc.OpenCC(cfg)
+                fn = cc.convert
+                break
+            except Exception:
+                continue
+    except Exception:
+        fn = None
+    _OPENCC_CACHE[key] = fn
+    return fn
+
+
+_JP_PUNCT = "。、！？…ー〜・「」『』（）()!?.,，；;：:　 "
+
+
+def _split_line_jp_cn(s: str) -> tuple[str, str]:
+    """单行文本拆分（日文 + 中文）。字幕解析后多行会用空格拼成一行，这里按假名边界拆开。"""
+    s = str(s).strip()
+    if not s:
+        return "", ""
+    if not _KANA_RE.search(s):
+        return "", s  # 纯中文（或纯汉字）
+    toks = s.split()
+    if len(toks) > 1:
+        ja_t, zh_t = [], []
+        for tk in toks:
+            if _KANA_RE.search(tk):
+                if zh_t:  # 中文后又出现日文，放弃按空格拆
+                    ja_t, zh_t = [], []
+                    break
+                ja_t.append(tk)
+            else:
+                (zh_t if ja_t else ja_t).append(tk)
+        if ja_t and zh_t:
+            return " ".join(ja_t), " ".join(zh_t)
+    idx = [i for i, ch in enumerate(s) if _KANA_RE.match(ch)]
+    j = idx[-1] + 1
+    while j < len(s) and s[j] in _JP_PUNCT:
+        j += 1
+    ja, zh = s[:j].strip(), s[j:].strip()
+    if ja and zh and not _KANA_RE.search(zh):
+        return ja, zh
+    return s, ""
+
+
+def split_cue_languages(text: str) -> tuple[str, str]:
+    """把一条字幕文本拆成（日语原文, 中文译文）。兼容多行与“日文 中文”同一行的写法。"""
+    raw = str(text).replace("\r\n", "\n").replace("\r", "\n")
+    raw = raw.replace("\\N", "\n") if "\\N" in raw and "\n" not in raw else raw
+    lines = [ln.strip() for ln in raw.split("\n") if ln.strip()]
+    if not lines:
+        return "", ""
+    ja_parts, zh_parts = [], []
+    for ln in lines:
+        ja, zh = _split_line_jp_cn(ln)
+        if ja:
+            ja_parts.append(ja)
+        if zh:
+            zh_parts.append(zh)
+    return "\n".join(ja_parts), "\n".join(zh_parts)
+
+
+def build_export_cues(cues, kind: str):
+    """按导出类型生成新的 cue 列表。kind: bi 双语 / s 简体 / t 繁体 / ja 仅日语。"""
+    conv_s = _opencc_conv("t2s") if kind == "s" else None
+    conv_t = _opencc_conv("s2tw", "s2t", "t2tw") if kind == "t" else None
+    out = []
+    for st, en, tx in cues:
+        ja, zh = split_cue_languages(tx)
+        if kind == "bi":
+            new = "\n".join(x for x in (ja, zh) if x) if (ja and zh) else (ja or zh or str(tx).strip())
+        elif kind == "s":
+            base = zh or ja
+            new = conv_s(base) if (conv_s and zh) else base
+        elif kind == "t":
+            base = zh or ja
+            new = conv_t(base) if (conv_t and zh) else base
+        elif kind == "ja":
+            new = ja or str(tx).strip()
+        else:
+            new = str(tx)
+        out.append([st, en, new])
+    return out
+
+
+def export_kinds(style: str) -> list[str]:
+    return ["bi", "s", "t", "ja"] if style == "all" else [style]
 
 
 def find_ffmpeg():
@@ -2809,7 +2924,7 @@ class KoeSubGUI(tk.Tk):
         self.var_edit_idx = tk.StringVar(value="未选中")
         tk.Label(timerow, textvariable=self.var_edit_idx, bg=C_CARD, fg=C_ACCENT, font=F(9, True)).pack(side="right")
 
-        self.txt_edit_text = tk.Text(edw, height=4, width=24, font=F(10), wrap="word", relief="solid", bd=1, highlightthickness=0,
+        self.txt_edit_text = tk.Text(edw, height=3, width=24, font=F(10), wrap="word", relief="solid", bd=1, highlightthickness=0,
                                      bg=C_CARD, fg=C_TEXT, insertbackground=C_TEXT, padx=6, pady=4)
         self.txt_edit_text.pack(fill="x")
 
@@ -2844,11 +2959,10 @@ class KoeSubGUI(tk.Tk):
         tk.Label(search, textvariable=self.var_cue_count, bg=C_BG, fg=C_MUTED, font=F(8)).pack(side="right")
 
         tbl = tk.Frame(right, bg=C_CARD, highlightbackground=C_BORDER, highlightthickness=1)
-        tbl.pack(fill="both", expand=True)
         inner = tk.Frame(tbl, bg=C_CARD)
         inner.pack(fill="both", expand=True, padx=6, pady=6)
         cols = ("idx", "start", "end", "text")
-        self.tree = ttk.Treeview(inner, columns=cols, show="headings", height=8, selectmode="browse")
+        self.tree = ttk.Treeview(inner, columns=cols, show="headings", height=5, selectmode="browse")
         for c, title, w, anchor in [("idx", "#", 36, "center"), ("start", "开始", 104, "center"),
                                     ("end", "结束", 104, "center"), ("text", "字幕内容", 210, "w")]:
             self.tree.heading(c, text=title, anchor=anchor)
@@ -2872,11 +2986,24 @@ class KoeSubGUI(tk.Tk):
         self._tree_menu.add_command(label="删除此句", command=self._delete_cue)
 
         ex = tk.Frame(right, bg=C_BG)
-        ex.pack(fill="x", pady=(8, 0))
         sbtn(ex, "导出 SRT", lambda: self._export_subtitle("srt"), primary=True).pack(side="left")
         sbtn(ex, "导出 ASS", lambda: self._export_subtitle("ass")).pack(side="left", padx=(6, 0))
-        tk.Label(ex, text="导出写入新文件",
-                 bg=C_BG, fg=C_MUTED, font=F(8)).pack(side="left", padx=(8, 0))
+        ex_opt = tk.Frame(right, bg=C_BG)
+        tk.Label(ex_opt, text="导出内容", bg=C_BG, fg=C_MUTED, font=F(9)).pack(side="left")
+        self.var_export_style = tk.StringVar(
+            value=dict((k, n) for n, k in EXPORT_STYLES).get(GUI_PREFS.get("export_style", "bi"), EXPORT_STYLES[0][0]))
+        self.cb_export_style = ttk.Combobox(ex_opt, textvariable=self.var_export_style, values=[n for n, _ in EXPORT_STYLES],
+                                            state="readonly", width=30)
+        self.cb_export_style.pack(side="left", padx=(6, 0))
+        self.cb_export_style.bind("<<ComboboxSelected>>", lambda e: self._on_export_style_changed())
+        self.var_export_auto = tk.BooleanVar(value=bool(GUI_PREFS.get("export_auto_dir", True)))
+        self.chk_export_auto = NiceCheck(ex_opt, text="自动保存到视频目录", variable=self.var_export_auto,
+                                         bg=C_BG, fg=C_TEXT, font=F(9), command=self._on_export_auto_toggled)
+        self.chk_export_auto.pack(side="left", padx=(10, 0))
+        # 导出区固定在右栏底部，再让字幕表格填充剩余高度（窗口再矮也不会把导出按钮挤出可视区）
+        ex_opt.pack(side="bottom", fill="x", pady=(6, 0))
+        ex.pack(side="bottom", fill="x", pady=(8, 0))
+        tbl.pack(fill="both", expand=True)
 
     # ------------------------------------------------------------ 视频/时间轴
     @staticmethod
@@ -3928,50 +4055,131 @@ class KoeSubGUI(tk.Tk):
             except Exception:
                 pass
 
+    def _save_export_prefs(self):
+        try:
+            cfg = read_config()
+            g = cfg.setdefault("gui", {})
+            g["export_style"] = str(GUI_PREFS.get("export_style", "bi"))
+            g["export_auto_dir"] = bool(GUI_PREFS.get("export_auto_dir", True))
+            save_config(cfg)
+        except Exception:
+            pass
+
+    def _on_export_style_changed(self):
+        style = dict((n, k) for n, k in EXPORT_STYLES).get(self.var_export_style.get(), "bi")
+        GUI_PREFS["export_style"] = style
+        self._save_export_prefs()
+
+    def _on_export_auto_toggled(self):
+        GUI_PREFS["export_auto_dir"] = bool(self.var_export_auto.get())
+        self._save_export_prefs()
+
+    def _export_stem(self) -> str:
+        if self.preview_video is not None:
+            return self.preview_video.stem
+        if self.last_subtitle and self.last_subtitle.name:
+            return self.last_subtitle.stem
+        if self.last_target:
+            return Path(self.last_target).stem
+        return "KoeSub_字幕"
+
+    def _video_output_dir(self):
+        """视频所在目录（自动保存目标）。视频为文件夹时直接用该文件夹。"""
+        for p in (self.preview_video, getattr(self, "last_target", None)):
+            if not p:
+                continue
+            pp = Path(p)
+            try:
+                if pp.is_dir():
+                    return pp
+                if pp.parent.exists():
+                    return pp.parent
+            except Exception:
+                continue
+        if self.last_subtitle and self.last_subtitle.parent.exists():
+            return self.last_subtitle.parent
+        if self.last_output_dir and Path(self.last_output_dir).exists():
+            return Path(self.last_output_dir)
+        return None
+
+    @staticmethod
+    def _unique_export_path(p: Path) -> Path:
+        if not p.exists():
+            return p
+        i = 2
+        while True:
+            cand = p.with_name(f"{p.stem} ({i}){p.suffix}")
+            if not cand.exists():
+                return cand
+            i += 1
+
     def _export_subtitle(self, fmt: str):
+        """导出字幕：支持双语 / 简体 / 繁体 / 仅日语 / 都要，并可自动保存到视频所在目录。"""
         if not self.preview_cues:
             messagebox.showwarning("KoeSub", "没有可导出的字幕，请先生成或打开字幕文件。")
             return
         fmt = fmt.lower()
-        if fmt == "srt":
-            data = cues_to_srt(self.preview_cues)
-            ftypes = [("SRT 字幕", "*.srt")]
-        elif fmt == "ass":
-            data = cues_to_ass(self.preview_cues)
-            ftypes = [("ASS 字幕", "*.ass")]
+        if fmt not in ("srt", "ass"):
+            return
+        style = GUI_PREFS.get("export_style", "bi")
+        if hasattr(self, "var_export_style") and self.var_export_style.get():
+            style = dict((n, k) for n, k in EXPORT_STYLES).get(self.var_export_style.get(), style)
+        auto_dir = bool(GUI_PREFS.get("export_auto_dir", True))
+        if hasattr(self, "var_export_auto"):
+            auto_dir = bool(self.var_export_auto.get())
+        kinds = export_kinds(style)
+        render = cues_to_srt if fmt == "srt" else cues_to_ass
+        stem = self._export_stem()
+        targets: list[tuple[Path, str]] = []
+        if auto_dir:
+            out_dir = self._video_output_dir()
+            if out_dir is None:
+                messagebox.showwarning("KoeSub", "未找到视频所在目录，无法自动保存。\n请先在预览页加载视频，或取消勾选「自动保存到视频目录」后手动选择保存位置。")
+                return
+            for kind in kinds:
+                p = self._unique_export_path(out_dir / f"{stem}.{EXPORT_SUFFIX[kind]}.{fmt}")
+                targets.append((p, render(build_export_cues(self.preview_cues, kind))))
         else:
-            return
-        stem = ""
-        if self.last_subtitle and self.last_subtitle.name:
-            stem = self.last_subtitle.stem
-        elif self.preview_video:
-            stem = self.preview_video.stem
-        default_name = (stem or "KoeSub_字幕") + f"_edited.{fmt}"
-        init_dir = None
-        if self.last_output_dir and self.last_output_dir.exists():
-            init_dir = str(self.last_output_dir)
-        elif self.preview_video and self.preview_video.parent.exists():
-            init_dir = str(self.preview_video.parent)
+            init_dir = None
+            if self.last_output_dir and Path(self.last_output_dir).exists():
+                init_dir = str(self.last_output_dir)
+            elif self.preview_video and self.preview_video.parent.exists():
+                init_dir = str(self.preview_video.parent)
+            default_name = f"{stem or 'KoeSub_字幕'}.{EXPORT_SUFFIX[kinds[0]]}.{fmt}"
+            ftypes = [("SRT 字幕", "*.srt")] if fmt == "srt" else [("ASS 字幕", "*.ass")]
+            try:
+                path = filedialog.asksaveasfilename(parent=self, title=f"导出 {fmt.upper()} 字幕", defaultextension=f".{fmt}",
+                                                    initialdir=init_dir, initialfile=default_name, filetypes=ftypes + [("所有文件", "*.*")])
+            except Exception:
+                path = ""
+            if not path:
+                return
+            p0 = Path(path)
+            if p0.suffix.lower() != f".{fmt}":
+                p0 = p0.with_name(p0.name + f".{fmt}")
+            base = p0.with_suffix("")
+            for kind in kinds:
+                out = p0 if len(kinds) == 1 else base.with_name(f"{base.name}.{EXPORT_SUFFIX[kind]}.{fmt}")
+                targets.append((out, render(build_export_cues(self.preview_cues, kind))))
+        written: list[str] = []
         try:
-            path = filedialog.asksaveasfilename(parent=self, title=f"导出 {fmt.upper()} 字幕", defaultextension=f".{fmt}",
-                                                initialdir=init_dir, initialfile=default_name, filetypes=ftypes + [("所有文件", "*.*")])
-        except Exception:
-            path = ""
-        if not path:
-            return
-        if not path.lower().endswith("." + fmt):
-            path += "." + fmt
-        try:
-            Path(path).write_text(data, encoding="utf-8-sig")
+            for out, data in targets:
+                out.parent.mkdir(parents=True, exist_ok=True)
+                out.write_text(data, encoding="utf-8-sig")
+                written.append(str(out))
         except Exception as e:
             messagebox.showerror("KoeSub", f"导出失败：{e}", parent=self)
             return
-        self.last_output_dir = Path(path).parent
+        self.last_output_dir = Path(written[0]).parent
         self._dirty = False
         self._update_dirty_marker()
-        self.var_status.set(f"已导出 {fmt.upper()}：{Path(path).name}")
+        if len(written) == 1:
+            self.var_status.set(f"已导出 {fmt.upper()}：{Path(written[0]).name}")
+        else:
+            self.var_status.set(f"已导出 {len(written)} 个 {fmt.upper()} 文件到：{self.last_output_dir}")
         self._pet_notify("export_done")
-        messagebox.showinfo("KoeSub", f"导出成功（{fmt.upper()}）\n{path}", parent=self)
+        if not auto_dir:
+            messagebox.showinfo("KoeSub", f"导出成功（{fmt.upper()}）\n" + "\n".join(written), parent=self)
 
     def _locate_latest_output(self):
         t = self.last_target
@@ -4225,7 +4433,14 @@ class KoeSubGUI(tk.Tk):
                 self.var_model_summary.set(f"目录 {mr} 中缺失 {len(miss)} 项 · 待下载：{' / '.join(tasks)}")
         if hasattr(self, "btn_dl_missing"):
             try:
-                self.btn_dl_missing.configure(state="disabled" if (self.dl_busy or not missing_download_tasks()) else "normal")
+                tasks_now = missing_download_tasks()
+                if self.dl_busy:
+                    self.btn_dl_missing.configure(text="下载中…", state="disabled", bg=C_BUTTON, fg=C_MUTED, cursor="arrow")
+                elif tasks_now:
+                    self.btn_dl_missing.configure(text=f"下载缺失项（{len(tasks_now)}）", state="normal",
+                                                  bg=C_ACCENT, fg=C_ON_ACCENT, cursor="hand2")
+                else:
+                    self.btn_dl_missing.configure(text="全部就绪", state="disabled", bg=C_BUTTON, fg=C_MUTED, cursor="arrow")
             except Exception:
                 pass
 

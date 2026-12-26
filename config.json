@@ -28,8 +28,8 @@
   },
   "gui": {
     "download_source": "auto",
-    "pet_x": 2564,
-    "pet_y": 1530,
+    "pet_x": 3146,
+    "pet_y": 1265,
     "pet_scale": "l",
     "pet_walk": true,
     "pet_sound": true,
