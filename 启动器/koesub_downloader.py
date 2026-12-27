@@ -510,6 +510,11 @@ MODEL_SOURCES = {
         "ms_repo": None,
         "probe": "README.md",
     },
+    "whisper_turbo": {
+        "hf_repo": "dropbox-dash/faster-whisper-large-v3-turbo",
+        "ms_repo": None,
+        "probe": "config.json",
+    },
     "ocr_det": {
         "hf_repo": "PaddlePaddle/PP-OCRv6_medium_det_onnx",
         "ms_repo": "PaddlePaddle/PP-OCRv6_medium_det_onnx",

@@ -423,6 +423,11 @@ def build_outputs(anime, doujin, out_dir: Path, log=print):
         n = norm(s)
         return t2s.convert(n) if t2s else n
 
+    def norm_idx(s):
+        # 与 anime_title_lookup.norm 完全一致：NFKC、转小写、去空白与符号、繁转简
+        n = norm_norm(s)
+        return t2s.convert(n) if t2s else n
+
     # ---- 1) 先做基础合并：番剧按 (canonical,year,episodes,type)，本子按 canonical ----
     base = {}
     for e in anime:
@@ -556,7 +561,7 @@ def build_outputs(anime, doujin, out_dir: Path, log=print):
                                     "year": e["year"], "episodes": e["episodes"], "type": e["type"],
                                     "lines": e["lines"], "id": sid, "nsfw": False, "kind": e["kind"], "extra": False})
                 for t in titles:
-                    n = t["norm"]
+                    n = norm_idx(t["text"])
                     if len(n) < 2 or n.isdigit(): continue
                     if re.search(r"[A-Za-z]", n) and not re.search(r"[\u3400-\u9fff\u3040-\u30ff]", n) and len(n) < 4: continue
                     if re.search(r"[\u3040-\u30ff]", n) and not re.search(r"[\u3400-\u9fff]", n) and len(n) < 3: continue

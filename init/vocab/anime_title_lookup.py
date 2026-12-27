@@ -80,8 +80,22 @@ class TitleIndex:
         # 最长别名先查；短的只作为兜底
         self.aliases = sorted(self.index, key=len, reverse=True)
 
+    @staticmethod
+    def _sort_key(x):
+        def _int(v):
+            try:
+                if v is None or v == "":
+                    return 0
+                return int(float(str(v).strip()))
+            except Exception:
+                return 0
+        y = _int(x.get("year"))
+        return (bool(x.get("extra")), bool(x.get("nsfw")), y <= 0, -_int(x.get("episodes")), y)
+
     def lookup(self, filename, limit=5):
         n = norm(Path(filename).stem if re.search(r"\.[A-Za-z0-9]{2,5}$", str(filename)) else filename)
+        if not n or n in _GENERIC_ALIASES:
+            return []
         best_len = 0
         ids = []
         matched = []
@@ -122,7 +136,7 @@ class TitleIndex:
             e["_match_len"] = best_len
             e["_matched_alias"] = matched[0] if matched else ""
             cands.append(e)
-        cands.sort(key=lambda x: (bool(x.get("extra")), bool(x.get("nsfw")), x.get("year") is None, -(x.get("episodes") or 0), x.get("year") or 0))
+        cands.sort(key=self._sort_key)
         if cands or len(n) < 4:
             return cands[:limit]
         # 用户只输入了长别名/长标题的前半段（如 Nidome no Yuusha）：
@@ -152,7 +166,7 @@ class TitleIndex:
                 continue
             seen.add(e["id"])
             out.append(e)
-        out.sort(key=lambda x: (bool(x.get("extra")), bool(x.get("nsfw")), x.get("year") is None, -(x.get("episodes") or 0), x.get("year") or 0))
+        out.sort(key=self._sort_key)
         return out[:limit]
 
     def best(self, filename):

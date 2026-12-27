@@ -450,7 +450,7 @@ def _safe(s: str) -> str:
     return s[:80] or "unknown"
 
 
-def _find_entry(src: str, explicit: str | None = None):
+def _find_entry(src: str, explicit: str | None = None, content_text: str | None = None):
     if not explicit:
         # 显式番名覆盖：<视频路径>.series.txt 第一行（例如“示例作品”）。
         # 即使该番不在全量索引里，也允许加载 init/vocab/series/<名字>/terms.tsv 与 zh_line.tsv。
@@ -493,6 +493,29 @@ def _find_entry(src: str, explicit: str | None = None):
         cands = idx.lookup(q)
         if cands:
             return cands[0], cands, f"auto:{q}"
+    # 内容反推：路径里完全没有番名（如 1\1.mp4）时，用同目录字幕/已识别台词里的全局唯一专名反推番剧
+    try:
+        import global_unique as _GU
+        _txt = content_text
+        if not _txt:
+            p0 = Path(str(src))
+            for ext in (".srt", ".ass", ".vtt", ".lrc"):
+                for cand in (p0.with_suffix(ext), p0.with_suffix(".zh" + ext), p0.with_suffix(".ja" + ext)):
+                    if cand.is_file():
+                        try:
+                            _txt = cand.read_text(encoding="utf-8-sig", errors="ignore")[:300000]
+                        except Exception:
+                            _txt = ""
+                        if _txt:
+                            break
+                if _txt:
+                    break
+        if _txt:
+            _ce = _GU.infer_series_from_text(_txt)
+            if _ce:
+                return _ce, [_ce], "content:" + ",".join(_ce.get("_content_names") or [])[:60]
+    except Exception:
+        pass
     # 本地词库目录名直接出现在父文件夹名里（没有联网索引的新番/里番，只要之前建过词表就能沿用）
     try:
         pname = p.parent.name or ""
@@ -719,7 +742,7 @@ def _merge_gate_constants() -> int:
         return 0
 
 
-def load_for_source(src: str, explicit: str | None = None):
+def load_for_source(src: str, explicit: str | None = None, content_text: str | None = None):
     """识别番剧并加载术语；返回 entry 或 None。错误不阻断主流程。"""
     _dom = _infer_domain(src)
     try:
@@ -733,7 +756,7 @@ def load_for_source(src: str, explicit: str | None = None):
     except Exception:
         _LG = None
     try:
-        entry, cands, how = _find_entry(src, explicit)
+        entry, cands, how = _find_entry(src, explicit, content_text=content_text)
     except Exception as e:
         print(f"[词库] 番剧识别失败：{e}")
         return None
@@ -800,6 +823,7 @@ def load_for_source(src: str, explicit: str | None = None):
     if bangumi_cache.exists():
         central = _load_tsv(bangumi_cache)
         print(f"[词库] 独立番术语库复用 {central} 条（跳过 Bangumi 查询）：{bangumi_cache}")
+        _load_character_terms(entry)  # 即使复用缓存也必须填充角色读音/别名档案
     else:
         central = _load_character_terms(entry)
         if central:

@@ -32,6 +32,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import unicodedata
 import webbrowser
 import zipfile
 from pathlib import Path
@@ -73,6 +74,12 @@ def i18(text):
     except Exception:
         return text
 
+def vocab_norm_text(s):
+    """词表搜索归一化：全半角、大小写、空格和标点全部忽略。"""
+    s = unicodedata.normalize("NFKC", str(s or "")).lower()
+    return re.sub(r"[\s\W_]+", "", s, flags=re.UNICODE)
+
+
 def _detect_base() -> Path:
     """源码运行取仓库根；PyInstaller EXE 运行取 EXE 所在目录或上一级。"""
     if getattr(sys, "frozen", False):
@@ -106,7 +113,7 @@ PREVIEW_GRID_ROWS_DEFAULT = 5      # 下方字幕表默认固定露出 5 行（�
 
 PROGRESS_TRACK = "#4a4f58"   # 视频进度条轨道（深灰）
 PROGRESS_FILL = "#ff8a1e"    # 视频进度条已播放部分（亮橙，深色界面里很显眼）
-VERSION = "v0.7.2"
+VERSION = "v0.7.3"
 GUI_PREFS = {
     "font_family": UI_FONT,
     "font_size": 10,
@@ -315,12 +322,20 @@ ASR_MODES = [
     ("正片：语音识别 + 精翻", "asr", "识别对白后本地翻译"),
     ("硬字幕 / 画面 OCR：只识别不翻译", "ocr", "适合内嵌硬字幕视频、Galgame 画面；输出同名字幕"),
     ("Galgame：OCR + ASR 融合", "galgame", "游戏对话 OCR 与语音识别融合，单次处理一个视频"),
+    ("韩语转中文：识别 + 翻译", "ko", "韩语视频/歌曲 → 简体中文；识别、翻译模型可选"),
 ]
 ENGINES = [
     ("C2 高速（Cohere 2.0 + 翻译）", "cohere"),
     ("MOSS 精修（质量优先，含共识）", "moss"),
     ("MOSS 快速（跳过共识 + 翻译）", "moss_fast"),
     ("TW 旧流程（TransWithAI）", "tw"),
+]
+KO_ENGINES = [
+    ("Whisper large-v3-turbo（韩语默认 · CER 0 · 快）", "turbo"),
+    ("Whisper large-v3（质量优先）", "v3"),
+    ("MOSS 0.9B（韩语备选）", "moss"),
+    ("C2 Cohere 2.0（韩语）", "c2"),
+    ("C2 Cohere 2.0 Nano（极速）", "c2nano"),
 ]
 LANGS = [("简日双语", "bi"), ("简体中文", "s"), ("繁体中文", "t"), ("日文原文", "ja"), ("全部语言（分类归档）", "all")]
 EXPORT_STYLES = [
@@ -337,6 +352,8 @@ MT_CHOICES = [
     ("GalTransl-v4-4B（更快 · Vulkan）", "gal4vk"),
     ("GalTransl-7B-v2.6（经典 · Vulkan）", "galvk"),
     ("Hy-MT3-7B（备选 · Vulkan）", "hymt7"),
+    ("Hy-MT3-30B（最慢 · 质量优先）", "hymt"),
+    ("Qwen3-VL-8B（通用多语）", "qwen3vl8bvk"),
 ]
 OCR_MODES = [("对话 / 字幕轨道", "track"), ("整页识别（漫画 / 说明页）", "page")]
 OCR_FMTS = [("ASS", "ass"), ("SRT", "srt"), ("ASS + SRT", "ass,srt")]
@@ -417,6 +434,7 @@ def model_status() -> list[dict]:
         dict(name="llama-server (Vulkan)", tag="必装 · 运行时", path=mr / "runtime" / "llamacpp-vk" / exe("llama-server")),
         dict(name="C2 Cohere 2.0", tag="语音 · 二选一（快）", path=mr / "asr" / "07.cohere-transcribe-2.0" / "model.safetensors"),
         dict(name="MOSS-Transcribe-Diarize-0.9B", tag="语音 · 二选一（免申请）", path=mr / "asr" / "01_MOSS" / "MOSS-Transcribe-Diarize-0.9B" / "model-00000-of-00001.safetensors"),
+        dict(name="Whisper large-v3-turbo", tag="按需 · 韩语转中文", path=mr / "asr" / "02_Whisper系" / "whisper" / "large-v3-turbo" / "model.bin"),
         dict(name="PP-OCRv6 det", tag="按需 · 硬字幕 OCR", path=fr / "models" / "PP-OCRv6_medium_det_onnx" / "inference.onnx"),
         dict(name="PP-OCRv6 rec", tag="按需 · 硬字幕 OCR", path=fr / "models" / "PP-OCRv6_medium_rec_onnx" / "inference.onnx"),
         dict(name="FlowOCR 运行环境", tag="按需 · 屏幕字 OCR", path=fr / "venv" / ("Scripts" if IS_WIN else "bin") / exe("python")),
@@ -433,7 +451,7 @@ def model_status() -> list[dict]:
 
 # 界面自动安装的任务（FlowOCR 运行环境也由界面安装；全部 6 个槽位仍指模型与运行时）
 MANAGED_MODELS = ("Sakura-Galtransl-7B-v3.7", "ffmpeg", "llama-server (Vulkan)", "C2 Cohere 2.0",
-                  "MOSS-Transcribe-Diarize-0.9B", "PP-OCRv6 det", "PP-OCRv6 rec", "FlowOCR 运行环境")
+                  "MOSS-Transcribe-Diarize-0.9B", "Whisper large-v3-turbo", "PP-OCRv6 det", "PP-OCRv6 rec", "FlowOCR 运行环境")
 
 
 def missing_download_tasks() -> list[str]:
@@ -446,6 +464,8 @@ def missing_download_tasks() -> list[str]:
         tasks.append("sakura")
     if not (rows.get("C2 Cohere 2.0", False) or rows.get("MOSS-Transcribe-Diarize-0.9B", False)):
         tasks.append("c2")
+    if not rows.get("Whisper large-v3-turbo", False):
+        tasks.append("whisper_turbo")
     if not (rows.get("PP-OCRv6 det", False) and rows.get("PP-OCRv6 rec", False)):
         tasks.append("ocr")          # 安装 OCR 模型时会一并补装 FlowOCR 运行环境
     elif not rows.get("FlowOCR 运行环境", False):
@@ -1591,6 +1611,15 @@ THEME_CHOICES = [
     ("暖阳橙 Amber", "amber"),
 ]
 LAYOUT_PRESETS = [("标准工作区", "standard"), ("预览优先", "preview"), ("校对优先", "proof")]
+PET_SCALE_CHOICES = [("小", "s"), ("中", "m"), ("大", "l")]
+
+
+def _choice_key(choices, label, default=None):
+    """把界面当前语言下的选项文本映射回内部 key（兼容中文原值）。"""
+    for lab, key in choices:
+        if label == lab or label == i18(lab):
+            return key
+    return dict(choices).get(label, default)
 _GLOBAL_COLOR_NAMES = ["C_SIDEBAR", "C_SIDEBAR_HOVER", "C_ACCENT", "C_ACCENT_DARK", "C_BG", "C_CARD", "C_BORDER",
                        "C_TEXT", "C_MUTED", "C_OK", "C_BAD", "C_SUB_BG", "C_SUB_FG", "C_SOFT", "C_TOOLBAR",
                        "C_STATUS", "C_BUTTON", "C_BUTTON_HOVER", "C_TABLE_HEAD", "C_SELECT", "C_ACCENT_SOFT",
@@ -1731,7 +1760,7 @@ class NiceCheck(tk.Frame):
                     cv.create_line(box * 0.26, box * 0.52, box * 0.44, box * 0.69, box * 0.76, box * 0.31,
                                    fill="#1b1409", width=max(2, S(2.4)), capstyle="round", joinstyle="round")
             fg = (mut if dis else (C_ACCENT if (self._radio or not on) and False else self._base_fg))
-            self.lbl.configure(text=self._text, fg=fg, cursor=("arrow" if dis else "hand2"))
+            self.lbl.configure(text=i18(self._text), fg=fg, cursor=("arrow" if dis else "hand2"))
         except Exception:
             pass
 
@@ -2706,7 +2735,7 @@ class KoeSubGUI(tk.Tk):
     def _on_theme_selected(self):
         """外观页主题下拉：选中即应用（原地重建界面）并写入 config.json。"""
         label = self.var_theme_label.get()
-        key = dict(THEME_CHOICES).get(label, "studio")
+        key = _choice_key(THEME_CHOICES, label, "studio")
         self._apply_theme_live(key)
         self._update_theme_swatches()
 
@@ -3761,7 +3790,7 @@ class KoeSubGUI(tk.Tk):
                     activeforeground=C_ON_ACCENT, relief="flat", bd=1)
         cur = GUI_PREFS.get("layout_preset", "standard")
         for label, key in LAYOUT_PRESETS:
-            m.add_command(label=("●  " if key == cur else "○  ") + label,
+            m.add_command(label=("●  " if key == cur else "○  ") + i18(label),
                           command=lambda k=key: self._apply_layout_preset(k))
         m.add_separator()
         m.add_command(label=("☑  " if self._side_visible else "☐  ") + "显示侧边栏",
@@ -4147,11 +4176,25 @@ class KoeSubGUI(tk.Tk):
         label = self.var_mode_label.get()
         mode = next((k for name, k, _ in ASR_MODES if name == label), "asr")
         asr_state = "normal" if mode == "asr" else "disabled"
-        for w in (self.cb_eng, self.cb_lang, self.cb_fmt, self.cb_mt, self.chk_song):
-            try:
-                w.configure(state="readonly" if asr_state == "normal" and isinstance(w, ttk.Combobox) else asr_state)
-            except Exception:
-                pass
+        if mode == "ko":
+            vals = [x[0] for x in KO_ENGINES]
+            self.cb_eng.configure(values=vals, state="readonly")
+            if self.var_eng.get() not in vals:
+                self.var_eng.set(KO_ENGINES[0][0])
+            for w in (self.cb_fmt, self.cb_mt):
+                w.configure(state="readonly")
+            for w in (self.cb_lang, self.chk_song):
+                w.configure(state="disabled")
+        else:
+            vals = [x[0] for x in ENGINES]
+            self.cb_eng.configure(values=vals)
+            if self.var_eng.get() not in vals:
+                self.var_eng.set(ENGINES[0][0])
+            for w in (self.cb_eng, self.cb_lang, self.cb_fmt, self.cb_mt, self.chk_song):
+                try:
+                    w.configure(state="readonly" if asr_state == "normal" and isinstance(w, ttk.Combobox) else asr_state)
+                except Exception:
+                    pass
         self.ocr_box.grid_remove()
         self.gal_box.grid_remove()
         if mode == "ocr":
@@ -4160,6 +4203,8 @@ class KoeSubGUI(tk.Tk):
         elif mode == "galgame":
             self.gal_box.grid()
             self.asr_hint.configure(text="OCR 与语音识别互补，处理单个视频。")
+        elif mode == "ko":
+            self.asr_hint.configure(text="韩语转中文：默认 Whisper large-v3-turbo（4 句测试 CER 0）+ Sakura-Galtransl；输出中文 .srt/.ass 与韩中双语。")
         else:
             self.asr_hint.configure(text="C2 最快，MOSS 最准，MOSS 快速兼顾速度与质量。")
 
@@ -7851,6 +7896,7 @@ class KoeSubGUI(tk.Tk):
         self.var_dl_sakura = tk.BooleanVar(value=True)
         self.var_dl_c2 = tk.BooleanVar(value=False)
         self.var_dl_moss = tk.BooleanVar(value=False)
+        self.var_dl_whisper = tk.BooleanVar(value=False)
         self.var_dl_ocr = tk.BooleanVar(value=False)
         self.var_dl_flowocr = tk.BooleanVar(value=False)
         self.chk_dl_runtime = NiceCheck(optbox, text="运行时 ffmpeg + llama.cpp（Windows，约 250MB）", variable=self.var_dl_runtime,
@@ -7864,6 +7910,8 @@ class KoeSubGUI(tk.Tk):
         NiceCheck(optbox, text="C2 Cohere Transcribe 2.0 语音模型（约 4GB）", variable=self.var_dl_c2,
                        bg=C_CARD, activebackground=C_CARD, selectcolor=C_ACCENT, fg=C_TEXT, font=F(9), anchor="w").pack(anchor="w", pady=(3, 1))
         NiceCheck(optbox, text="MOSS 0.9B 语音模型（约 1.8GB）", variable=self.var_dl_moss,
+                       bg=C_CARD, activebackground=C_CARD, selectcolor=C_ACCENT, fg=C_TEXT, font=F(9), anchor="w").pack(anchor="w", pady=(3, 1))
+        NiceCheck(optbox, text="Whisper large-v3-turbo 语音模型（约 1.6GB，韩语转中文推荐）", variable=self.var_dl_whisper,
                        bg=C_CARD, activebackground=C_CARD, selectcolor=C_ACCENT, fg=C_TEXT, font=F(9), anchor="w").pack(anchor="w", pady=(3, 1))
         NiceCheck(optbox, text="PP-OCRv6 硬字幕 OCR（约 30MB，需 FlowOCR 环境）", variable=self.var_dl_ocr,
                        bg=C_CARD, activebackground=C_CARD, selectcolor=C_ACCENT, fg=C_TEXT, font=F(9), anchor="w").pack(anchor="w", pady=(3, 1))
@@ -8010,6 +8058,8 @@ class KoeSubGUI(tk.Tk):
             miss = [name for name in core if not st.get(name, False)]
             if not asr_ok:
                 miss.append("ASR")
+            if not st.get("Whisper large-v3-turbo", False):
+                miss.append("Whisper large-v3-turbo")
             miss += [name for name in ("PP-OCRv6 det", "PP-OCRv6 rec") if not st.get(name, False)]
             if not st.get("FlowOCR 运行环境", False):
                 miss.append("FlowOCR 运行环境")
@@ -8049,6 +8099,8 @@ class KoeSubGUI(tk.Tk):
         self.var_dl_sakura.set("sakura" in tasks)
         self.var_dl_c2.set("c2" in tasks)
         self.var_dl_moss.set(False)
+        if getattr(self, "var_dl_whisper", None) is not None:
+            self.var_dl_whisper.set("whisper_turbo" in tasks)
         self.var_dl_ocr.set("ocr" in tasks)
         self.var_dl_flowocr.set("flowocr" in tasks or "ocr" in tasks)
         self._start_download()
@@ -8064,6 +8116,8 @@ class KoeSubGUI(tk.Tk):
         need_asr = not rows.get("MOSS-Transcribe-Diarize-0.9B", False) and not rows.get("C2 Cohere 2.0", False)
         self.var_dl_c2.set(need_asr)
         self.var_dl_moss.set(False)
+        if getattr(self, "var_dl_whisper", None) is not None:
+            self.var_dl_whisper.set(not rows.get("Whisper large-v3-turbo", False))
         if IS_WIN:
             self.var_dl_runtime.set(not (rows.get("ffmpeg", False) and rows.get("llama-server (Vulkan)", False)))
         else:
@@ -8099,6 +8153,8 @@ class KoeSubGUI(tk.Tk):
             tasks.append("c2")
         if self.var_dl_moss.get():
             tasks.append("moss")
+        if getattr(self, "var_dl_whisper", None) is not None and self.var_dl_whisper.get():
+            tasks.append("whisper_turbo")
         if self.var_dl_ocr.get():
             tasks.append("ocr")
         if getattr(self, "var_dl_flowocr", None) is not None and self.var_dl_flowocr.get():
@@ -8252,6 +8308,48 @@ class KoeSubGUI(tk.Tk):
                                 raise RuntimeError("已取消")
                     if not done:
                         raise RuntimeError(f"MOSS 文件 {rel} 下载失败：{lerr}")
+            if "whisper_turbo" in tasks:
+                log("== 安装 Whisper large-v3-turbo 语音模型（韩语转中文）==")
+                dest_root = effective_models_root() / "asr" / "02_Whisper系" / "whisper" / "large-v3-turbo"
+                ordered = _order_sources("whisper_turbo", source_mode, log)
+                files = None
+                last_err = None
+                for src in ordered:
+                    try:
+                        raw_files = _source_tree_files(src, "whisper_turbo")
+                        files = [x for x in raw_files if str(x.get("path", "")) and not str(x.get("path", "")).startswith(("tests/", "assets/", ".github/", "."))]
+                        if files:
+                            log(f"[列表] 来源：{SOURCE_NAMES[src]}（{len(files)} 个文件）")
+                            ordered = [src] + [x for x in ordered if x != src]
+                            break
+                    except Exception as e:
+                        last_err = e
+                        log(f"[重试] 读取 {SOURCE_NAMES[src]} 文件列表失败：{e}")
+                if not files:
+                    raise RuntimeError(f"无法读取 Whisper turbo 文件列表：{last_err}")
+                for item in files:
+                    if stop_ev.is_set():
+                        raise RuntimeError("已取消")
+                    rel = str(item["path"])
+                    expected = int(item.get("size") or 0)
+                    dest = dest_root / rel
+                    if dest.exists() and (not expected or dest.stat().st_size == expected):
+                        continue
+                    done = False
+                    lerr = None
+                    for src in ordered:
+                        try:
+                            url = _source_file_url(src, "whisper_turbo", rel)
+                            _download_file(url, dest, f"Whisper turbo {rel}", log, prog, stop_ev)
+                            done = True
+                            break
+                        except Exception as e:
+                            lerr = e
+                            log(f"[重试] {SOURCE_NAMES[src]} 失败：{e}")
+                            if stop_ev.is_set():
+                                raise RuntimeError("已取消")
+                    if not done:
+                        raise RuntimeError(f"Whisper turbo 文件 {rel} 下载失败：{lerr}")
             if "ocr" in tasks:
                 log("== 安装 PP-OCRv6 硬字幕 OCR 模型（按需）==")
                 fr = effective_flowocr_runtime()
@@ -8506,9 +8604,9 @@ class KoeSubGUI(tk.Tk):
         NiceCheck(prow, text="互动音效", variable=self.var_pet_sound,
                        bg=C_CARD, activebackground=C_CARD, selectcolor=C_ACCENT, fg=C_TEXT, font=F(9), anchor="w", cursor="hand2").pack(side="left", padx=(18, 0))
         tk.Label(prow, text="桌宠大小", bg=C_CARD, fg=C_TEXT, font=F(9)).pack(side="left", padx=(18, 0))
-        _pet_size_label = {"s": "小", "m": "中", "l": "大"}.get(str(GUI_PREFS.get("pet_scale", "m")), "中")
+        _pet_size_label = i18({"s": "小", "m": "中", "l": "大"}.get(str(GUI_PREFS.get("pet_scale", "m")), "中"))
         self.var_pet_scale = tk.StringVar(value=_pet_size_label)
-        self.cb_pet_scale = ttk.Combobox(prow, textvariable=self.var_pet_scale, values=["小", "中", "大"], state="readonly", width=5)
+        self.cb_pet_scale = ttk.Combobox(prow, textvariable=self.var_pet_scale, values=[i18(x[0]) for x in PET_SCALE_CHOICES], state="readonly", width=8)
         self.cb_pet_scale.pack(side="left", padx=(6, 0))
         self.cb_pet_scale.bind("<<ComboboxSelected>>", lambda e: self._apply_pet_controls_now())
         self.chk_custom_cursor = NiceCheck(c2, text="启用金色光标与手型交互", variable=self.var_custom_cursor,
@@ -8530,16 +8628,16 @@ class KoeSubGUI(tk.Tk):
         cur_lay = GUI_PREFS.get("layout_preset", "standard")
         cur_lay_lab = next((lab for lab, k in LAYOUT_PRESETS if k == cur_lay), LAYOUT_PRESETS[0][0])
         self.var_layout_preset = tk.StringVar(value=cur_lay_lab)
-        self.cb_layout_preset = ttk.Combobox(l1, textvariable=self.var_layout_preset, values=[x[0] for x in LAYOUT_PRESETS],
-                                             state="readonly", width=16)
+        self.cb_layout_preset = ttk.Combobox(l1, textvariable=self.var_layout_preset, values=[i18(x[0]) for x in LAYOUT_PRESETS],
+                                             state="readonly", width=20)
         self.cb_layout_preset.pack(side="left", padx=(8, 18))
         self.cb_layout_preset.bind("<<ComboboxSelected>>", lambda e: self._layout_form_from_preset())
         tk.Label(l1, text="预览区分栏", bg=C_CARD, fg=C_TEXT, font=F(9)).pack(side="left")
         _ratio = float(GUI_PREFS.get("preview_split_ratio", PREVIEW_SPLIT_RATIO_DEFAULT) or PREVIEW_SPLIT_RATIO_DEFAULT)
         _ratio_pct = int(round(max(0.20, min(0.85, _ratio)) * 100))
-        self.var_layout_split = tk.StringVar(value=f"视频区 {_ratio_pct}%")
+        self.var_layout_split = tk.StringVar(value=f"{i18('视频区')} {_ratio_pct}%")
         self.cb_layout_split = ttk.Combobox(l1, textvariable=self.var_layout_split,
-                                            values=[f"视频区 {x}%" for x in (35, 40, 45, 50, 55, 60)], state="readonly", width=13)
+                                            values=[f"{i18('视频区')} {x}%" for x in (35, 40, 45, 50, 55, 60)], state="readonly", width=18)
         self.cb_layout_split.pack(side="left", padx=(8, 0))
         l2 = tk.Frame(lc, bg=C_CARD)
         l2.pack(fill="x", pady=(2, 4))
@@ -8578,17 +8676,17 @@ class KoeSubGUI(tk.Tk):
         tk.Frame(page, bg=C_BG, height=10).pack()
 
     def _layout_form_from_preset(self):
-        key = dict(LAYOUT_PRESETS).get(self.var_layout_preset.get(), "standard")
+        key = _choice_key(LAYOUT_PRESETS, self.var_layout_preset.get(), "standard")
         specs = {"standard": (True, True, 0.57), "preview": (False, False, 0.56), "proof": (True, False, 0.38)}
         side, sc, ratio = specs.get(key, specs["standard"])
         if hasattr(self, "var_layout_side"):
             self.var_layout_side.set(side)
             self.var_layout_shortcut.set(sc)
             nearest = min((35, 40, 45, 50, 55, 60), key=lambda x: abs(x - ratio * 100))
-            self.var_layout_split.set(f"视频区 {nearest}%")
+            self.var_layout_split.set(f"{i18('视频区')} {nearest}%")
 
     def _apply_layout_from_appearance(self):
-        key = dict(LAYOUT_PRESETS).get(self.var_layout_preset.get(), "standard")
+        key = _choice_key(LAYOUT_PRESETS, self.var_layout_preset.get(), "standard")
         try:
             pct = int("".join(ch for ch in self.var_layout_split.get() if ch.isdigit()) or "45")
         except Exception:
@@ -8609,7 +8707,7 @@ class KoeSubGUI(tk.Tk):
             self.var_status.set("工作区布局已应用并保存")
 
     def _update_theme_swatches(self):
-        key = dict(THEME_CHOICES).get(self.var_theme_label.get(), "studio")
+        key = _choice_key(THEME_CHOICES, self.var_theme_label.get(), "studio")
         t = THEMES.get(key, THEMES["studio"])
         vals = [t["sidebar"], t["accent"], t["bg"], t["card"], t["text"]]
         for lb, color in zip(self.theme_swatches, vals):
@@ -8649,7 +8747,7 @@ class KoeSubGUI(tk.Tk):
         g["desktop_pet"] = bool(self.var_desktop_pet.get())
         g["pet_walk"] = bool(self.var_pet_walk.get())
         g["pet_sound"] = bool(self.var_pet_sound.get())
-        g["pet_scale"] = {"小": "s", "中": "m", "大": "l"}.get(self.var_pet_scale.get(), "m")
+        g["pet_scale"] = _choice_key(PET_SCALE_CHOICES, self.var_pet_scale.get(), "m")
         g["custom_cursor"] = bool(self.var_custom_cursor.get())
         g["theme"] = dict(THEME_CHOICES).get(self.var_theme_label.get(), "studio")
         try:
@@ -8660,7 +8758,7 @@ class KoeSubGUI(tk.Tk):
         try:
             GUI_PREFS["pet_walk"] = bool(self.var_pet_walk.get())
             GUI_PREFS["pet_sound"] = bool(self.var_pet_sound.get())
-            GUI_PREFS["pet_scale"] = {"小": "s", "中": "m", "大": "l"}.get(self.var_pet_scale.get(), "m")
+            GUI_PREFS["pet_scale"] = _choice_key(PET_SCALE_CHOICES, self.var_pet_scale.get(), "m")
             self._apply_pet_prefs(bool(self.var_desktop_pet.get()))
             self._apply_pet_controls_now()
         except Exception:
@@ -8675,9 +8773,9 @@ class KoeSubGUI(tk.Tk):
         self.var_desktop_pet.set(True)
         self.var_pet_walk.set(True)
         self.var_pet_sound.set(True)
-        self.var_pet_scale.set("中")
+        self.var_pet_scale.set(i18("中"))
         self.var_custom_cursor.set(True)
-        self.var_theme_label.set(THEME_CHOICES[0][0])
+        self.var_theme_label.set(i18(THEME_CHOICES[0][0]))
         self._update_theme_swatches()
 
     def _restart_gui(self):
@@ -8872,10 +8970,10 @@ class KoeSubGUI(tk.Tk):
             self._vocab_item("翻译风格与语料", "text", "lyrics_style", "歌词翻译规则 lyrics_style.md", S / "lyrics_style.md", "检测为 OP/ED/插曲歌词时使用的翻译规则。"),
             self._vocab_item("翻译风格与语料", "text", "tone_style", "轻口吻层 tone_style.md", S / "tone_style.md", "可选轻口吻风格层（SUBAUTO_TONE_STYLE=1 时启用）。"),
             self._vocab_item("翻译风格与语料", "table", "reference_pairs", "字幕组参考句对（大）", S / "reference_pairs.tsv", "从推荐字幕组沉淀的日→中参考句对，翻译时检索相似句作参考。"),
-            # ---- 番剧 / Bangumi 数据库
-            self._vocab_item("番剧 / Bangumi 数据库", "table", "anime_titles", "番剧标题库（大）", T / "anime_titles.tsv", "番剧标题 / 别名索引（series_id → 标题 → 别名 → 年份）。"),
-            self._vocab_item("番剧 / Bangumi 数据库", "table", "extra_title_pairs", "补充标题对（大）", T / "extra_title_pairs.tsv", "补充的番剧标题 / 别名对。"),
-            self._vocab_item("番剧 / Bangumi 数据库", "table", "series_terms", "角色 / 系列术语库（大）", vr / "characters" / "series_terms.tsv", "各番角色名与专有名词（series_id → 日文 / 中文 → 类型）。"),
+            # ---- 番名总表（TXT 统一库：搜索、文件名/文件夹自动匹配共用此索引）
+            self._vocab_item("番名总表（统一库）", "table", "anime_titles", "番名总表（中文 ｜ 日文 ｜ 英文/罗马名）", T / "anime_titles.tsv", "由个人 TXT 番名总表统一去重生成；搜索、文件名与文件夹自动匹配、术语表定位共用这一份索引。"),
+            # ---- 角色 / 系列术语库（Bangumi 官方角色名与专名）
+            self._vocab_item("角色 / 系列术语库", "table", "series_terms", "角色 / 系列术语库（大）", vr / "characters" / "series_terms.tsv", "各番角色名与专有名词（series_id → 日文 / 中文 → 类型）。"),
         ]
         cdir = self._vocab_custom_dir()
         try:
@@ -9257,9 +9355,11 @@ class KoeSubGUI(tk.Tk):
         return n
 
     def _vocab_full_search(self, path: Path, has_header: bool, q_terms: list, ncols: int, limit: int):
-        """大文件全量检索：逐行流式扫描全文件，返回 (匹配总数, 前 limit 行)。多关键词用空格分隔，须同时命中同一行。"""
+        """大文件全量检索：逐行流式扫描全文件，返回 (匹配总数, 前 limit 行)。
+        先按原串匹配；未命中时按归一化文本匹配（全半角/大小写/空格/标点差异都能命中）。"""
         total = 0
         shown = []
+        q_norms = [vocab_norm_text(t) for t in q_terms]
         try:
             with open(path, "r", encoding="utf-8-sig", errors="replace") as f:
                 started = not has_header
@@ -9273,7 +9373,11 @@ class KoeSubGUI(tk.Tk):
                         continue
                     cells = ln.rstrip("\r\n").split("\t")
                     low = [c.lower() for c in cells]
-                    if q_terms and not all(any(t in c for c in low) for t in q_terms):
+                    ok = all(any(t in c for c in low) for t in q_terms) if q_terms else True
+                    if not ok and q_terms:
+                        norm_cells = [vocab_norm_text(c) for c in cells]
+                        ok = all(qn and any(qn in x for x in norm_cells) for qn in q_norms)
+                    if not ok:
                         continue
                     total += 1
                     if len(shown) < limit:
@@ -9424,6 +9528,7 @@ class KoeSubGUI(tk.Tk):
             # 大文件：搜索走全文件流式扫描，不局限于已载入的前 800 行
             ncols = len(cols)
             total_match, rows = self._vocab_full_search(full_path, getattr(self, "_vocab_has_header", True), q_terms, ncols, lim)
+            self._vocab_full_total = total_match
             self._vocab_view = []
             for j, row in enumerate(rows):
                 vals = [self._vocab_cell(row, k) for k in range(ncols)]
@@ -9443,10 +9548,15 @@ class KoeSubGUI(tk.Tk):
             self._vocab_schedule_autofit()
             return
         view = []
+        q_norms = [vocab_norm_text(t) for t in q_terms]
         for i, row in enumerate(self._vocab_all):
             if q_terms:
                 low = [str(c).lower() for c in row]
-                if not all(any(t in c for c in low) for t in q_terms):
+                ok = all(any(t in c for c in low) for t in q_terms)
+                if not ok:
+                    norm_cells = [vocab_norm_text(c) for c in row]
+                    ok = all(qn and any(qn in x for x in norm_cells) for qn in q_norms)
+                if not ok:
                     continue
             view.append(i)
             if len(view) > lim:
@@ -9872,13 +9982,16 @@ class KoeSubGUI(tk.Tk):
         btn_ok = None
         lbl_count = None
         if require_agree:
-            btn_ok = self._button(brow, "{} (30s)".format(i18("我同意")), _accept, kind="primary")
-            btn_ok.configure(state="disabled", disabledforeground=C_MUTED)
-            btn_ok.pack(side="right", padx=(0, 8))
             lbl_count = tk.Label(brow, text=i18("请完整阅读免责声明，倒计时结束后才能点击我同意"),
                                  bg=C_BG, fg=C_MUTED, font=F(8), anchor="w")
             lbl_count.pack(side="left")
-        self._button(brow, i18("关闭") if not require_agree else i18("取消 / 不同意"), _cancel, kind="ghost" if not require_agree else None).pack(side="right")
+            # 习惯顺序：同意在前（左），不同意/取消在后（右）
+            self._button(brow, i18("取消 / 不同意"), _cancel).pack(side="right")
+            btn_ok = self._button(brow, "{} (30s)".format(i18("我同意")), _accept, kind="primary")
+            btn_ok.configure(state="disabled", bg=C_SOFT, fg=C_TEXT, disabledforeground=C_TEXT, cursor="arrow")
+            btn_ok.pack(side="right", padx=(0, 8))
+        else:
+            self._button(brow, i18("关闭"), _cancel, kind="ghost").pack(side="right")
         win.protocol("WM_DELETE_WINDOW", _cancel)
         win.minsize(560, 420)
         self._center_toplevel(win, w, h, min_w=560, min_h=420)
@@ -9899,7 +10012,7 @@ class KoeSubGUI(tk.Tk):
                     win.after(1000, _tick)
                 else:
                     try:
-                        btn_ok.configure(text=i18("我同意"), state="normal", cursor="hand2")
+                        btn_ok.configure(text=i18("我同意"), state="normal", cursor="hand2", bg=C_ACCENT, fg=C_ON_ACCENT, activebackground=C_ACCENT_DARK, activeforeground=C_ON_ACCENT, disabledforeground=C_ON_ACCENT)
                         lbl_count.configure(text=i18("倒计时结束：请确认已阅读并理解全部条款后点击底部「我同意」"), fg=C_TEXT)
                     except Exception:
                         pass
@@ -10196,6 +10309,13 @@ class KoeSubGUI(tk.Tk):
             om = dict(OCR_MODES)[self.var_ocr_mode.get()]
             of = dict(OCR_FMTS)[self.var_ocr_fmt.get()]
             args = [target, "--no-translate", "--flat", "--fmt", of, "--mode", om]
+        elif mode == "ko":
+            script = INIT / "full_korean.py"
+            eng = dict(KO_ENGINES).get(self.var_eng.get(), "turbo")
+            fmt = dict(FMTS).get(self.var_fmt.get(), "srt,ass")
+            args = [target, "--asr", eng, "--mt", mt, "--flat", "--same-dir", "--fmt", fmt]
+            if self.var_force.get():
+                args += ["--force"]
         else:
             if Path(target).is_dir():
                 messagebox.showwarning("KoeSub", "Galgame 融合模式一次处理一个视频文件，请选择具体视频。")
