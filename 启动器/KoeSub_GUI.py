@@ -482,14 +482,21 @@ def parse_ass_text(s: str) -> list[tuple[str, str, str, object]]:
             continue
         key = (st, en)
         if key not in groups:
-            groups[key] = {"lines": [], "pos": pos}
+            groups[key] = {"lines": [], "positions": []}
             order.append(key)
         groups[key]["lines"].append((style, text))
-        if pos is not None and groups[key]["pos"] is None:
-            groups[key]["pos"] = pos
+        if pos is not None:
+            groups[key]["positions"].append(pos)
     for key in order:
         g = groups[key]
         lines = g["lines"]
+        positions = g["positions"]
+        if positions:
+            mx = int(round(sum(x for x, _y in positions) / float(len(positions))))
+            my = int(round(sum(y for _x, y in positions) / float(len(positions))))
+            merged_pos = (mx, my)
+        else:
+            merged_pos = None
         if len(lines) > 1:
             ja, zh = [], []
             for style, text in lines:
@@ -504,7 +511,7 @@ def parse_ass_text(s: str) -> list[tuple[str, str, str, object]]:
                 txt = "\n".join(ja + zh)
         else:
             txt = lines[0][1]
-        cues.append((key[0], key[1], txt, g["pos"]))
+        cues.append((key[0], key[1], txt, merged_pos))
     return cues
 
 
@@ -594,7 +601,42 @@ def cues_to_srt(cues) -> str:
     return "\n".join(blocks)
 
 
-def cues_to_ass(cues) -> str:
+# 双语字幕样式：日文小字 / 中文大字，字体、颜色、大小、间距、描边、阴影分别可调
+SUB_STYLES = {
+    "ja": {"font": "Microsoft YaHei", "size": 34, "color": "#FFE7A3", "outline": "#000000",
+           "shadow": "#000000", "spacing": 1, "outline_w": 2, "shadow_w": 1, "bold": 0,
+           "canvas_size": 11, "canvas_bold": False},
+    "zh": {"font": "Microsoft YaHei", "size": 56, "color": "#FFFFFF", "outline": "#000000",
+           "shadow": "#000000", "spacing": 2, "outline_w": 3, "shadow_w": 1.5, "bold": 0,
+           "canvas_size": 15, "canvas_bold": True},
+    "gap": 10,
+}
+
+
+def _ass_hex(color: str, alpha: int = 0) -> str:
+    try:
+        h = str(color).strip().lstrip("#")
+        if len(h) == 3:
+            h = "".join(ch * 2 for ch in h)
+        r, g, b = int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
+        return "&H%02X%02X%02X%02X" % (int(alpha) & 0xFF, b, g, r)
+    except Exception:
+        return "&H00000000"
+
+
+def _ass_style_def(name: str, s: dict, margin_v: int = 48) -> str:
+    return ("Style: %s,%s,%d,%s,&H000000FF,%s,%s,%d,0,0,0,100,100,%.1f,0,1,%.1f,%.1f,2,60,60,%d,1" % (
+        name, s["font"], int(s["size"]), _ass_hex(s["color"]), _ass_hex(s["outline"]),
+        _ass_hex(s["shadow"], 128), int(s.get("bold", 0)), float(s.get("spacing", 0)),
+        float(s.get("outline_w", 2)), float(s.get("shadow_w", 1)), int(margin_v)))
+
+
+def cues_to_ass(cues, hint: str | None = None) -> str:
+    """导出 ASS：中日双语拆成两条独立 Dialogue（JA 小字在上一行 / Default 中文大字在下一行），
+    各自样式独立字体/颜色/大小/间距/描边/阴影；拖动位置以块中心换算成两条 \\pos。"""
+    ja_s = SUB_STYLES["ja"]
+    zh_s = SUB_STYLES["zh"]
+    gap = float(SUB_STYLES.get("gap", 10))
     header = """[Script Info]
 ScriptType: v4.00+
 PlayResX: 1920
@@ -604,25 +646,65 @@ ScaledBorderAndShadow: yes
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Default,Microsoft YaHei,58,&H00FFFFFF,&H000000FF,&H00000000,&H64000000,0,0,0,0,100,100,0,0,1,3,1,2,60,60,48,1
+%s
+%s
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
-"""
+""" % (_ass_style_def("JA", ja_s, int(round(48 + float(zh_s["size"]) * 1.15 + gap))),
+       _ass_style_def("Default", zh_s, 48))
     lines = [header.rstrip("\n")]
+
+    def _pos_of(c):
+        if len(c) > 3 and c[3]:
+            try:
+                return (max(0, min(1920, int(round(float(c[3][0]))))),
+                        max(0, min(1080, int(round(float(c[3][1]))))))
+            except Exception:
+                return None
+        return None
+
+    def _fmt_text(t: str) -> str:
+        return str(t).replace("\r\n", "\n").replace("\r", "\n").strip().replace("\n", r"\N")
+
     for i, c in enumerate(cues, 1):
         st, en, tx = c[0], c[1], c[2]
-        pos = c[3] if len(c) > 3 else None
+        raw = str(tx).strip()
+        if hint == "zh":
+            ja, zh = "", raw
+        elif hint == "ja":
+            ja, zh = raw, ""
+        else:
+            ja, zh = split_cue_languages(raw)
+            if not ja and not zh:
+                zh = raw
+            if ja and zh and ja.strip() == zh.strip():
+                zh = ""
         a, b = _cue_times(st, en, fallback=float(i - 1))
-        text = str(tx).replace("\r\n", "\n").replace("\r", "\n").strip().replace("\n", r"\N")
-        override = ""
-        if pos:
-            try:
-                px, py = int(round(float(pos[0]))), int(round(float(pos[1])))
-                override = r"{\an5\pos(%d,%d)}" % (max(0, min(1920, px)), max(0, min(1080, py)))
-            except Exception:
-                override = ""
-        lines.append(f"Dialogue: 0,{sec_to_ass(a)},{sec_to_ass(b)},Default,,0,0,0,,{override}{text}")
+        t0, t1 = sec_to_ass(a), sec_to_ass(b)
+        pos = _pos_of(c)
+        if ja and zh:
+            h_ja = float(ja_s["size"]) * 1.15
+            h_zh = float(zh_s["size"]) * 1.15
+            if pos:
+                bx, by = pos
+                y_ja = int(round(max(h_ja / 2.0 + 8.0, min(1080 - h_zh - gap - h_ja / 2.0 - 8.0, by - (h_zh + gap) / 2.0))))
+                y_zh = int(round(max(h_zh / 2.0 + 8.0, min(1080 - h_zh / 2.0 - 8.0, by + (h_ja + gap) / 2.0))))
+                ov_ja = "{\\an5\\pos(%d,%d)}" % (bx, y_ja)
+                ov_zh = "{\\an5\\pos(%d,%d)}" % (bx, y_zh)
+            else:
+                # 没拖动过：靠 JA/Default 两个 Style 各自的 MarginV 自动上下分离，不写 \pos
+                ov_ja = ov_zh = ""
+            lines.append("Dialogue: 1,%s,%s,JA,,0,0,0,,%s%s" % (t0, t1, ov_ja, _fmt_text(ja)))
+            lines.append("Dialogue: 0,%s,%s,Default,,0,0,0,,%s%s" % (t0, t1, ov_zh, _fmt_text(zh)))
+        elif zh:
+            ov = "{\\an5\\pos(%d,%d)}" % pos if pos else ""
+            lines.append("Dialogue: 0,%s,%s,Default,,0,0,0,,%s%s" % (t0, t1, ov, _fmt_text(zh)))
+        elif ja:
+            bx, by = pos if pos else (960, 990)
+            lines.append("Dialogue: 0,%s,%s,JA,,0,0,0,,{\\an5\\pos(%d,%d)}%s" % (t0, t1, bx, by, _fmt_text(ja)))
+        else:
+            lines.append("Dialogue: 0,%s,%s,Default,,0,0,0,,%s" % (t0, t1, raw))
     return "\n".join(lines) + "\n"
 
 
@@ -1332,7 +1414,10 @@ class KoeSubGUI(tk.Tk):
         self._wave_peaks: list = []
         self._play_wall = 0.0
         self._live_active = False
-        self._live_cues: list[list[str]] = []
+        self._live_cues: list[list] = []
+        self._live_log_cues: list[list] = []
+        self._live_file_cues: list[list] = []
+        self._live_sig = None
         self._live_seen: set = set()
         self._live_after: str | None = None
         self._live_watchdog = False
@@ -2002,7 +2087,9 @@ class KoeSubGUI(tk.Tk):
         key(self._replay, "<Control-r>", page="preview")
         for i, k in enumerate(["generate", "preview", "models", "log", "appearance", "about"], 1):
             key(lambda kk=k: self.show_page(kk), f"<Control-Key-{i}>")
-        for acc, fn in [("<space>", self._toggle_play), ("<Left>", self._prev_cue), ("<Right>", self._next_cue),
+        for acc, fn in [("<space>", self._toggle_play),
+                        ("<Left>", lambda: self._seek_step(-1.0)), ("<Right>", lambda: self._seek_step(1.0)),
+                        ("<Up>", self._prev_cue), ("<Down>", self._next_cue),
                         ("<Insert>", self._menu_add_cue), ("<Delete>", self._menu_delete_cue)]:
             def _mk(fn=fn):
                 def _h(e=None):
@@ -2962,6 +3049,7 @@ class KoeSubGUI(tk.Tk):
         self.video_canvas.bind("<ButtonRelease-1>", self._on_video_release)
         self.video_canvas.bind("<Motion>", self._on_video_motion)
         self.video_canvas.bind("<MouseWheel>", self._on_video_wheel)
+        self.video_canvas.bind("<Control-MouseWheel>", self._on_video_wheel)
         self.video_canvas.bind("<Double-Button-1>", lambda e: self._reset_video_view())
         self.video_canvas.bind("<Configure>", lambda e: self._refresh_video_view(False))
 
@@ -2972,6 +3060,7 @@ class KoeSubGUI(tk.Tk):
         # 字幕改为在视频画布内绘制，可拖动定位并导出 ASS \pos（此 Label 保留变量但不再占位）
         self._sub_drag = None
         self._sub_bbox = None
+        self._sub_draw_sig = None
         self._sub_center_canvas = None
         self._overlay_cue_idx = None
         self._split_before_big = None
@@ -3019,7 +3108,8 @@ class KoeSubGUI(tk.Tk):
             keys.pack(side="bottom", fill="x", pady=(8, 0))
         tk.Label(keys, text="快捷操作", bg=C_SOFT, fg=C_MUTED, font=F(7, True), anchor="w").grid(
             row=0, column=0, columnspan=2, sticky="w", padx=8, pady=(4, 1))
-        for _i, (_k, _d) in enumerate([("Space", "播放 / 暂停"), ("← / →", "上一句 / 下一句"),
+        for _i, (_k, _d) in enumerate([("Space", "播放 / 暂停"), ("← / →", "快退 / 快进 1s"),
+                                       ("↑ / ↓", "上一句 / 下一句"), ("Ctrl+滚轮", "缩放视频"),
                                        ("Insert", "新增字幕"), ("Delete", "删除选中"),
                                        ("Ctrl+Z / Y", "撤销 / 重做"), ("Ctrl+E", "导出 SRT")]):
             _r, _c = 1 + _i // 2, _i % 2
@@ -3706,80 +3796,117 @@ class KoeSubGUI(tk.Tk):
         try:
             if not c.winfo_exists():
                 return
-            c.delete("subov")
         except Exception:
             return
-        self._sub_bbox = None
-        self._sub_center_canvas = None
         idx = getattr(self, "_overlay_cue_idx", None)
         if idx is None or idx >= len(self.preview_cues) or getattr(self, "_video_photo", None) is None:
+            if getattr(self, "_sub_draw_sig", None) is not None:
+                try:
+                    c.delete("subov")
+                except Exception:
+                    pass
+                self._sub_draw_sig = None
+            self._sub_bbox = None
+            self._sub_center_canvas = None
             return
         cue = self.preview_cues[idx]
         txt = str(cue[2]).strip()
         if not txt:
+            try:
+                c.delete("subov")
+            except Exception:
+                pass
+            self._sub_draw_sig = None
+            self._sub_bbox = None
+            self._sub_center_canvas = None
             return
         rx, ry, rw, rh = self._canvas_video_rect()
         if rw <= 10 or rh <= 10:
             return
         ja, zh = split_cue_languages(txt)
         lines = []
-        if ja and zh and ja != zh:
-            lines.append((ja, False))
-            lines.append((zh, True))
+        if ja and zh and ja.strip() != zh.strip():
+            lines.append((ja, "ja"))
+            lines.append((zh, "zh"))
         elif zh:
-            lines.append((zh, True))
+            lines.append((zh, "zh"))
         elif ja:
-            lines.append((ja, True))
+            lines.append((ja, "ja"))
         else:
             for ln in txt.split("\n"):
                 ln = ln.strip()
                 if ln:
-                    lines.append((ln, True))
+                    lines.append((ln, "ja" if _KANA_RE.search(ln) else "zh"))
         if not lines:
             return
         pos = cue[3] if len(cue) > 3 else None
         if pos and pos[0] is not None and pos[1] is not None:
             px, py = float(pos[0]), float(pos[1])
         else:
-            px, py = 960.0, (956.0 if len(lines) > 1 else 1008.0)
+            has_ja = any(lang == "ja" for _t, lang in lines)
+            px, py = 960.0, (930.0 if has_ja else 1000.0)
         cx = rx + px / 1920.0 * rw
         cy = ry + py / 1080.0 * rh
+        sig = (idx, txt, tuple(pos) if pos else None, round(rx, 1), round(ry, 1),
+               round(rw, 1), round(rh, 1), tuple(l[1] for l in lines))
+        try:
+            if sig == getattr(self, "_sub_draw_sig", None) and c.find_withtag("subov_text"):
+                return
+        except Exception:
+            pass
+        try:
+            c.delete("subov")
+        except Exception:
+            return
+        self._sub_draw_sig = sig
+        self._sub_bbox = None
+        self._sub_center_canvas = None
         wrap = max(120, int(rw * 0.90))
-        items = []
-        for text, big in lines:
-            fnt = F(15 if big else 11, big)
-            sh = c.create_text(cx, cy, text=text, font=fnt, fill="#050505", anchor="center",
-                               width=wrap, justify="center", tags=("subov", "subov_shadow"))
-            tx = c.create_text(cx, cy, text=text, font=fnt, fill="#FFFFFF", anchor="center",
-                               width=wrap, justify="center", tags=("subov", "subov_text"))
-            items.append((sh, tx))
-        gap = max(2, S(4))
+        gap = max(2.0, rh * float(SUB_STYLES.get("gap", 10)) / 1080.0)
+        groups = []
         heights = []
-        for _sh, tx in items:
-            bb = c.bbox(tx)
-            heights.append((bb[3] - bb[1]) if bb else 24)
-        total = sum(heights) + gap * (len(items) - 1)
+        for text, lang in lines:
+            s = SUB_STYLES.get(lang, SUB_STYLES["zh"])
+            fnt = F(int(s.get("canvas_size", 15)), bool(s.get("canvas_bold", True)))
+            main = c.create_text(cx, cy, text=text, font=fnt, fill=s["color"], anchor="center",
+                                 width=wrap, justify="center", tags=("subov", "subov_text"))
+            bb = c.bbox(main)
+            hh = (bb[3] - bb[1]) if bb else 24
+            group = [main]
+            ow = max(1, int(round(S(2) if lang == "zh" else S(1.5))))
+            for ox, oy in ((-ow, 0), (ow, 0), (0, -ow), (0, ow),
+                           (-ow, -ow), (ow, -ow), (-ow, ow), (ow, ow)):
+                it = c.create_text(cx + ox, cy + oy, text=text, font=fnt, fill=s.get("outline", "#000000"),
+                                   anchor="center", width=wrap, justify="center", tags=("subov", "subov_shadow"))
+                c.tag_lower(it, main)
+                group.append(it)
+            sh = c.create_text(cx + S(2), cy + S(3), text=text, font=fnt, fill=s.get("shadow", "#000000"),
+                               anchor="center", width=wrap, justify="center", tags=("subov", "subov_shadow"))
+            c.tag_lower(sh, main)
+            group.append(sh)
+            groups.append((group, main))
+            heights.append(hh)
+        total = sum(heights) + gap * (len(groups) - 1)
         y0 = cy - total / 2.0
         bbox = [1e9, 1e9, -1e9, -1e9]
-        for (sh, tx), hh in zip(items, heights):
+        for (group, main), hh in zip(groups, heights):
             target_cy = y0 + hh / 2.0
             dy = target_cy - cy
-            c.move(tx, 0, dy)
-            c.move(sh, 0, dy)
-            c.move(sh, 2, 2)
-            bb = c.bbox(tx)
+            for it in group:
+                c.move(it, 0, dy)
+            bb = c.bbox(main)
             if bb:
                 bbox[0] = min(bbox[0], bb[0])
                 bbox[1] = min(bbox[1], bb[1])
                 bbox[2] = max(bbox[2], bb[2])
                 bbox[3] = max(bbox[3], bb[3])
             y0 += hh + gap
-        # 保证所有文字在阴影之上
-        for sh, tx in items:
-            c.tag_raise(sh)
-            c.tag_raise(tx)
+        # 所有主文字压在描边/阴影之上
+        for _group, main in groups:
+            c.tag_raise(main)
         if bbox[0] < 1e8:
-            self._sub_bbox = (bbox[0] - 10, bbox[1] - 8, bbox[2] + 10, bbox[3] + 8)
+            pad = max(8, S(4))
+            self._sub_bbox = (bbox[0] - pad, bbox[1] - pad, bbox[2] + pad, bbox[3] + pad)
             self._sub_center_canvas = (cx, cy)
 
     def _draw_timeline(self):
@@ -4354,6 +4481,13 @@ class KoeSubGUI(tk.Tk):
             self._pet_notify("saved")
         return True
 
+    def _seek_step(self, delta: float):
+        """← / → 快退/快进视频（没有字幕时也可用）。"""
+        try:
+            self._seek_to(self._preview_time + float(delta))
+        except Exception:
+            pass
+
     def _prev_cue(self):
         if not self.preview_cues:
             return
@@ -4492,7 +4626,13 @@ class KoeSubGUI(tk.Tk):
         if hasattr(self, "var_export_auto"):
             auto_dir = bool(self.var_export_auto.get())
         kinds = export_kinds(style)
-        render = cues_to_srt if fmt == "srt" else cues_to_ass
+
+        def _render_kind(kind: str) -> str:
+            cues = build_export_cues(self.preview_cues, kind)
+            if fmt == "srt":
+                return cues_to_srt(cues)
+            hint = {"s": "zh", "t": "zh", "ja": "ja", "bi": "bi"}.get(kind, "bi")
+            return cues_to_ass(cues, hint=hint)
         stem = self._export_stem()
         targets: list[tuple[Path, str]] = []
         if auto_dir:
@@ -4502,7 +4642,7 @@ class KoeSubGUI(tk.Tk):
                 return
             for kind in kinds:
                 p = self._unique_export_path(out_dir / f"{stem}.{EXPORT_SUFFIX[kind]}.{fmt}")
-                targets.append((p, render(build_export_cues(self.preview_cues, kind))))
+                targets.append((p, _render_kind(kind)))
         else:
             init_dir = None
             if self.last_output_dir and Path(self.last_output_dir).exists():
@@ -4524,7 +4664,7 @@ class KoeSubGUI(tk.Tk):
             base = p0.with_suffix("")
             for kind in kinds:
                 out = p0 if len(kinds) == 1 else base.with_name(f"{base.name}.{EXPORT_SUFFIX[kind]}.{fmt}")
-                targets.append((out, render(build_export_cues(self.preview_cues, kind))))
+                targets.append((out, _render_kind(kind)))
         written: list[str] = []
         try:
             for out, data in targets:
@@ -5604,7 +5744,7 @@ class KoeSubGUI(tk.Tk):
                 elif kind == "audio_ready":
                     self._on_audio_ready(*payload)
                 elif kind == "live_cues":
-                    self._apply_live_cues(payload)
+                    self._apply_live_cues(payload, from_file=True)
                 elif kind == "done":
                     rc = payload
                     self.btn_run.configure(state="normal")
@@ -5830,6 +5970,9 @@ class KoeSubGUI(tk.Tk):
         run_target = Path(target)
         self._live_active = True
         self._live_cues = []
+        self._live_log_cues = []
+        self._live_file_cues = []
+        self._live_sig = None
         self._live_seen = set()
         self._preview_loaded_path = None
         self._preview_selected = None
@@ -5867,8 +6010,8 @@ class KoeSubGUI(tk.Tk):
             if key in self._live_seen:
                 return
             self._live_seen.add(key)
-            self._live_cues.append([key[0], key[1], text, None])
-            self._apply_live_cues(self._live_cues)
+            self._live_log_cues.append([key[0], key[1], text, None])
+            self._apply_live_cues()
         except Exception:
             pass
 
@@ -5912,11 +6055,44 @@ class KoeSubGUI(tk.Tk):
                 pass
             time.sleep(1.0)
 
-    def _apply_live_cues(self, cues):
-        if not cues or not self._live_active:
+    def _apply_live_cues(self, cues=None, from_file: bool = False):
+        """识别中实时同步：日志逐句（日语原文）与输出字幕文件（可能已双语）按时间合并，
+        同一时间段优先使用文件里的完整/双语字幕，不被后到的单语日志覆盖。"""
+        if not self._live_active:
             return
         try:
-            self.preview_cues = [list(c[:3]) + [c[3] if len(c) > 3 else None] for c in cues]
+            norm = lambda seq: [list(c[:3]) + [c[3] if len(c) > 3 else None] for c in (seq or [])]
+            if from_file:
+                if not cues:
+                    return
+                self._live_file_cues = norm(cues)
+            elif cues is not None:
+                self._live_log_cues = norm(cues)
+            log_cues = self._live_log_cues or []
+            file_cues = self._live_file_cues or []
+            if file_cues:
+                merged = [list(c) for c in file_cues]
+                fspans = [_cue_times(c[0], c[1], fallback=0.0) for c in file_cues]
+                for lc in log_cues:
+                    a, b = _cue_times(lc[0], lc[1], fallback=0.0)
+                    dup = False
+                    for fa, fb in fspans:
+                        if (min(b, fb) - max(a, fa) > 0.2) or abs(a - fa) < 0.25:
+                            dup = True
+                            break
+                    if not dup:
+                        merged.append(list(lc))
+                merged.sort(key=lambda c: _cue_times(c[0], c[1], fallback=0.0)[0])
+            else:
+                merged = [list(c) for c in log_cues]
+            if not merged:
+                return
+            sig = (len(merged), merged[-1][0], merged[-1][1], merged[-1][2],
+                   tuple(merged[-1][3]) if merged[-1][3] else None)
+            if sig == getattr(self, "_live_sig", None):
+                return
+            self._live_sig = sig
+            self.preview_cues = merged
             self._live_cues = self.preview_cues
             self._preview_selected = None
             self._render_preview()
