@@ -94,7 +94,7 @@ _DEFAULT_UI_FONT = "Microsoft YaHei UI" if IS_WIN else ("PingFang SC" if IS_MAC 
 UI_FONT = _DEFAULT_UI_FONT
 FONT_DELTA = 0
 MONO_FONT = "Consolas" if IS_WIN else "Monospace"
-VERSION = "v0.6.6"
+VERSION = "v0.6.7"
 GUI_PREFS = {
     "font_family": UI_FONT,
     "font_size": 10,
@@ -2546,6 +2546,7 @@ class KoeSubGUI(tk.Tk):
         key(lambda: self._zoom_video(1), "<Control-equal>", page="preview")
         key(lambda: self._zoom_video(-1), "<Control-minus>", page="preview")
         key(self._reset_video_view, "<Control-Key-0>", page="preview")
+        key(self._toggle_video_fill, "<Control-Return>", guard_typing=True, page="preview")
         key(self._focus_preview_mode, "<Control-Shift-P>")
         key(self._run, "<F5>")
         key(self._stop, "<Escape>")
@@ -2972,7 +2973,7 @@ class KoeSubGUI(tk.Tk):
         try:
             mapped = bool(self.shortcut_card.winfo_manager())
             if visible and not mapped:
-                self.shortcut_card.pack(side="bottom", fill="x", pady=(8, 0))
+                self.shortcut_card.pack(side="bottom", fill="x", pady=(8, 0), before=self._video_holder_wrap)
             elif not visible and mapped:
                 self.shortcut_card.pack_forget()
         except Exception:
@@ -2983,22 +2984,39 @@ class KoeSubGUI(tk.Tk):
         self._set_shortcut_card(GUI_PREFS["show_shortcut_card"])
         self._save_layout_prefs()
 
-    def _place_hsplit(self, x_logical, remember: bool = False):
-        """把视频/校对区左右分隔条放到指定逻辑像素位置（不写配置，供悬停放大等临时布局用）。"""
+    def _set_pane_mins(self, right_min=None, lower_min=None):
+        """调整右栏/下方字幕表的最小尺寸（PanedWindow 的 minsize 会把分隔条卡住，放大视频区时要放开）。"""
+        try:
+            if right_min is not None and getattr(self, "_preview_right", None) is not None:
+                self._preview_body.paneconfigure(self._preview_right, minsize=max(0, int(right_min)))
+            if lower_min is not None and getattr(self, "_preview_lower", None) is not None:
+                self._preview_main.paneconfigure(self._preview_lower, minsize=max(0, int(lower_min)))
+        except Exception:
+            pass
+
+    def _place_hsplit(self, x_logical, remember: bool = False, hard: bool = False):
+        """把视频/校对区左右分隔条放到指定逻辑像素位置（不写配置，供悬停放大等临时布局用）。
+        hard=True：铺满视频页时把右栏收到 0，不受「至少留 150 给右栏」限制。"""
         try:
             if not (hasattr(self, "_preview_body") and self._preview_body.winfo_exists()):
                 return
             self._preview_body.update_idletasks()
             body_logical = self._preview_body.winfo_width() / max(0.5, UI_SCALE)
-            x = max(320, min(max(360, int(body_logical) - 150), int(x_logical)))
-            self._preview_body.sash_place(0, S(x), 0)
+            if hard:
+                # 铺满模式：直接按像素把分隔条推到最右（留 6px 容差，Tk 不接受正好等于总宽的坐标）
+                self._preview_body.sash_place(0, max(0, self._preview_body.winfo_width() - 6), 0)
+            else:
+                hi = max(360, int(body_logical) - 150)
+                x = max(320, min(hi, int(x_logical)))
+                self._preview_body.sash_place(0, S(x), 0)
             if remember:
                 GUI_PREFS["preview_split"] = int(x)
         except Exception:
             pass
 
-    def _place_vsplit(self, ratio: float, remember: bool = False):
-        """把上方（视频+频谱/校对）与下方（全宽字幕表）的横向分隔条放到指定比例。"""
+    def _place_vsplit(self, ratio: float, remember: bool = False, hard: bool = False):
+        """把上方（视频+频谱/校对）与下方（全宽字幕表）的横向分隔条放到指定比例。
+        hard=True：铺满视频页时把下方字幕表收到 0，不受 0.24~0.90 限制。"""
         try:
             main = self._preview_main
             if not main.winfo_exists():
@@ -3006,11 +3024,18 @@ class KoeSubGUI(tk.Tk):
             h = main.winfo_height()
             if h < 200:
                 return
-            ratio = max(0.24, min(0.90, float(ratio)))
+            ratio = max(0.05 if hard else 0.24, min(1.0 if hard else 0.90, float(ratio)))
             self._vsash_ratio = ratio
             if remember:
                 self._vsash_base_ratio = ratio
             self._vsash_h = h
+            if hard:
+                # 铺满模式：分隔条直接推到最底（Tk 不接受正好等于总高的坐标，留 6px）
+                self._vsash_ratio = 1.0
+                self._vsash_h = h
+                main.sash_place(0, 0, max(0, h - 6))
+                self._vsash_inited = True
+                return
             log_y = max(110, int(round((h / max(0.5, UI_SCALE)) * ratio)))
             main.sash_place(0, 0, S(log_y))
             self._vsash_inited = True
@@ -3029,6 +3054,9 @@ class KoeSubGUI(tk.Tk):
     def _toggle_video_big(self):
         """放大视频区：宽高同时放大到最大（右侧校对列收窄、下方字幕表压低，接近铺满整页），再次点击还原。"""
         try:
+            if getattr(self, "_video_fill_mode", False):
+                self._exit_video_fill()
+                return
             if not hasattr(self, "_preview_body") or not self._preview_body.winfo_exists():
                 return
             self._preview_body.update_idletasks()
@@ -3061,6 +3089,71 @@ class KoeSubGUI(tk.Tk):
         except Exception:
             pass
 
+    def _toggle_video_fill(self):
+        """Ctrl+回车（仿 PotPlayer 全屏铺满）：隐藏侧栏 / 右栏 / 下方字幕表 / 快捷卡片，
+        视频画布铺满整个预览页，整幅画面（无论原视频多大）等比放大到铺满画布；再按一次还原。"""
+        try:
+            if getattr(self, "_video_fill_mode", False):
+                self._exit_video_fill()
+            else:
+                self._enter_video_fill()
+        except Exception:
+            pass
+        return "break"
+
+    def _enter_video_fill(self):
+        if not (hasattr(self, "_preview_body") and self._preview_body.winfo_exists()):
+            return
+        try:
+            self._preview_body.update_idletasks()
+            cur_x = int(round(self._preview_body.sash_coord(0)[0] / max(0.5, UI_SCALE)))
+            cur_r = float(getattr(self, "_vsash_ratio", 0) or 0) or float(GUI_PREFS.get("vsash_ratio", 0.58) or 0.58)
+            self._fill_saved = {
+                "split": cur_x, "ratio": cur_r,
+                "side": bool(getattr(self, "_side_visible", True)),
+                "card": bool(GUI_PREFS.get("show_shortcut_card", True)),
+                "big": bool(getattr(self, "_video_big_on", False)),
+            }
+            self._video_fill_mode = True
+            self._set_shortcut_card(False)
+            self._set_sidebar_visible(False)
+            self._set_pane_mins(right_min=0, lower_min=0)
+            self._preview_body.update_idletasks()
+            self._preview_main.update_idletasks()
+            self._place_hsplit(99999, remember=False, hard=True)
+            self._place_vsplit(1.0, remember=False, hard=True)
+            self._video_zoom = 1.0
+            self._video_pan_x = 0.0
+            self._video_pan_y = 0.0
+            try:
+                self.var_video_zoom.set("100%")
+            except Exception:
+                pass
+            for _ms in (50, 120, 260):
+                self.after(_ms, lambda: self._refresh_video_view(False))
+        except Exception:
+            pass
+
+    def _exit_video_fill(self):
+        if not getattr(self, "_video_fill_mode", False):
+            return
+        sv = getattr(self, "_fill_saved", None) or {}
+        self._video_fill_mode = False
+        self._zone_zoom["video"] = 1.0
+        try:
+            self._set_pane_mins(right_min=260, lower_min=150)
+            if sv.get("card", True):
+                self._set_shortcut_card(True)
+            self._set_sidebar_visible(bool(sv.get("side", False)))
+            self._preview_body.update_idletasks()
+            self._preview_main.update_idletasks()
+            self._place_hsplit(int(sv.get("split", GUI_PREFS.get("preview_split", 480))), remember=False)
+            self._place_vsplit(float(sv.get("ratio", GUI_PREFS.get("vsash_ratio", 0.58))), remember=False)
+            for _ms in (60, 140):
+                self.after(_ms, lambda: self._refresh_video_view(False))
+        except Exception:
+            pass
+
     # ---------------- 三区悬停放大：视频区 / 字幕表 / 手动校对区 ----------------
     def _zone_of_widget(self, w):
         """判断某个控件属于哪个区域：video（视频）/ table（字幕表）/ editor（校对+频谱）。"""
@@ -3083,6 +3176,8 @@ class KoeSubGUI(tk.Tk):
 
     def _apply_zone_focus(self, zone):
         """鼠标光标在哪个区域，就把那个区域放大、另外两个缩小；Ctrl+滚轮可在该区域继续加码。"""
+        if getattr(self, "_video_fill_mode", False):
+            return  # 铺满视频页期间不让悬停/加码改动布局
         self._zone_cur = zone
         try:
             z = float(self._zone_zoom.get(zone, 1.0)) if zone else 1.0
@@ -3096,6 +3191,16 @@ class KoeSubGUI(tk.Tk):
             body_logical = 900.0
         base_x = int(GUI_PREFS.get("preview_split", 480))
         base_r = float(getattr(self, "_vsash_base_ratio", 0.58) or 0.58)
+        try:
+            if zone == "video":
+                # 放大视频区时同步放开右栏/字幕表的最小尺寸限制（z 越大限制越小，最大可到几乎全页）
+                t = max(0.0, min(1.0, (z - 0.8) / 1.0))
+                self._set_pane_mins(right_min=round(260 * (1.0 - 0.85 * t)),
+                                    lower_min=round(150 * (1.0 - 0.85 * t)))
+            else:
+                self._set_pane_mins(right_min=260, lower_min=150)
+        except Exception:
+            pass
         if zone == "video":
             # 视频区：宽、高同时放大（右侧校对列收窄 + 下方字幕表压低），z 越大越接近铺满整页
             frac = min(0.92, 0.48 + 0.28 * z)
@@ -3128,6 +3233,8 @@ class KoeSubGUI(tk.Tk):
     def _zone_nudge(self, zone, d):
         """在当前区域用 Ctrl+滚轮加码：放大该区域、另两区缩小（0.8x ~ 1.8x 强度）。"""
         try:
+            if getattr(self, "_video_fill_mode", False):
+                self._exit_video_fill()  # 铺满状态下用 Ctrl+滚轮即退出铺满，回到三区布局再加码
             cur = float(self._zone_zoom.get(zone, 1.0)) + 0.1 * (1 if d > 0 else -1)
             self._zone_zoom[zone] = max(0.8, min(1.8, round(cur, 2)))
             self._apply_zone_focus(zone)
@@ -3159,7 +3266,8 @@ class KoeSubGUI(tk.Tk):
                 return
             page = getattr(self, "_current_page", "")
             if page == "preview":
-                if bool(GUI_PREFS.get("zone_auto_zoom", False)) and getattr(self, "_zone_suspend", 0) <= 0:
+                if (not getattr(self, "_video_fill_mode", False)
+                        and bool(GUI_PREFS.get("zone_auto_zoom", False)) and getattr(self, "_zone_suspend", 0) <= 0):
                     st = getattr(self, "_style_win", None)
                     if not (st is not None and getattr(st, "winfo_exists", lambda: False)()):
                         px, py = self.winfo_pointerxy()
@@ -3179,6 +3287,8 @@ class KoeSubGUI(tk.Tk):
 
     def _on_preview_sash(self, event=None):
         try:
+            if getattr(self, "_video_fill_mode", False):
+                return
             x = int(round(int(self._preview_body.sash_coord(0)[0]) / max(0.5, UI_SCALE)))
             body_logical = self._preview_body.winfo_width() / max(0.5, UI_SCALE)
             if 300 <= x <= max(940, int(body_logical * 0.85)):
@@ -3423,6 +3533,8 @@ class KoeSubGUI(tk.Tk):
     def show_page(self, key: str):
         if key not in self.pages:
             return
+        if key != "preview" and getattr(self, "_video_fill_mode", False):
+            self._exit_video_fill()
         for k, p in self.pages.items():
             p.pack_forget()
         self.pages[key].pack(fill="both", expand=True)
@@ -3637,7 +3749,7 @@ class KoeSubGUI(tk.Tk):
             if not main.winfo_exists():
                 return
             h = main.winfo_height()
-            if h < 200:
+            if h < 200 or getattr(self, "_video_fill_mode", False):
                 return
             if getattr(self, "_vsash_user", False):
                 return
@@ -3654,6 +3766,8 @@ class KoeSubGUI(tk.Tk):
 
     def _on_vsash_user(self, event=None):
         try:
+            if getattr(self, "_video_fill_mode", False):
+                return
             if event is not None and str(event.widget) == str(self._preview_main):
                 self._vsash_user = True
         except Exception:
@@ -3706,12 +3820,17 @@ class KoeSubGUI(tk.Tk):
         tk.Button(head, text="选择视频…", command=self._pick_preview_video, bg=C_SOFT, fg=C_TEXT,
                   activebackground=C_BORDER, relief="flat", bd=0, padx=8, pady=3, font=F(8), cursor="hand2").pack(side="right", padx=(0, 6))
 
-        holder = tk.Frame(lw, bg="#000000", height=252)
+        holder_wrap = tk.Frame(lw, bg=C_CARD, height=160)
+        self._video_holder_wrap = holder_wrap
+        # 视频区占满上半区剩余空间；里面放一个「正方形」黑底视频区（边长 = 可用宽高的较小者，居中）。
+        # 之前高度被锁死在 252px、宽度拉满 → 又宽又扁的长条，4:3 视频只会缩成中间一小块。
+        holder_wrap.pack(fill="both", expand=True)
+        holder = tk.Frame(holder_wrap, bg="#000000")
         self._video_holder = holder
-        holder.pack(fill="x")
-        holder.pack_propagate(False)
+        holder.place(x=0, y=0, width=200, height=200)
         self.video_canvas = tk.Canvas(holder, bg="#000000", highlightthickness=0, bd=0, cursor="hand2")
         self.video_canvas.pack(fill="both", expand=True)
+        holder_wrap.bind("<Configure>", self._sync_video_canvas_square)
         self._video_item = self.video_canvas.create_text(
             220, 143, text="尚未加载视频\n在「生成字幕」选择视频，或点右上角「选择视频…」",
             fill="#a9a69f", font=F(9), justify="center", anchor="center", width=380)
@@ -3740,7 +3859,7 @@ class KoeSubGUI(tk.Tk):
 
         ctrl = tk.Frame(lw, bg=C_CARD)
         # 播放控制条放到视频下方（Aegisub 式：上方视频，下方进度条 + 控制条）
-        ctrl.pack(side="bottom", fill="x", pady=(0, 4), before=holder)
+        ctrl.pack(side="bottom", fill="x", pady=(0, 4), before=holder_wrap)
         self.btn_play = tk.Button(ctrl, text="▶ 播放", command=self._toggle_play, bg=C_ACCENT, fg=C_ON_ACCENT,
                                   activebackground=C_ACCENT_DARK, activeforeground=C_ON_ACCENT, relief="flat", bd=0,
                                   padx=12, pady=5, font=F(9, True), cursor="hand2")
@@ -3768,7 +3887,7 @@ class KoeSubGUI(tk.Tk):
 
         self.play_pb = ttk.Progressbar(lw, maximum=1000, mode="determinate", style="Horizontal.TProgressbar",
                                        cursor="hand2")
-        self.play_pb.pack(side="bottom", fill="x", pady=(2, 4), before=holder)
+        self.play_pb.pack(side="bottom", fill="x", pady=(2, 4), before=holder_wrap)
         # 进度条支持点击 / 拖动直接跳转（拖动时 60ms 节流刷新帧，松手立即显示目标帧，播放中松手继续播放）
         self.play_pb.bind("<Button-1>", self._on_progress_click)
         self.play_pb.bind("<B1-Motion>", self._on_progress_drag)
@@ -3777,11 +3896,12 @@ class KoeSubGUI(tk.Tk):
         keys = tk.Frame(lw, bg=C_SOFT, highlightbackground=C_BORDER, highlightthickness=1)
         self.shortcut_card = keys
         if GUI_PREFS.get("show_shortcut_card", True):
-            keys.pack(side="bottom", fill="x", pady=(6, 0))
+            keys.pack(side="bottom", fill="x", pady=(6, 0), before=holder_wrap)
         tk.Label(keys, text="快捷操作", bg=C_SOFT, fg=C_MUTED, font=F(7, True), anchor="w").grid(
             row=0, column=0, columnspan=2, sticky="w", padx=8, pady=(4, 1))
         for _i, (_k, _d) in enumerate([("Space", "播放 / 暂停"), ("← / →", "快退 / 快进 1s"),
-                                       ("↑ / ↓", "上一句 / 下一句"), ("Ctrl+滚轮", "缩放视频 / 波形"),
+                                       ("↑ / ↓", "上一句 / 下一句"), ("Ctrl+回车", "铺满 / 还原视频页"),
+                                       ("Ctrl+滚轮", "放大 / 缩小所在区域（画面自动铺满）"),
                                        ("Ctrl+[ / ]", "设开始 / 结束时间"), ("Ctrl+K / J", "拆分 / 合并"),
                                        ("Insert / Delete", "新增 / 删除"), ("Alt+↑ / ↓", "上移 / 下移"),
                                        ("Ctrl+Z / Y", "撤销 / 重做"), ("Ctrl+E", "导出字幕")]):
@@ -3801,6 +3921,7 @@ class KoeSubGUI(tk.Tk):
             pass
         body.add(left, minsize=320, width=_split, stretch="never")
         body.add(right, minsize=260, stretch="always")
+        self._preview_right = right
 
         tl_card = tk.Frame(right, bg=C_CARD, highlightbackground=C_BORDER, highlightthickness=1)
         tl_card.pack(fill="x")
@@ -3897,6 +4018,7 @@ class KoeSubGUI(tk.Tk):
         lower = tk.Frame(main, bg=C_BG)
         main.add(body, minsize=200, stretch="always")
         main.add(lower, minsize=150, stretch="never")
+        self._preview_lower = lower
 
         search = tk.Frame(lower, bg=C_BG)
         search.pack(fill="x", pady=(2, 2))
@@ -4340,6 +4462,28 @@ class KoeSubGUI(tk.Tk):
             if force or now - self._last_frame_req >= 0.30:
                 self._request_frame(t, force=force)
 
+    def _sync_video_canvas_square(self, event=None):
+        """视频区（黑底 holder）永远是正方形：边长 = 上半区可用宽/高的较小值，居中摆放；画布铺满这个正方形。"""
+        try:
+            wrap = getattr(self, "_video_holder_wrap", None)
+            h = getattr(self, "_video_holder", None)
+            if wrap is None or h is None or not wrap.winfo_exists():
+                return
+            w_px, h_px = wrap.winfo_width(), wrap.winfo_height()
+            if event is not None:
+                try:
+                    if int(getattr(event, "width", 0)) > 1 and int(getattr(event, "height", 0)) > 1:
+                        w_px, h_px = int(event.width), int(event.height)
+                except Exception:
+                    pass
+            s = max(40, min(int(w_px), int(h_px)))
+            x = max(0, (int(w_px) - s) // 2)
+            y = max(0, (int(h_px) - s) // 2)
+            self._video_sq_size = s
+            h.place_configure(x=x, y=y, width=s, height=s)
+        except Exception:
+            pass
+
     def _video_view_size(self):
         w = self.video_canvas.winfo_width() if hasattr(self, "video_canvas") else 440
         h = self.video_canvas.winfo_height() if hasattr(self, "video_canvas") else 280
@@ -4347,9 +4491,11 @@ class KoeSubGUI(tk.Tk):
 
     def _video_target_size(self, w: int, h: int):
         cw, ch = self._video_view_size()
-        # 铺满窗口（cover）：取较大的缩放比，让画面盖满整个视频区、不留黑边（等比不拉伸，超出部分裁切，可拖动看）
-        cover = max(cw / float(max(1, w)), ch / float(max(1, h)))
-        scale = max(0.02, cover * self._video_zoom)
+        # 「完整铺满」：整幅画面等比缩放（小分辨率视频也放大），宽或高恰好贴满视频区、整帧完整可见。
+        # _video_zoom=1.0 即此状态，且缩放下限锁在 1.0 —— 无论怎么缩放，画面都不会再缩成中间一小块；
+        # 想更大用 −/+/适应 或 Ctrl+回车铺满（>100% 时超出部分可拖动看）。
+        fit = min(cw / float(max(1, w)), ch / float(max(1, h)))
+        scale = max(0.02, fit * self._video_zoom)
         return max(2, int(round(w * scale))), max(2, int(round(h * scale)))
 
     def _set_video_message(self, text: str):
@@ -4414,9 +4560,12 @@ class KoeSubGUI(tk.Tk):
     def _zoom_video(self, delta: int, around=None):
         old = self._video_zoom
         nz = old * (1.15 if delta > 0 else 1.0 / 1.15)
-        nz = max(0.25, min(6.0, nz))
+        nz = max(1.0, min(6.0, nz))  # 100% = 完整画面最大等比铺满；不能缩到 100% 以下
         if abs(nz - old) < 1e-4:
             return
+        if nz <= 1.0 + 1e-6:
+            self._video_pan_x = 0.0
+            self._video_pan_y = 0.0
         if around and old > 0:
             cw, ch = self._video_view_size()
             k = nz / old
@@ -4440,12 +4589,13 @@ class KoeSubGUI(tk.Tk):
         self._refresh_video_view(False)
 
     def _on_video_wheel(self, event):
+        """画面不随普通滚轮改变缩放（滚页面时不会再把画面误缩成一点点）。
+        Ctrl+滚轮 = 只放大 / 缩小视频区，画面自动按新的区域宽高等比铺满、完整显示。"""
         try:
-            if int(getattr(event, "state", 0)) & 0x0004:  # Ctrl 按住：当前区域（视频区）放大、另两区缩小
+            if int(getattr(event, "state", 0)) & 0x0004:  # Ctrl 按住：只调视频区大小，不动画面缩放
                 self._zone_nudge("video", 1 if event.delta > 0 else -1)
         except Exception:
             pass
-        self._zoom_video(1 if event.delta > 0 else -1, around=(event.x, event.y))
         return "break"
 
     def _on_video_press(self, event):
