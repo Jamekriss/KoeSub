@@ -105,7 +105,7 @@ PREVIEW_VSASH_RATIO_DEFAULT = 0.67
 
 PROGRESS_TRACK = "#4a4f58"   # 视频进度条轨道（深灰）
 PROGRESS_FILL = "#ff8a1e"    # 视频进度条已播放部分（亮橙，深色界面里很显眼）
-VERSION = "v0.7.0"
+VERSION = "v0.7.1"
 GUI_PREFS = {
     "font_family": UI_FONT,
     "font_size": 10,
@@ -8839,6 +8839,9 @@ class KoeSubGUI(tk.Tk):
             pass
         self._vocab_dirty = False
         self._vocab_readonly_note = ""
+        self._vocab_is_big = False
+        self._vocab_full_path = None
+        self._vocab_full_total = 0
         suffix = path.suffix.lower()
         if not path.exists():
             self._vocab_set_dirty(False)
@@ -8915,9 +8918,65 @@ class KoeSubGUI(tk.Tk):
             self._vocab_headers = ["列%d" % (i + 1) for i in range(maxw)]
         self._vocab_all = [list(r) + [""] * (maxw - len(r)) for r in rows]
         self._vocab_editable = not big
-        self._vocab_readonly_note = ("文件较大（%.1f MB），仅预览前 %d 行并已切换为只读：请用「打开当前文件」在外部编辑器修改。" % (size / 1048576.0, len(self._vocab_all))) if big else ""
+        self._vocab_is_big = bool(big)
+        self._vocab_full_path = path if big else None
+        self._vocab_full_total = len(self._vocab_all)
+        if big:
+            # 大文件：界面只载入前 800 行做预览，搜索时流式扫描全文件（不再只搜前 800 行）
+            self._vocab_full_total = self._vocab_count_rows(path, self._vocab_has_header)
+            self._vocab_readonly_note = ("文件较大（%.1f MB，共 %d 行），预览前 %d 行、只读；搜索会检索全文件。修改请用「打开当前文件」在外部编辑器编辑。" % (size / 1048576.0, self._vocab_full_total, len(self._vocab_all)))
+        else:
+            self._vocab_readonly_note = ""
         self._vocab_dirty = False
         self._vocab_show_table()
+
+    def _vocab_count_rows(self, path: Path, has_header: bool) -> int:
+        """统计 TSV 数据行数（跳过开头注释、空行、表头），不建列表，供大文件搜索显示总数。"""
+        n = 0
+        try:
+            with open(path, "r", encoding="utf-8-sig", errors="replace") as f:
+                started = not has_header
+                for ln in f:
+                    if not ln.strip():
+                        continue
+                    if not started:
+                        if ln.startswith("#"):
+                            continue
+                        started = True          # 第一行数据 = 表头，跳过
+                        continue
+                    n += 1
+        except Exception:
+            return n
+        return n
+
+    def _vocab_full_search(self, path: Path, has_header: bool, q_terms: list, ncols: int, limit: int):
+        """大文件全量检索：逐行流式扫描全文件，返回 (匹配总数, 前 limit 行)。多关键词用空格分隔，须同时命中同一行。"""
+        total = 0
+        shown = []
+        try:
+            with open(path, "r", encoding="utf-8-sig", errors="replace") as f:
+                started = not has_header
+                for ln in f:
+                    if not ln.strip():
+                        continue
+                    if not started:
+                        if ln.startswith("#"):
+                            continue
+                        started = True
+                        continue
+                    cells = ln.rstrip("\r\n").split("\t")
+                    low = [c.lower() for c in cells]
+                    if q_terms and not all(any(t in c for c in low) for t in q_terms):
+                        continue
+                    total += 1
+                    if len(shown) < limit:
+                        row = list(cells)
+                        if len(row) < ncols:
+                            row += [""] * (ncols - len(row))
+                        shown.append(row)
+        except Exception:
+            pass
+        return total, shown
 
     def _vocab_show_table(self):
         try:
@@ -8975,27 +9034,60 @@ class KoeSubGUI(tk.Tk):
         except Exception:
             pass
         lim = 800
+        cols = self._vocab_tree_cols
+        q_raw = ""
+        try:
+            q_raw = self.var_vocab_search.get().strip()
+        except Exception:
+            pass
+        q_terms = [t for t in q.lower().split() if t]
+        is_big = bool(getattr(self, "_vocab_is_big", False))
+        full_path = getattr(self, "_vocab_full_path", None)
+        if is_big and q_terms and full_path is not None:
+            # 大文件：搜索走全文件流式扫描，不局限于已载入的前 800 行
+            ncols = len(cols)
+            total_match, rows = self._vocab_full_search(full_path, getattr(self, "_vocab_has_header", True), q_terms, ncols, lim)
+            self._vocab_view = []
+            for j, row in enumerate(rows):
+                vals = [self._vocab_cell(row, k) for k in range(ncols)]
+                try:
+                    tv.insert("", "end", iid="s%d" % j, values=vals)
+                except Exception:
+                    pass
+            total = getattr(self, "_vocab_full_total", 0)
+            msg = "搜索「%s」匹配 %d 行（全文件共 %d 行，已全量检索）" % (q_raw, total_match, total)
+            if total_match > lim:
+                msg += "，当前只显示前 %d 行" % lim
+            if getattr(self, "_vocab_readonly_note", ""):
+                msg = self._vocab_readonly_note + ("  |  " + msg if msg else "")
+            if getattr(self, "_vocab_dirty", False):
+                msg += "   ● 有未保存修改"
+            self.vocab_status_var.set(msg)
+            return
         view = []
         for i, row in enumerate(self._vocab_all):
-            if q and not any(q in str(c).lower() for c in row):
-                continue
+            if q_terms:
+                low = [str(c).lower() for c in row]
+                if not all(any(t in c for c in low) for t in q_terms):
+                    continue
             view.append(i)
             if len(view) > lim:
                 break
         shown = view[:lim]
         self._vocab_view = shown
-        cols = self._vocab_tree_cols
         for i in shown:
             vals = [self._vocab_cell(self._vocab_all[i], k) for k in range(len(cols))]
             try:
                 tv.insert("", "end", iid=str(i), values=vals)
             except Exception:
                 pass
-        total = len(self._vocab_all)
-        if q:
-            msg = "搜索「%s」匹配 %d%s 行（共 %d 行）" % (self.var_vocab_search.get().strip(), len(view), "+" if len(view) > lim else "", total)
+        total = getattr(self, "_vocab_full_total", len(self._vocab_all)) if is_big else len(self._vocab_all)
+        if q_terms:
+            msg = "搜索「%s」匹配 %d%s 行（共 %d 行）" % (q_raw, len(view), "+" if len(view) > lim else "", total)
         else:
             msg = "共 %d 行" % total
+            if is_big:
+                msg += "（预览前 %d 行，输入关键词可检索全文件）" % len(self._vocab_all)
         if len(view) > lim:
             msg += "，当前只显示前 %d 行" % lim
         if getattr(self, "_vocab_readonly_note", ""):
