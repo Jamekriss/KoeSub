@@ -288,7 +288,8 @@ def load_gui_prefs() -> None:
         "theme": str(g.get("theme") or "studio"),
         "export_auto_dir": bool(g.get("export_auto_dir", True)),
         "export_style": str(g.get("export_style") or "bi") if str(g.get("export_style") or "bi") in ("bi", "s", "t", "all", "ja") else "bi",
-        "nsfw_mode": bool(g.get("nsfw_mode", False)),
+        "nsfw_consent": bool(g.get("nsfw_consent", False)),
+        "nsfw_mode": bool(g.get("nsfw_mode", False)) and bool(g.get("nsfw_consent", False)),
     }
 
 
@@ -4065,22 +4066,6 @@ class KoeSubGUI(tk.Tk):
         self.chk_force = NiceCheck(checks, text="强制重跑（忽略已完成标记）", variable=self.var_force,
                                         bg=C_CARD, activebackground=C_CARD, fg=C_TEXT, selectcolor=C_ACCENT, font=F(9), anchor="w")
         self.chk_force.pack(side="left", padx=(18, 0))
-
-        self.var_nsfw = tk.BooleanVar(value=bool(GUI_PREFS.get("nsfw_mode", False)))
-        self.chk_nsfw = NiceCheck(checks, text="NSFW模式（NSFW 专用词库）", variable=self.var_nsfw, command=self._on_nsfw_toggle,
-                                  bg=C_CARD, activebackground=C_CARD, fg=C_TEXT, selectcolor=C_ACCENT, font=F(9), anchor="w")
-        self.chk_nsfw.pack(side="left", padx=(18, 0))
-        _nsfw_tip = "仅在处理NSFW时开启：开启后才会加载NSFW / 成人专用术语、替换词与 ASR 纠正词库。\n关闭时强制按表番处理，不会干扰正常番剧。\n警告：禁止用于买卖等情况，本项目不承担责任。"
-        _tip = tk.Label(checks, text="ⓘ", bg=C_CARD, fg=C_MUTED, font=F(10), cursor="hand2")
-        _tip.pack(side="left", padx=(4, 0))
-        self._attach_tip(_tip, _nsfw_tip)
-        self._attach_tip(self.chk_nsfw.cv, _nsfw_tip)
-        self._attach_tip(self.chk_nsfw.lbl, _nsfw_tip)
-        self.lbl_nsfw_warn = tk.Label(grid, text="⚠ NSFW模式已开启：仅加载 NSFW 专用词库；禁止用于买卖等情况，本项目不承担责任。",
-                                      bg=C_CARD, fg=C_BAD, font=F(8), anchor="w", justify="left", wraplength=760)
-        self.lbl_nsfw_warn.grid(row=5, column=0, columnspan=4, sticky="w", pady=(6, 0))
-        if not self.var_nsfw.get():
-            self.lbl_nsfw_warn.grid_remove()
 
         self.ocr_box = tk.Frame(grid, bg=C_CARD)
         self.ocr_box.grid(row=3, column=0, columnspan=4, sticky="w", pady=(8, 0))
@@ -8554,6 +8539,24 @@ class KoeSubGUI(tk.Tk):
                        selectcolor=C_ACCENT, fg=C_TEXT, font=F(9), anchor="w").pack(side="left", padx=(18, 0))
         self._button(l2, "应用布局", self._apply_layout_from_appearance, kind="primary").pack(side="right")
 
+        ncard = self._card(page, "NSFW 词库（默认隐藏）", "手动勾选并同意免责声明后才显示")
+        self.var_nsfw = tk.BooleanVar(value=bool(GUI_PREFS.get("nsfw_mode", False)))
+        self.chk_nsfw = NiceCheck(ncard, text="启用 NSFW 词库（开启后术语库管理才显示 NSFW 词库分组）",
+                                  variable=self.var_nsfw, command=self._on_nsfw_toggle,
+                                  bg=C_CARD, activebackground=C_CARD, fg=C_TEXT, selectcolor=C_ACCENT,
+                                  font=F(9), anchor="w", cursor="hand2")
+        self.chk_nsfw.pack(anchor="w", pady=(2, 2))
+        self.lbl_nsfw_warn = tk.Label(ncard, text="NSFW 词库默认隐藏。开启后仅用于个人学习与研究，禁止任何违法用途；使用者应自行确认并遵守所在地法律法规。",
+                                      bg=C_CARD, fg=C_BAD, font=F(8), anchor="w", justify="left", wraplength=760)
+        self.lbl_nsfw_warn.pack(anchor="w", pady=(2, 2))
+        if not self.var_nsfw.get():
+            self.lbl_nsfw_warn.configure(fg=C_MUTED, text="NSFW 词库当前已隐藏（默认）。如需显示，请勾选上方选项并阅读、同意免责声明。")
+        nrow = tk.Frame(ncard, bg=C_CARD)
+        nrow.pack(anchor="w", pady=(2, 0))
+        self._button(nrow, "查看免责声明", self._show_nsfw_disclaimer_info, kind="ghost", padx=8, pady=2).pack(side="left")
+        tk.Label(nrow, text="开启前会弹出完整免责声明，必须手动确认同意；取消勾选后 NSFW 词库立即隐藏。",
+                 bg=C_CARD, fg=C_MUTED, font=F(8)).pack(side="left", padx=(8, 0))
+
         bar_card = self._card(page, pad=(14, 12))
         bar = tk.Frame(bar_card, bg=C_CARD)
         bar.pack(fill="x")
@@ -8854,13 +8857,13 @@ class KoeSubGUI(tk.Tk):
             self._vocab_item("日语纠错库（识别 / OCR）", "table", "ocr_fix_xlsx", "纠错表.xlsx", vr / "纠错表.xlsx", "表格形式的纠错表（xlsx）：界面只读预览，点击「打开当前文件」用系统表格软件编辑后重新加载。"),
             self._vocab_item("日语纠错库（识别 / OCR）", "table", "japan_dict", "日语词典 japan_dict.txt", vr / "japan_dict.txt", "日语词典（每行一条），供分词/纠错参考。"),
             # ---- NSFW 词库
-            self._vocab_item("NSFW 词库（需开启 NSFW 模式）", "table", "nsfw_glossary", "NSFW固定译法词库", R / "personal_hentai_glossary.tsv", "NSFW固定译法 / 术语库（日文 → 推荐中文 → 语境备注）。🔒 仅当「生成字幕」页开启NSFW模式后才会加载。", nsfw=True),
-            self._vocab_item("NSFW 词库（需开启 NSFW 模式）", "table", "nsfw_asr_fix", "NSFW ASR 错听修复", R / "hentai_asr_fix.tsv", "NSFW专用成人词错听修复：错听文本<TAB>正确日文。🔒 仅开启NSFW模式后加载。", nsfw=True),
-            self._vocab_item("NSFW 词库（需开启 NSFW 模式）", "table", "nsfw_domain_terms", "NSFW术语（整句直译）", L / "domain_terms_hentai.tsv", "NSFW域整句直译术语；表番模式绝不加载。🔒", nsfw=True),
-            self._vocab_item("NSFW 词库（需开启 NSFW 模式）", "table", "nsfw_token_prefs", "NSFW用词偏好", L / "domain_token_prefs_hentai.tsv", "NSFW专用词对应与备注（日文 → 中文 → 备注）。🔒 仅开启NSFW模式后加载。", nsfw=True),
+            self._vocab_item("NSFW 词库（需开启 NSFW 模式）", "table", "nsfw_glossary", "NSFW 固定译法词库", R / "personal_hentai_glossary.tsv", "NSFW 固定译法 / 术语库（日文 → 推荐中文 → 语境备注）。🔒 仅当「生成字幕」页开启 NSFW 模式后才会加载。", nsfw=True),
+            self._vocab_item("NSFW 词库（需开启 NSFW 模式）", "table", "nsfw_asr_fix", "NSFW ASR 错听修复", R / "hentai_asr_fix.tsv", "NSFW 专用成人词错听修复：错听文本<TAB>正确日文。🔒 仅开启 NSFW 模式后加载。", nsfw=True),
+            self._vocab_item("NSFW 词库（需开启 NSFW 模式）", "table", "nsfw_domain_terms", "NSFW 术语（整句直译）", L / "domain_terms_hentai.tsv", "NSFW 域整句直译术语；表番模式绝不加载。🔒", nsfw=True),
+            self._vocab_item("NSFW 词库（需开启 NSFW 模式）", "table", "nsfw_token_prefs", "NSFW 用词偏好", L / "domain_token_prefs_hentai.tsv", "NSFW 专用词对应与备注（日文 → 中文 → 备注）。🔒 仅开启 NSFW 模式后加载。", nsfw=True),
             self._vocab_item("NSFW 词库（需开启 NSFW 模式）", "table", "nsfw_titles", "NSFW 标题库", L / "nsfw_titles.tsv", "NSFW 作品标题 / 译名索引（中文名 ｜ 日文名 ｜ 英文名/罗马名），与主番剧标题库分开存放。🔒 仅开启 NSFW 模式后加载。", nsfw=True),
-            self._vocab_item("NSFW 词库（需开启 NSFW 模式）", "text", "nsfw_style", "NSFW翻译风格 hentai_style.md", R / "hentai_style.md", "NSFW专用翻译风格规则（追加到翻译提示）。🔒 仅开启NSFW模式后加载。", nsfw=True),
-            self._vocab_item("NSFW 词库（需开启 NSFW 模式）", "text", "nsfw_keywords", "NSFW番名关键词 hentai_titles.txt", R / "hentai_titles.txt", "每行一个NSFW番名 / 路径关键词，用于判定是否加载NSFW词库。🔒 公开发布版不内置具体作品名，可按需自行添加。", nsfw=True),
+            self._vocab_item("NSFW 词库（需开启 NSFW 模式）", "text", "nsfw_style", "NSFW 翻译风格 hentai_style.md", R / "hentai_style.md", "NSFW 专用翻译风格规则（追加到翻译提示）。🔒 仅开启 NSFW 模式后加载。", nsfw=True),
+            self._vocab_item("NSFW 词库（需开启 NSFW 模式）", "text", "nsfw_keywords", "NSFW 番名关键词 hentai_titles.txt", R / "hentai_titles.txt", "每行一个NSFW 番名 / 路径关键词，用于判定是否加载NSFW词库。🔒 公开发布版不内置具体作品名，可按需自行添加。", nsfw=True),
             # ---- 风格与语料
             self._vocab_item("翻译风格与语料", "text", "global_style", "全局翻译风格 global_style.md", S / "global_style.md", "所有片都会追加到翻译提示的全局风格规则。"),
             self._vocab_item("翻译风格与语料", "text", "lyrics_style", "歌词翻译规则 lyrics_style.md", S / "lyrics_style.md", "检测为 OP/ED/插曲歌词时使用的翻译规则。"),
@@ -8973,7 +8976,13 @@ class KoeSubGUI(tk.Tk):
         if not hasattr(self, "vocab_nav") or not self.vocab_nav.winfo_exists():
             return
         cur = select_key or getattr(self, "_vocab_current", None)
-        self._vocab_items = {it["key"]: it for it in self._vocab_catalog()}
+        _all_items = self._vocab_catalog()
+        if not self._nsfw_on():
+            _all_items = [it for it in _all_items if not it.get("nsfw")]
+        self._vocab_items = {it["key"]: it for it in _all_items}
+        if cur and cur not in self._vocab_items:
+            cur = None
+            self._vocab_current = None
         self._vocab_nav_map = []
         lb = self.vocab_nav
         lb.delete(0, "end")
@@ -9755,7 +9764,7 @@ class KoeSubGUI(tk.Tk):
             pass
 
     def _attach_tip(self, widget, text: str):
-        """悬停提示气泡（用于NSFW模式免责说明等）。"""
+        """悬停提示气泡（用于NSFW 模式免责说明等）。"""
         tip = {"win": None}
         def show(_e=None):
             if tip["win"] is not None:
@@ -9788,7 +9797,7 @@ class KoeSubGUI(tk.Tk):
         widget.bind("<Leave>", hide, add="+")
         widget.bind("<Button-1>", hide, add="+")
 
-    # --------------------------------------------------------- NSFW模式（NSFW）
+    # --------------------------------------------------------- NSFW 模式（NSFW）
     def _nsfw_on(self) -> bool:
         try:
             v = getattr(self, "var_nsfw", None)
@@ -9798,28 +9807,145 @@ class KoeSubGUI(tk.Tk):
             pass
         return bool(GUI_PREFS.get("nsfw_mode", False))
 
+    NSFW_DISCLAIMER_TEXT = """NSFW 词库使用免责声明与合规提示
+
+一、用途限定
+本软件提供的 NSFW 词库（包括但不限于术语、译名、标题、ASR 纠错、翻译风格与相关索引）仅面向已达到法定成年年龄、具备完全民事行为能力的用户，仅供个人学习、语言研究、字幕技术研究与合法的个人非商业用途使用。
+
+二、合法合规义务
+用户在使用 NSFW 词库前，应自行了解并遵守其所在国家或地区的法律法规、监管要求及平台规则。用户不得利用本软件或 NSFW 词库从事、协助、传播任何违法或违规行为，包括但不限于：制作、复制、发布、传播、出售、出租、交易或持有法律禁止的内容；侵害他人人格权、隐私权、知识产权或其他合法权益；涉及未成年人或任何非自愿内容；诈骗、敲诈、骚扰、仇恨言论或其他违法犯罪活动。
+
+三、责任承担
+用户确认并同意：是否启用、如何使用 NSFW 词库及其产生的一切后果，均由用户本人独立判断并自行承担全部法律责任。因用户违反法律法规、公序良俗或本声明而导致的任何损失、纠纷、行政处罚或刑事责任，均由用户自行承担，开发者不承担任何责任。
+
+四、开发者免责
+在适用法律允许的最大范围内，本软件的开发者、贡献者、维护者及相关权利人不保证 NSFW 词库内容的完整性、准确性、适用性或合法性，亦不对用户使用或无法使用 NSFW 词库所造成的任何直接、间接、附带、特殊或惩罚性损害承担责任。开发者提供本开关仅作为内容可见性控制与合规提示，不构成对任何内容、用途或行为的认可、授权或担保。
+
+五、用户补偿与持续义务
+如因用户使用 NSFW 词库或违反本声明而引发第三方索赔、投诉、诉讼或行政机关调查，用户应自行处理并承担全部费用；由此给开发者造成损失的，用户应予赔偿。用户勾选启用即视为已完整阅读、理解并同意本声明全部条款。若不同意，请取消勾选并停止使用 NSFW 词库。
+
+（本软件不鼓励、不支持也不纵容任何违法或有害使用行为。）"""
+
+    def _show_nsfw_disclaimer_info(self):
+        return self._show_nsfw_disclaimer(require_agree=False)
+
+    def _show_nsfw_disclaimer(self, require_agree: bool = True) -> bool:
+        """显示完整免责声明弹窗；require_agree=True 时必须勾选同意才可返回 True。"""
+        win = tk.Toplevel(self)
+        win.title("NSFW 词库免责声明与合规提示")
+        win.configure(bg=C_BG)
+        win.transient(self)
+        try:
+            win.grab_set()
+        except Exception:
+            pass
+        try:
+            w = max(640, min(860, int(self.winfo_width() * 0.72)))
+            h = max(520, min(720, int(self.winfo_height() * 0.78)))
+        except Exception:
+            w, h = 720, 600
+        win.geometry("%dx%d" % (w, h))
+        win.minsize(600, 480)
+        head = tk.Label(win, text="使用 NSFW 词库前请完整阅读以下免责声明", bg=C_BG, fg=C_TEXT, font=F(11, True), anchor="w")
+        head.pack(fill="x", padx=16, pady=(14, 6))
+        body = tk.Frame(win, bg=C_CARD, highlightbackground=C_BORDER, highlightthickness=1)
+        body.pack(fill="both", expand=True, padx=16, pady=(0, 8))
+        txt = tk.Text(body, wrap="word", font=F(9), bg=C_CARD, fg=C_TEXT, relief="flat", bd=0, padx=12, pady=10,
+                      highlightthickness=0)
+        sb = ttk.Scrollbar(body, orient="vertical", command=txt.yview)
+        txt.configure(yscrollcommand=sb.set)
+        sb.pack(side="right", fill="y")
+        txt.pack(side="left", fill="both", expand=True)
+        txt.insert("1.0", self.NSFW_DISCLAIMER_TEXT)
+        txt.configure(state="disabled")
+        result = {"ok": False}
+        if require_agree:
+            agree_var = tk.BooleanVar(value=False)
+            arow = tk.Frame(win, bg=C_BG)
+            arow.pack(fill="x", padx=16, pady=(0, 4))
+            ag = NiceCheck(arow, text="我已完整阅读、理解并同意上述免责声明全部条款，且将仅用于合法个人用途",
+                           variable=agree_var, bg=C_BG, activebackground=C_BG, fg=C_TEXT, selectcolor=C_ACCENT,
+                           font=F(9), anchor="w", cursor="hand2")
+            ag.pack(anchor="w")
+        else:
+            agree_var = None
+        brow = tk.Frame(win, bg=C_BG)
+        brow.pack(fill="x", padx=16, pady=(4, 12))
+        def _accept():
+            if require_agree and agree_var is not None and not agree_var.get():
+                messagebox.showwarning("KoeSub", "请先勾选“我已阅读并同意上述免责声明全部条款”后再开启。", parent=win)
+                return
+            result["ok"] = True
+            try:
+                win.destroy()
+            except Exception:
+                pass
+        def _cancel():
+            result["ok"] = False
+            try:
+                win.destroy()
+            except Exception:
+                pass
+        if require_agree:
+            btn_ok = self._button(brow, "同意并开启", _accept, kind="primary")
+        else:
+            btn_ok = None
+        self._button(brow, "关闭" if not require_agree else "取消 / 不同意", _cancel, kind="ghost" if not require_agree else None).pack(side="right")
+        if btn_ok is not None:
+            btn_ok.pack(side="right", padx=(0, 8))
+        win.protocol("WM_DELETE_WINDOW", _cancel)
+        try:
+            win.wait_window()
+        except Exception:
+            pass
+        return bool(result["ok"])
+
     def _on_nsfw_toggle(self):
-        on = self._nsfw_on()
+        was = bool(GUI_PREFS.get("nsfw_mode", False)) and bool(GUI_PREFS.get("nsfw_consent", False))
+        on = bool(self.var_nsfw.get()) if hasattr(self, "var_nsfw") else bool(GUI_PREFS.get("nsfw_mode", False))
+        if on and not was:
+            if not self._show_nsfw_disclaimer(require_agree=True):
+                try:
+                    self.var_nsfw.set(False)
+                except Exception:
+                    pass
+                on = False
+                GUI_PREFS["nsfw_mode"] = False
+                try:
+                    cfg = read_config()
+                    cfg.setdefault("gui", {})["nsfw_mode"] = False
+                    save_config(cfg)
+                except Exception:
+                    pass
+                return
+            GUI_PREFS["nsfw_consent"] = True
         GUI_PREFS["nsfw_mode"] = on
         try:
             cfg = read_config()
-            cfg.setdefault("gui", {})["nsfw_mode"] = on
+            g = cfg.setdefault("gui", {})
+            g["nsfw_mode"] = on
+            if on:
+                g["nsfw_consent"] = True
             save_config(cfg)
         except Exception:
             pass
         try:
-            if on:
-                self.lbl_nsfw_warn.grid()
-            else:
-                self.lbl_nsfw_warn.grid_remove()
+            if hasattr(self, "lbl_nsfw_warn"):
+                if on:
+                    self.lbl_nsfw_warn.configure(fg=C_BAD, text="⚠ NSFW 词库已开启：仅用于个人学习研究；禁止任何违法用途，使用者自行承担全部责任。")
+                else:
+                    self.lbl_nsfw_warn.configure(fg=C_MUTED, text="NSFW 词库当前已隐藏（默认）。如需显示，请勾选上方选项并阅读、同意免责声明。")
+        except Exception:
+            pass
+        try:
+            self._vocab_reload_catalog()
         except Exception:
             pass
         try:
             if hasattr(self, "var_status"):
-                self.var_status.set("NSFW模式（NSFW 词库）：开启" if on else "NSFW模式（NSFW 词库）：关闭（按表番处理）")
+                self.var_status.set("NSFW 词库：开启" if on else "NSFW 词库：关闭（默认隐藏）")
         except Exception:
             pass
-
     # --------------------------------------------------------------- 日志页
     def _build_log_page(self):
         page = self._make_page("log")
@@ -10089,7 +10215,7 @@ class KoeSubGUI(tk.Tk):
         self.last_target = Path(target)
         self._clear_log()
         self._append("$ " + " ".join(cmd) + "\n\n")
-        self._append("[模式] NSFW模式（NSFW 词库）：%s（SUBAUTO_DOMAIN=%s）\n\n" % ("开启" if self._nsfw_on() else "关闭", env.get("SUBAUTO_DOMAIN", "")))
+        self._append("[模式] NSFW 模式（NSFW 词库）：%s（SUBAUTO_DOMAIN=%s）\n\n" % ("开启" if self._nsfw_on() else "关闭", env.get("SUBAUTO_DOMAIN", "")))
         try:
             flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if IS_WIN else 0
             self.proc = subprocess.Popen(cmd, cwd=str(BASE), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
