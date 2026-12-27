@@ -2972,10 +2972,7 @@ class KoeSubGUI(tk.Tk):
         try:
             mapped = bool(self.shortcut_card.winfo_manager())
             if visible and not mapped:
-                try:
-                    self.shortcut_card.pack(side="bottom", fill="x", pady=(8, 0), before=self._video_holder)
-                except Exception:
-                    self.shortcut_card.pack(side="bottom", fill="x", pady=(8, 0))
+                self.shortcut_card.pack(side="bottom", fill="x", pady=(8, 0))
             elif not visible and mapped:
                 self.shortcut_card.pack_forget()
         except Exception:
@@ -2993,7 +2990,7 @@ class KoeSubGUI(tk.Tk):
                 return
             self._preview_body.update_idletasks()
             body_logical = self._preview_body.winfo_width() / max(0.5, UI_SCALE)
-            x = max(320, min(max(360, int(body_logical) - 260), int(x_logical)))
+            x = max(320, min(max(360, int(body_logical) - 150), int(x_logical)))
             self._preview_body.sash_place(0, S(x), 0)
             if remember:
                 GUI_PREFS["preview_split"] = int(x)
@@ -3009,7 +3006,7 @@ class KoeSubGUI(tk.Tk):
             h = main.winfo_height()
             if h < 200:
                 return
-            ratio = max(0.24, min(0.82, float(ratio)))
+            ratio = max(0.24, min(0.90, float(ratio)))
             self._vsash_ratio = ratio
             if remember:
                 self._vsash_base_ratio = ratio
@@ -3030,26 +3027,37 @@ class KoeSubGUI(tk.Tk):
             pass
 
     def _toggle_video_big(self):
-        """放大视频区（右侧表格/校对缩小），再次点击还原。"""
+        """放大视频区：宽高同时放大到最大（右侧校对列收窄、下方字幕表压低，接近铺满整页），再次点击还原。"""
         try:
             if not hasattr(self, "_preview_body") or not self._preview_body.winfo_exists():
                 return
             self._preview_body.update_idletasks()
+            self._preview_main.update_idletasks()
             body_logical = self._preview_body.winfo_width() / max(0.5, UI_SCALE)
             cur = int(round(self._preview_body.sash_coord(0)[0] / max(0.5, UI_SCALE)))
-            big = max(620, int(body_logical * 0.70))
-            if cur >= big - 30:
-                restore = self._split_before_big or 480
-                self._set_preview_split(restore)
+            big = max(620, int(body_logical * 0.92))
+            if getattr(self, "_video_big_on", False) or cur >= big - 40:
+                prev = self._split_before_big
+                px, pr = prev if isinstance(prev, (tuple, list)) and len(prev) == 2 else (480, None)
+                self._set_preview_split(int(px))
+                if pr is not None:
+                    self._place_vsplit(float(pr), remember=True)
+                elif getattr(self, "_vsash_base_ratio", None):
+                    self._place_vsplit(float(self._vsash_base_ratio), remember=True)
                 self._split_before_big = None
+                self._video_big_on = False
                 if hasattr(self, "btn_video_big"):
                     self.btn_video_big.config(text="放大视频")
             else:
-                self._split_before_big = cur
+                cur_r = float(getattr(self, "_vsash_ratio", 0) or 0) or float(GUI_PREFS.get("vsash_ratio", 0.58) or 0.58)
+                self._split_before_big = (cur, cur_r)
                 self._set_preview_split(big)
+                self._place_vsplit(0.88, remember=False)
+                self._video_big_on = True
                 if hasattr(self, "btn_video_big"):
                     self.btn_video_big.config(text="还原视频")
             self.after(80, self._save_layout_prefs)
+            self.after(120, lambda: self._refresh_video_view(False))
         except Exception:
             pass
 
@@ -3089,10 +3097,10 @@ class KoeSubGUI(tk.Tk):
         base_x = int(GUI_PREFS.get("preview_split", 480))
         base_r = float(getattr(self, "_vsash_base_ratio", 0.58) or 0.58)
         if zone == "video":
-            # 视频区：左侧分栏拉宽 + 上区略增
-            frac = min(0.74, 0.42 + 0.22 * z)
+            # 视频区：宽、高同时放大（右侧校对列收窄 + 下方字幕表压低），z 越大越接近铺满整页
+            frac = min(0.92, 0.48 + 0.28 * z)
             self._place_hsplit(int(body_logical * frac), remember=False)
-            self._place_vsplit(min(0.68, 0.50 + 0.08 * z), remember=False)
+            self._place_vsplit(min(0.88, 0.46 + 0.24 * z), remember=False)
         elif zone == "table":
             # 下方字幕表：下区占大头，上区压到约 40% 以下
             self._place_hsplit(base_x, remember=False)
@@ -3731,7 +3739,8 @@ class KoeSubGUI(tk.Tk):
         self._split_before_big = None
 
         ctrl = tk.Frame(lw, bg=C_CARD)
-        ctrl.pack(fill="x", pady=(0, 4), before=holder)
+        # 播放控制条放到视频下方（Aegisub 式：上方视频，下方进度条 + 控制条）
+        ctrl.pack(side="bottom", fill="x", pady=(0, 4), before=holder)
         self.btn_play = tk.Button(ctrl, text="▶ 播放", command=self._toggle_play, bg=C_ACCENT, fg=C_ON_ACCENT,
                                   activebackground=C_ACCENT_DARK, activeforeground=C_ON_ACCENT, relief="flat", bd=0,
                                   padx=12, pady=5, font=F(9, True), cursor="hand2")
@@ -3759,7 +3768,7 @@ class KoeSubGUI(tk.Tk):
 
         self.play_pb = ttk.Progressbar(lw, maximum=1000, mode="determinate", style="Horizontal.TProgressbar",
                                        cursor="hand2")
-        self.play_pb.pack(fill="x", pady=(0, 4), before=holder)
+        self.play_pb.pack(side="bottom", fill="x", pady=(2, 4), before=holder)
         # 进度条支持点击 / 拖动直接跳转（拖动时 60ms 节流刷新帧，松手立即显示目标帧，播放中松手继续播放）
         self.play_pb.bind("<Button-1>", self._on_progress_click)
         self.play_pb.bind("<B1-Motion>", self._on_progress_drag)
@@ -4353,9 +4362,12 @@ class KoeSubGUI(tk.Tk):
         except Exception:
             pass
 
-    def _place_video_photo(self, photo, tw: int, th: int):
+    def _place_video_photo(self, photo, tw: int, th: int, disp=None):
+        """显示一帧画面。tw/th 为逻辑画面尺寸（按 1920×1080 字幕坐标换算与平移范围用）；
+        disp 为图片实际像素尺寸——铺满/放大裁切视图时图片本身就是视口大小 (cw,ch)，直接居中贴。"""
         self._video_photo = photo
         self._video_item_size = (tw, th)
+        self._video_disp_size = tuple(disp) if disp else (tw, th)
         try:
             self.video_canvas.itemconfigure(self._video_item, state="hidden")
             self.video_canvas.itemconfigure(self._video_photo_item, image=photo, state="normal")
@@ -4365,7 +4377,10 @@ class KoeSubGUI(tk.Tk):
             my = max(0.0, (th - ch) / 2.0)
             self._video_pan_x = max(-mx, min(mx, self._video_pan_x))
             self._video_pan_y = max(-my, min(my, self._video_pan_y))
-            self.video_canvas.coords(self._video_photo_item, cw / 2.0 + self._video_pan_x, ch / 2.0 + self._video_pan_y)
+            if disp:
+                self.video_canvas.coords(self._video_photo_item, cw / 2.0, ch / 2.0)
+            else:
+                self.video_canvas.coords(self._video_photo_item, cw / 2.0 + self._video_pan_x, ch / 2.0 + self._video_pan_y)
             self.var_video_zoom.set(f"{int(round(self._video_zoom * 100))}%")
             if hasattr(self, "_draw_sub_overlay"):
                 self._draw_sub_overlay()
@@ -4482,8 +4497,14 @@ class KoeSubGUI(tk.Tk):
             self._video_moved = True
         self._video_pan_x = px + dx
         self._video_pan_y = py + dy
-        if self._video_photo is not None and self._video_item_size[0] > 0:
-            self._place_video_photo(self._video_photo, *self._video_item_size)
+        # 拖动画面的平移：只重裁上一帧，30ms 节流（每帧只重算视口大小的图）
+        now = time.perf_counter()
+        if now - getattr(self, "_last_pan_present", 0.0) >= 0.030:
+            self._last_pan_present = now
+            if getattr(self, "_cv_last_frame", None) is not None:
+                self._cv_present(None)
+            elif self._video_photo is not None and self._video_item_size[0] > 0:
+                self._place_video_photo(self._video_photo, *self._video_item_size)
 
     def _on_video_motion(self, event):
         bb = getattr(self, "_sub_bbox", None)
@@ -4513,10 +4534,17 @@ class KoeSubGUI(tk.Tk):
             return
         if not self._video_moved:
             self._toggle_play()
+        else:
+            try:
+                self._refresh_video_view(False)
+            except Exception:
+                pass
         self._video_drag = None
 
     def _cv_present(self, fr=None):
-        """把一帧 BGR 画面按当前视频缩放比例缩放并贴到画布；fr=None 表示按新尺寸重贴上一帧。"""
+        """把一帧 BGR 画面贴到画布；fr=None 表示按当前缩放/平移重贴上一帧。
+        铺满裁切 / 放大时只裁出视口里真正看得到的那块源画面再缩放到视口大小：
+        每帧像素数恒等于视频区大小，不会因为铺满或放大而变慢（这是卡顿的根因）。"""
         cv2 = self._cv2
         if fr is not None:
             self._cv_last_frame = fr
@@ -4526,11 +4554,30 @@ class KoeSubGUI(tk.Tk):
         h, w = fr.shape[:2]
         if w <= 0 or h <= 0:
             return
+        cw, ch = self._video_view_size()
         tw, th = self._video_target_size(w, h)
+        Image, ImageTk = self._pil
+        if tw >= cw and th >= ch and cw >= 16 and ch >= 16:
+            mx = max(0.0, (tw - cw) / 2.0)
+            my = max(0.0, (th - ch) / 2.0)
+            self._video_pan_x = max(-mx, min(mx, self._video_pan_x))
+            self._video_pan_y = max(-my, min(my, self._video_pan_y))
+            rx = cw / 2.0 + self._video_pan_x - tw / 2.0
+            ry = ch / 2.0 + self._video_pan_y - th / 2.0
+            ix0 = max(0, min(w - 2, int(round((0.0 - rx) / tw * w))))
+            ix1 = max(ix0 + 2, min(w, int(round((cw - rx) / tw * w))))
+            iy0 = max(0, min(h - 2, int(round((0.0 - ry) / th * h))))
+            iy1 = max(iy0 + 2, min(h, int(round((ch - ry) / th * h))))
+            crop = fr[iy0:iy1, ix0:ix1]
+            interp = cv2.INTER_AREA if (ix1 - ix0) >= cw else cv2.INTER_LINEAR
+            resized = cv2.resize(crop, (cw, ch), interpolation=interp)
+            rgb = cv2.cvtColor(resized, cv2.COLOR_BGR2RGB)
+            photo = ImageTk.PhotoImage(Image.fromarray(rgb))
+            self._place_video_photo(photo, tw, th, disp=(cw, ch))
+            return
         interp = cv2.INTER_AREA if tw <= w else cv2.INTER_CUBIC
         resized = cv2.resize(fr, (max(2, tw), max(2, th)), interpolation=interp)
         rgb = cv2.cvtColor(resized, cv2.COLOR_BGR2RGB)
-        Image, ImageTk = self._pil
         photo = ImageTk.PhotoImage(Image.fromarray(rgb))
         self._place_video_photo(photo, tw, th)
 
