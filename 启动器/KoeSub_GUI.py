@@ -1902,7 +1902,9 @@ class KoeSubGUI(tk.Tk):
         def typing():
             try:
                 w = self.focus_get()
-                return isinstance(w, (tk.Entry, tk.Text, ttk.Combobox))
+                if isinstance(w, (tk.Entry, tk.Text, ttk.Combobox)):
+                    return True
+                return bool(w is not None and str(w.winfo_class()) in ("Entry", "TEntry", "Text", "TCombobox"))
             except Exception:
                 return False
 
@@ -1947,6 +1949,20 @@ class KoeSubGUI(tk.Tk):
                 return _h
             self.bind_all(acc, _mk())
         self.bind_all("<Button-3>", self._on_global_context, add="+")
+
+        # 点击非输入控件时把键盘焦点交还主窗口，避免焦点停留在输入框/表格上导致
+        # Space、方向键等预览快捷键被输入框或 Treeview 的类绑定吞掉。
+        def _claim_focus(event):
+            try:
+                w = event.widget
+                if isinstance(w, (tk.Entry, tk.Text, ttk.Combobox)):
+                    return
+                if str(w.winfo_class()) in ("Entry", "TEntry", "Text", "TCombobox", "Spinbox", "TSpinbox"):
+                    return
+                self.focus_set()
+            except Exception:
+                pass
+        self.bind_all("<Button-1>", _claim_focus, add="+")
 
     def _on_global_context(self, event):
         w = event.widget
@@ -2628,6 +2644,10 @@ class KoeSubGUI(tk.Tk):
                 pass
         self._current_page = key
         if key == "preview":
+            try:
+                self.focus_set()
+            except Exception:
+                pass
             if not getattr(self, "_preview_split_applied", False):
                 self._preview_split_applied = True
                 self.after(80, lambda: self._set_preview_split(GUI_PREFS.get("preview_split", 480)))
@@ -2919,16 +2939,24 @@ class KoeSubGUI(tk.Tk):
         timerow.pack(fill="x", pady=(6, 4))
         tk.Label(timerow, text="开始", bg=C_CARD, fg=C_MUTED, font=F(9)).pack(side="left")
         self.var_edit_start = tk.StringVar()
-        tk.Entry(timerow, textvariable=self.var_edit_start, font=F(9), width=13, relief="solid", bd=1, highlightthickness=0).pack(side="left", padx=(5, 10), ipady=3)
+        self.ent_edit_start = tk.Entry(timerow, textvariable=self.var_edit_start, font=F(9), width=13, relief="solid", bd=1, highlightthickness=0)
+        self.ent_edit_start.pack(side="left", padx=(5, 10), ipady=3)
         tk.Label(timerow, text="结束", bg=C_CARD, fg=C_MUTED, font=F(9)).pack(side="left")
         self.var_edit_end = tk.StringVar()
-        tk.Entry(timerow, textvariable=self.var_edit_end, font=F(9), width=13, relief="solid", bd=1, highlightthickness=0).pack(side="left", padx=(5, 0), ipady=3)
+        self.ent_edit_end = tk.Entry(timerow, textvariable=self.var_edit_end, font=F(9), width=13, relief="solid", bd=1, highlightthickness=0)
+        self.ent_edit_end.pack(side="left", padx=(5, 0), ipady=3)
         self.var_edit_idx = tk.StringVar(value="未选中")
         tk.Label(timerow, textvariable=self.var_edit_idx, bg=C_CARD, fg=C_ACCENT, font=F(9, True)).pack(side="right")
 
         self.txt_edit_text = tk.Text(edw, height=3, width=24, font=F(10), wrap="word", relief="solid", bd=1, highlightthickness=0,
                                      bg=C_CARD, fg=C_TEXT, insertbackground=C_TEXT, padx=6, pady=4)
         self.txt_edit_text.pack(fill="x")
+        for _w in (self.ent_edit_start, self.ent_edit_end):
+            _w.bind("<Return>", self._on_editor_enter)
+            _w.bind("<KP_Enter>", self._on_editor_enter)
+        self.txt_edit_text.bind("<Return>", self._on_editor_enter)
+        self.txt_edit_text.bind("<KP_Enter>", self._on_editor_enter)
+        self.txt_edit_text.bind("<Shift-Return>", lambda e: (self.txt_edit_text.insert("insert", "\n"), "break")[1])
 
         btns = tk.Frame(edw, bg=C_CARD)
         btns.pack(fill="x", pady=(6, 0))
@@ -3852,6 +3880,8 @@ class KoeSubGUI(tk.Tk):
         idx = self._tree_map.get(sel[0])
         if idx is None:
             return
+        if self._preview_selected != idx:
+            self._commit_pending_edit()
         self._preview_selected = idx
         self._load_cue_into_editor(idx)
         self._draw_timeline()
@@ -3861,6 +3891,8 @@ class KoeSubGUI(tk.Tk):
     def _select_idx(self, idx: int, seek: bool = True):
         if idx < 0 or idx >= len(self.preview_cues):
             return
+        if self._preview_selected is not None and self._preview_selected != idx:
+            self._commit_pending_edit()
         if f"cue{idx}" not in self._tree_map and self.var_search.get().strip():
             self.var_search.set("")
         iid = f"cue{idx}"
@@ -3964,33 +3996,86 @@ class KoeSubGUI(tk.Tk):
                 name = self.preview_video.name
             self.status_file.configure(text=((name + "  ·  ") if name else "") + ("校对稿未导出" if self._dirty else ""))
 
-    def _apply_edit(self):
+    def _on_editor_enter(self, _event=None):
+        self._apply_edit(auto=True)
+        return "break"
+
+    def _commit_pending_edit(self) -> bool:
+        """切换字幕行/句时，把编辑器里尚未点「应用修改」的内容自动写回。"""
+        if getattr(self, "_auto_commit_busy", False):
+            return False
+        idx = self._preview_selected
+        if idx is None or idx < 0 or idx >= len(self.preview_cues) or not hasattr(self, "txt_edit_text"):
+            return False
+        st, en, tx = self.preview_cues[idx]
+        cur_st = self.var_edit_start.get().strip()
+        cur_en = self.var_edit_end.get().strip()
+        cur_tx = self.txt_edit_text.get("1.0", "end-1c").strip()
+        if cur_st == st.strip() and cur_en == en.strip() and cur_tx == str(tx).strip():
+            return False
+        a = parse_clock(cur_st)
+        b = parse_clock(cur_en)
+        if a is None or b is None or b <= a:
+            if hasattr(self, "var_status"):
+                self.var_status.set("时间格式不正确或结束时间不大于开始时间，未自动应用")
+            return False
+        if not cur_tx:
+            if hasattr(self, "var_status"):
+                self.var_status.set("字幕文本为空，未自动应用（可点「删除」移除该句）")
+            return False
+        self._auto_commit_busy = True
+        try:
+            return self._apply_edit(auto=True)
+        finally:
+            self._auto_commit_busy = False
+
+    def _apply_edit(self, auto: bool = False):
         idx = self._preview_selected
         if idx is None or idx < 0 or idx >= len(self.preview_cues):
-            messagebox.showinfo("KoeSub", "请先在右侧列表选中要校对的一句。")
-            return
+            if not auto:
+                messagebox.showinfo("KoeSub", "请先在右侧列表选中要校对的一句。")
+            return False
         a = parse_clock(self.var_edit_start.get())
         b = parse_clock(self.var_edit_end.get())
         if a is None or b is None:
+            if auto:
+                self.var_status.set("时间格式不正确，未自动应用（示例：00:00:01.234 或 1.5）")
+                return False
             messagebox.showwarning("KoeSub", "时间格式不正确。示例：00:00:01.234 或 1.5（秒）")
-            return
+            return False
         if b <= a:
+            if auto:
+                self.var_status.set("结束时间必须大于开始时间，未自动应用")
+                return False
             messagebox.showwarning("KoeSub", "结束时间必须大于开始时间。")
-            return
+            return False
         text = self.txt_edit_text.get("1.0", "end-1c").strip()
         if not text:
+            if auto:
+                self.var_status.set("字幕文本为空，未自动应用（可点「删除」移除该句）")
+                return False
             if not messagebox.askyesno("KoeSub", "字幕文本为空，仍然保存这一句吗？"):
-                return
+                return False
         new_cue = [sec_to_srt(a), sec_to_srt(b), text]
-        if self.preview_cues[idx] != new_cue:
-            self._push_undo()
-            self.preview_cues[idx] = new_cue
-        self._load_cue_into_editor(idx)
-        self._render_preview()
+        if self.preview_cues[idx] == new_cue:
+            if not auto:
+                self.var_status.set("内容没有变化")
+            return False
+        self._push_undo()
+        self.preview_cues[idx] = new_cue
+        iid = f"cue{idx}"
+        if hasattr(self, "tree") and iid in getattr(self, "_tree_map", {}):
+            self.tree.item(iid, values=(idx + 1, new_cue[0], new_cue[1], text.replace("\n", " / ")))
+        else:
+            self._render_preview()
+        if not auto:
+            self._load_cue_into_editor(idx)
         self._draw_timeline()
         self._update_overlay()
-        self.var_status.set(f"已应用第 {idx + 1} 条修改（导出后写入新文件）")
-        self._pet_notify("saved")
+        self.var_status.set(f"已{'自动' if auto else ''}应用第 {idx + 1} 条修改（导出后写入新文件）")
+        if not auto:
+            self._pet_notify("saved")
+        return True
 
     def _prev_cue(self):
         if not self.preview_cues:
@@ -4018,7 +4103,7 @@ class KoeSubGUI(tk.Tk):
         self._render_preview()
         self._select_idx(pos, seek=True)
         self.txt_edit_text.focus_set()
-        self.var_status.set("已新增一条字幕，修改后点「应用修改」")
+        self.var_status.set("已新增一条字幕，修改后按回车或切换字幕行自动保存")
 
     def _delete_cue(self):
         idx = self._preview_selected
