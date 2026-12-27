@@ -99,13 +99,13 @@ VIDEO_ZOOM_STEPS = (1.0, 1.125, 1.25, 1.375, 1.5, 1.625, 1.75, 1.875, 2.0, 2.25,
 
 # 预览页默认三区布局（照用户截图：左视频 ≈45% 宽，右侧「音频频谱 + 手动校对」≈55%；
 # 上方区域 ≈62% 高，下方字幕表 ≈38%。全部按比例存，不按固定像素，任何窗口尺寸/最大化都三区同屏）
-PREVIEW_SPLIT_RATIO_DEFAULT = 0.45
-PREVIEW_VSASH_RATIO_DEFAULT = 0.62
+PREVIEW_SPLIT_RATIO_DEFAULT = 0.57
+PREVIEW_VSASH_RATIO_DEFAULT = 0.67
 
 
 PROGRESS_TRACK = "#4a4f58"   # 视频进度条轨道（深灰）
 PROGRESS_FILL = "#ff8a1e"    # 视频进度条已播放部分（亮橙，深色界面里很显眼）
-VERSION = "v0.6.9"
+VERSION = "v0.7.0"
 GUI_PREFS = {
     "font_family": UI_FONT,
     "font_size": 10,
@@ -1815,10 +1815,14 @@ class KoeSubGUI(tk.Tk):
             sw, sh = int(self.winfo_screenwidth()), int(self.winfo_screenheight())
         except Exception:
             sw, sh = 1920, 1080
-        _w, _h = min(int(1360 * UI_SCALE), sw), min(int(860 * UI_SCALE), sh)
-        _x = max(0, (sw - _w) // 2)
-        _y = max(0, (sh - _h) // 2 - S(8))
-        self.geometry(f"{_w}x{_h}+{_x}+{_y}")
+        # 默认窗口：直接最大化铺满工作区（同校对截图布局：左视频 + 右频谱/修改框 + 下字幕表同屏可见）
+        _w, _h = sw, sh
+        self.geometry(f"{_w}x{_h}+0+0")
+        if IS_WIN:
+            try:
+                self.state("zoomed")
+            except Exception:
+                pass
         self.minsize(min(S(1120), _w), min(S(720), _h))
         self.configure(bg=C_BG)
         if IS_WIN:
@@ -3529,7 +3533,7 @@ class KoeSubGUI(tk.Tk):
 
     def _apply_layout_preset(self, key: str, persist: bool = True):
         # 布局预设按「视频区占 body 宽度比例」存（标准 45% = 截图里的三区同屏：左视频 / 右频谱+校对 / 下字幕表）
-        specs = {"standard": (True, True, 0.45), "preview": (False, False, 0.56), "proof": (True, False, 0.38)}
+        specs = {"standard": (True, True, 0.57), "preview": (False, False, 0.56), "proof": (True, False, 0.38)}
         if key not in specs:
             key = "standard"
         side, shortcuts, ratio = specs[key]
@@ -8336,7 +8340,7 @@ class KoeSubGUI(tk.Tk):
 
     def _layout_form_from_preset(self):
         key = dict(LAYOUT_PRESETS).get(self.var_layout_preset.get(), "standard")
-        specs = {"standard": (True, True, 0.45), "preview": (False, False, 0.56), "proof": (True, False, 0.38)}
+        specs = {"standard": (True, True, 0.57), "preview": (False, False, 0.56), "proof": (True, False, 0.38)}
         side, sc, ratio = specs.get(key, specs["standard"])
         if hasattr(self, "var_layout_side"):
             self.var_layout_side.set(side)

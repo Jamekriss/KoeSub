@@ -262,7 +262,8 @@ def parse_srt(path: Path) -> list[dict]:
                      "lines": [x.strip() for x in lines[idx + 1:] if x.strip()]})
     cues.sort(key=lambda c: c["start"])
     for c in cues:
-        _merge_name_line(c)
+        c["_raw_lines"] = [x.strip() for x in c.get("lines") or [] if x.strip()]
+        c["text"] = " ".join(c["lines"]).strip()
     return cues
 
 
@@ -297,6 +298,72 @@ def _has_cjk(s) -> bool:
 
 def _has_kana(s) -> bool:
     return bool(re.search(r"[\u3040-\u30ff]", s or ""))
+
+
+def _line_lang(text: str) -> str:
+    """按假名判定一行 OCR 文字的语言：含平假名 / 片假名 → 日文；不含假名但有汉字 → 中文；其它 → ""。
+
+    依据：中文行不会出现平假名 / 片假名；日文行哪怕夹着汉字（甚至繁体字、只有一两个假名）也一定带假名。"""
+    t = (text or "").strip()
+    if not t:
+        return ""
+    if _has_kana(t):
+        return "ja"
+    if re.search(r"[\u3400-\u9fff]", t):
+        return "zh"
+    return ""
+
+
+def split_bilingual_cues(cues: list[dict], log=print):
+    """把「日文行 + 中文行」上下排列的双语硬字幕拆成两条独立字幕（同一时间轴：日文一条、中文一条）。
+
+    只有同一个 cue 里同时出现日文行（带假名）和中文行（纯汉字、无假名）时才拆；
+    单语字幕（纯日文 / 纯中文）保持原样。返回 (cues, 拆分处数)。"""
+    out, n_split = [], 0
+    for c in cues:
+        lines = [str(x).strip() for x in (c.get("_raw_lines") or c.get("lines") or []) if str(x).strip()]
+        if len(lines) <= 1:
+            d = dict(c)
+            if d.get("lang") not in ("ja", "zh"):
+                d["lang"] = _line_lang(d.get("text") or (lines[0] if lines else "")) or None
+            d.pop("_raw_lines", None)
+            out.append(d)
+            continue
+        ja_lines, zh_lines = [], []
+        last = None
+        for ln in lines:
+            k = _line_lang(ln)
+            if k == "ja":
+                ja_lines.append(ln); last = "ja"
+            elif k == "zh":
+                zh_lines.append(ln); last = "zh"
+            else:
+                # 纯符号行（如单独一行的「」等）跟随上一行语言；开头就是符号则默认归日文
+                if last == "zh":
+                    zh_lines.append(ln)
+                else:
+                    ja_lines.append(ln)
+        np = c.get("_np")
+        if ja_lines and zh_lines:
+            cj = dict(c); cj["lines"] = ja_lines; cj["text"] = " ".join(ja_lines); cj["lang"] = "ja"
+            cj.pop("_raw_lines", None); _merge_name_line(cj)
+            if np and not cj["text"].startswith(np):
+                cj["text"] = np + _wrap_quote(cj["text"])
+            cz = dict(c); cz.pop("_np", None); cz["lines"] = zh_lines; cz["text"] = " ".join(zh_lines); cz["lang"] = "zh"
+            cz.pop("_raw_lines", None)
+            out.extend([cj, cz]); n_split += 1
+        elif zh_lines:
+            d = dict(c); d["lines"] = zh_lines; d["text"] = " ".join(zh_lines); d["lang"] = "zh"
+            d.pop("_raw_lines", None); out.append(d)
+        else:
+            d = dict(c); d["lines"] = ja_lines; d["text"] = " ".join(ja_lines); d["lang"] = "ja"
+            d.pop("_raw_lines", None); _merge_name_line(d)
+            if np and not d["text"].startswith(np):
+                d["text"] = np + _wrap_quote(d["text"])
+            out.append(d)
+    if n_split:
+        log("[双语] 检测到日文行 + 中文行双行硬字幕：按假名判定拆成独立字幕 %d 处（日文行、中文行各自成条，不再混在一起）" % n_split)
+    return out, n_split
 
 
 def _ev_box(e):
@@ -405,6 +472,8 @@ def balance_ocr_quotes(cues: list[dict], log=print) -> list[dict]:
     """按 cue 平衡直角引号：OCR 漏掉行首/行尾引号时补上（每条字幕自洽）。"""
     n = 0
     for c in cues:
+        if c.get("lang") == "zh":
+            continue
         t = (c.get("text") or "").strip()
         if not t:
             continue
@@ -612,7 +681,16 @@ def pixel_space_cues(cues: list[dict], video: Path, log=print) -> list[dict]:
     n = 0
     try:
         for c in cues:
+            if c.get("lang") == "zh":
+                continue
             evs = c.get("_ocr_events") or []
+            if c.get("lang") == "ja" and evs:
+                # 双语硬字幕：日文行只能用含假名的日文事件；不能把中文行事件拼回日文行
+                kana_evs = [e for e in evs if _has_kana((e.get("text") or "").strip())]
+                if kana_evs:
+                    evs = kana_evs
+                elif _has_kana(c.get("text", "")):
+                    continue
             if not evs:
                 continue
             if len(evs) == 1:
@@ -640,10 +718,11 @@ def wrap_ocr_text(text: str, max_len: int = 30) -> str:
         return s
     if len(s) <= max_len:
         return s
+    closing = "」』）)】》〉、。，．,.!！?？…‥ー～〜"
     lines = []
     cur = ""
     for ch in s:
-        if len(cur) >= max_len:
+        if len(cur) >= max_len and not (ch in closing and len(cur) < max_len + 2):
             lines.append(cur.rstrip())
             cur = ""
         cur += ch
@@ -718,13 +797,32 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 
 # ---------------- 观测 / 核验 ----------------
 
-def write_ocr_ass(cues: list[dict], path: Path, size=(1920, 1080)):
-    """OCR 单轨 ASS：只用识别原文，不翻译（同名输出 ASS 用）。"""
+def write_ocr_ass(cues: list[dict], path: Path, size=(1920, 1080), bilingual: bool = False):
+    """OCR 单轨 ASS：只用识别原文，不翻译（同名输出 ASS 用）。
+
+    bilingual=True（识别到日文行 + 中文行双语硬字幕）：中文行用底部 Default 样式、日文行用上方 JA 样式，
+    两条字幕各占一行位置，不会叠在一起。"""
     w, h = size
     base_styles = [
         f"Style: Default,Microsoft YaHei,{int(h * 0.040)},&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,3,0,2,40,40,{int(h * 0.045)},1",
     ]
     style_lines = "\n".join(merge_ass_styles(base_styles))
+    if bilingual:
+        # 双语硬字幕的日文行：沿用当前生效的 Default 样式（字体/描边/颜色），字号略小、放屏幕顶部居中（对齐 111.ass 的 JA 样式）
+        eff = next((ln for ln in style_lines.splitlines() if ln.startswith("Style: Default,")), "")
+        fld = eff.split(",")
+        if len(fld) >= 23:
+            try:
+                fs = int(float(fld[2]))
+            except Exception:
+                fs = int(h * 0.040)
+            ja = list(fld)
+            ja[0] = "JA"
+            ja[2] = str(max(12, int(fs * 0.88)))
+            ja[18] = "8"
+            ja[21] = str(max(10, int(h * 0.033)))
+            base_styles.append("Style: " + ",".join(ja))
+            style_lines = "\n".join(merge_ass_styles(base_styles))
     head = f"""[Script Info]
 Title: {path.stem}
 ScriptType: v4.00+
@@ -748,7 +846,8 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         f.write(head)
         for c in cues:
             if c.get("text"):
-                f.write(f"Dialogue: 0,{ts(c['start'])},{ts(c['end'])},Default,,0,0,0,,{_esc(c['text'])}\n")
+                st = "JA" if (bilingual and c.get("lang") == "ja") else "Default"
+                f.write(f"Dialogue: 0,{ts(c['start'])},{ts(c['end'])},{st},,0,0,0,,{_esc(c['text'])}\n")
 
 
 def _wanted_flat_fmts(raw: str) -> list[str]:
@@ -956,6 +1055,8 @@ def apply_ocr_fix(cues: list[dict], fixes: dict[str, str]) -> int:
         return 0
     n = 0
     for c in cues:
+        if c.get("lang") == "zh":
+            continue
         t = c.get("text", "")
         for bad, good in fixes.items():
             if bad in t:
@@ -1045,6 +1146,7 @@ def attach_nameplates(cues, tracks_path: Path):
             if c["text"].startswith(best["text"]):      # SRT 里已经带人名了，别再套一层
                 continue
             c["text"] = best["text"] + _wrap_quote(c["text"])
+            c["_np"] = best["text"]      # 名牌前缀留给双语拆分时挂到日文行上
     return cues
 
 
@@ -1396,6 +1498,13 @@ def process_one(video: Path, args, rt, env) -> int:
         for c in cues:
             c["text"] = clean_ocr_ja(fix_ja_text(c["text"]))
 
+    # 双语硬字幕（日文行 + 中文行上下排列）：按假名判定拆成独立的日文行 / 中文行
+    cues, _n_bi = split_bilingual_cues(cues, log=log)
+    for c in cues:
+        if c.get("lang") == "zh":
+            continue
+        c["text"] = clean_ocr_ja(fix_ja_text(c["text"]))
+
     # 用户/全局纠错表最后应用：专名、形近字、语义误识（如 三人で→二人で）
     nfix = apply_ocr_fix(cues, load_ocr_fix(video))
     if nfix:
@@ -1403,9 +1512,15 @@ def process_one(video: Path, args, rt, env) -> int:
     if args.mode != "page":
         cues = pixel_space_cues(cues, video, log=log)
     for c in cues:
+        if c.get("lang") == "zh":
+            continue
         c["text"] = normalize_ocr_quotes(c["text"])
     cues = balance_ocr_quotes(cues, log=log)
 
+    ja_cues = [c for c in cues if c.get("lang") != "zh"]
+    zh_ocr_cues = [c for c in cues if c.get("lang") == "zh"]
+    bilingual = bool(ja_cues and zh_ocr_cues)
+    src_cues = ja_cues if bilingual else cues      # 参与翻译的日文原文（双语时说只翻日文行）
     out_cues = wrap_ocr_cues(cues, _wrap_chars()) if args.no_translate else cues
     for c in cues:
         try:
@@ -1414,7 +1529,15 @@ def process_one(video: Path, args, rt, env) -> int:
                 log("[LIVE] %s --> %s | %s" % (_live_ts(c.get("start", 0.0)), _live_ts(c.get("end", 0.0)), _tx))
         except Exception:
             pass
-    write_srt(out_cues, outdir / f"{stem}.ja.srt")
+    if bilingual:
+        if args.no_translate:
+            write_srt(wrap_ocr_cues(ja_cues, _wrap_chars()), outdir / f"{stem}.ja.srt")
+            write_srt(wrap_ocr_cues(zh_ocr_cues, _wrap_chars()), outdir / f"{stem}.zh.ocr.srt")
+        else:
+            write_srt(ja_cues, outdir / f"{stem}.ja.srt")
+            write_srt(zh_ocr_cues, outdir / f"{stem}.zh.ocr.srt")
+    else:
+        write_srt(out_cues, outdir / f"{stem}.ja.srt")
 
     # 同名直出（OCR 只识别模式）：在视频旁写 <视频名>.ass / <视频名>.srt
     if getattr(args, "flat", False):
@@ -1424,7 +1547,7 @@ def process_one(video: Path, args, rt, env) -> int:
             if ext == "srt":
                 write_srt(out_cues, outp)
             else:
-                write_ocr_ass(out_cues, outp, probe_size(str(video)))
+                write_ocr_ass(out_cues, outp, probe_size(str(video)), bilingual=bilingual)
             log(f"[同名输出] {outp}")
 
     zh_by_model = {}
@@ -1438,19 +1561,19 @@ def process_one(video: Path, args, rt, env) -> int:
             if k not in MT_LABEL:
                 log(f"[翻译] 跳过未知模型 {k}（可用：{' / '.join(MT_LABEL)}）")
                 continue
-            log(f"[翻译] {MT_LABEL[k]}（{k}，共 {len(cues)} 句）")
+            log(f"[翻译] {MT_LABEL[k]}（{k}，共 {len(src_cues)} 句）")
             t1 = time.time()
             tr = None
             try:
                 tr = Translator(k, jav=True)
-                zh = translate_segs(cues, tr)
+                zh = translate_segs(src_cues, tr)
                 for i, c in enumerate(zh):
-                    c["start"], c["end"] = cues[i]["start"], cues[i]["end"]
+                    c["start"], c["end"] = src_cues[i]["start"], src_cues[i]["end"]
                     # 原句有引号、译文丢了收尾时补上，双语 ASS 里别出现半个括号
-                    src, dst_t = cues[i]["text"], c.get("text", "")
+                    src, dst_t = src_cues[i]["text"], c.get("text", "")
                     if src.rstrip().endswith("」") and not dst_t.rstrip().endswith("」"):
                         c["text"] = dst_t.rstrip() + "」"
-                n_tf = apply_trans_fix(cues, zh, trans_fixes)
+                n_tf = apply_trans_fix(src_cues, zh, trans_fixes)
                 if n_tf:
                     log(f"[译文纠错] {k}：修正 {n_tf} 句")
                 zh_by_model[k] = zh
@@ -1474,17 +1597,17 @@ def process_one(video: Path, args, rt, env) -> int:
         k0, zh0 = next(iter(zh_by_model.items()))
         if not child_mode:
             write_srt(zh0, outdir / f"{stem}.zh.srt")
-            write_bilingual_ass(cues, zh0, outdir / f"{stem}.双语.ass", probe_size(str(video)))
+            write_bilingual_ass(src_cues, zh0, outdir / f"{stem}.双语.ass", probe_size(str(video)))
             try:
                 tag = make_model_tag(ocr=OCR_MODEL_LABEL, mt=mt_label(k0))
-                publish_single_track(video, zh0, cues, log_fn=log, model_tag=tag)
+                publish_single_track(video, zh0, src_cues, log_fn=log, model_tag=tag)
             except Exception as e:
                 log(f"[分类输出] 失败（不影响屏幕字目录产物）：{e}")
         for k, zh in zh_by_model.items():
             if len(zh_by_model) == 1 and not child_mode:
                 break
             write_srt(zh, outdir / f"{stem}.zh.{k}.srt")
-            write_bilingual_ass(cues, zh, outdir / f"{stem}.双语.{k}.ass", probe_size(str(video)))
+            write_bilingual_ass(src_cues, zh, outdir / f"{stem}.双语.{k}.ass", probe_size(str(video)))
 
     fps = args.fps or (2.0 if args.quality == "default" else 1.0)
     if args.mode == "page":
