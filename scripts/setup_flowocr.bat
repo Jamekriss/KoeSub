@@ -23,8 +23,8 @@ if not exist "init\flowocr_runtime\venv\Scripts\python.exe" (
   %PYEXE% -m venv "init\flowocr_runtime\venv"
   if errorlevel 1 exit /b 1
 )
-"init\flowocr_runtime\venv\Scripts\python.exe" -m pip install --upgrade pip wheel setuptools
-"init\flowocr_runtime\venv\Scripts\python.exe" -m pip install -r requirements-flowocr.txt
+"init\flowocr_runtime\venv\Scripts\python.exe" -m pip install --upgrade pip wheel setuptools -i https://mirrors.aliyun.com/pypi/simple/ --trusted-host mirrors.aliyun.com
+"init\flowocr_runtime\venv\Scripts\python.exe" -m pip install -r requirements-flowocr.txt -i https://mirrors.aliyun.com/pypi/simple/ --trusted-host mirrors.aliyun.com
 if errorlevel 1 (
   echo [失败] FlowOCR 依赖安装失败。
   pause

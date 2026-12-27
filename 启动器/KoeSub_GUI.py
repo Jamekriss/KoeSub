@@ -393,7 +393,7 @@ def model_status() -> list[dict]:
         dict(name="MOSS-Transcribe-Diarize-0.9B", tag="语音 · 二选一（免申请）", path=mr / "asr" / "01_MOSS" / "MOSS-Transcribe-Diarize-0.9B" / "model-00000-of-00001.safetensors"),
         dict(name="PP-OCRv6 det", tag="按需 · 硬字幕 OCR", path=fr / "models" / "PP-OCRv6_medium_det_onnx" / "inference.onnx"),
         dict(name="PP-OCRv6 rec", tag="按需 · 硬字幕 OCR", path=fr / "models" / "PP-OCRv6_medium_rec_onnx" / "inference.onnx"),
-        dict(name="FlowOCR 运行环境", tag="按需 · 由 setup_flowocr.bat 创建", path=fr / "venv" / ("Scripts" if IS_WIN else "bin") / exe("python"), managed=False),
+        dict(name="FlowOCR 运行环境", tag="按需 · 屏幕字 OCR", path=fr / "venv" / ("Scripts" if IS_WIN else "bin") / exe("python")),
     ]
     for row in rows:
         p = row["path"]
@@ -405,13 +405,13 @@ def model_status() -> list[dict]:
     return rows
 
 
-# “全部”计数只统计可由界面自动下载的条目（FlowOCR 运行环境由 setup_flowocr.bat 创建）
+# 界面自动安装的任务（FlowOCR 运行环境也由界面安装；全部 6 个槽位仍指模型与运行时）
 MANAGED_MODELS = ("Sakura-Galtransl-7B-v3.7", "ffmpeg", "llama-server (Vulkan)", "C2 Cohere 2.0",
-                  "MOSS-Transcribe-Diarize-0.9B", "PP-OCRv6 det", "PP-OCRv6 rec")
+                  "MOSS-Transcribe-Diarize-0.9B", "PP-OCRv6 det", "PP-OCRv6 rec", "FlowOCR 运行环境")
 
 
 def missing_download_tasks() -> list[str]:
-    """按检测结果列出需要下载的任务：runtime / sakura / c2 / ocr。"""
+    """按检测结果列出需要下载的任务：runtime / sakura / c2 / ocr / flowocr。"""
     rows = {r["name"]: r["ok"] for r in model_status()}
     tasks = []
     if IS_WIN and not (rows.get("ffmpeg", False) and rows.get("llama-server (Vulkan)", False)):
@@ -421,7 +421,9 @@ def missing_download_tasks() -> list[str]:
     if not (rows.get("C2 Cohere 2.0", False) or rows.get("MOSS-Transcribe-Diarize-0.9B", False)):
         tasks.append("c2")
     if not (rows.get("PP-OCRv6 det", False) and rows.get("PP-OCRv6 rec", False)):
-        tasks.append("ocr")
+        tasks.append("ocr")          # 安装 OCR 模型时会一并补装 FlowOCR 运行环境
+    elif not rows.get("FlowOCR 运行环境", False):
+        tasks.append("flowocr")      # 模型在但环境缺了，单独补装
     return tasks
 
 
@@ -4252,12 +4254,13 @@ class KoeSubGUI(tk.Tk):
         stbody = tk.Frame(c2, bg=C_CARD)
         stbody.pack(fill="x")
         cols = ("state", "tag", "name", "path")
-        self.status_tree = ttk.Treeview(stbody, columns=cols, show="headings", height=7)
+        self.status_tree = ttk.Treeview(stbody, columns=cols, show="headings", height=8)
         for c, title, w, anchor in [("state", "状态", 78, "center"), ("tag", "分类", 170, "w"), ("name", "项目", 230, "w"), ("path", "路径", 560, "w")]:
             self.status_tree.heading(c, text=title)
             self.status_tree.column(c, width=S(w), anchor=anchor, stretch=(c == "path"))
         self.status_tree.tag_configure("ok", foreground=C_OK)
         self.status_tree.tag_configure("missing", foreground=C_BAD)
+        self.status_tree.tag_configure("optional", foreground=C_MUTED)
         self.status_tree.pack(fill="x")
         mrow = tk.Frame(c2, bg=C_CARD)
         mrow.pack(fill="x", pady=(6, 0))
@@ -4277,9 +4280,13 @@ class KoeSubGUI(tk.Tk):
         self.var_dl_c2 = tk.BooleanVar(value=False)
         self.var_dl_moss = tk.BooleanVar(value=False)
         self.var_dl_ocr = tk.BooleanVar(value=False)
+        self.var_dl_flowocr = tk.BooleanVar(value=False)
         self.chk_dl_runtime = NiceCheck(optbox, text="运行时 ffmpeg + llama.cpp（Windows，约 250MB）", variable=self.var_dl_runtime,
                                              bg=C_CARD, activebackground=C_CARD, selectcolor=C_ACCENT, fg=C_TEXT, font=F(9), anchor="w")
         self.chk_dl_runtime.pack(anchor="w", pady=(3, 1))
+        self.chk_dl_flowocr = NiceCheck(optbox, text="FlowOCR 屏幕字 OCR 运行环境（约 1.9GB，需 Python 3.12 / 3.13）", variable=self.var_dl_flowocr,
+                                             bg=C_CARD, activebackground=C_CARD, selectcolor=C_ACCENT, fg=C_TEXT, font=F(9), anchor="w")
+        self.chk_dl_flowocr.pack(anchor="w", pady=(3, 1))
         NiceCheck(optbox, text="Sakura-Galtransl-7B-v3.7 翻译模型（约 6.3GB）", variable=self.var_dl_sakura,
                        bg=C_CARD, activebackground=C_CARD, selectcolor=C_ACCENT, fg=C_TEXT, font=F(9), anchor="w").pack(anchor="w", pady=(3, 1))
         NiceCheck(optbox, text="C2 Cohere Transcribe 2.0 语音模型（约 4GB）", variable=self.var_dl_c2,
@@ -4399,8 +4406,13 @@ class KoeSubGUI(tk.Tk):
             for iid in self.status_tree.get_children():
                 self.status_tree.delete(iid)
             for row in rows:
-                self.status_tree.insert("", "end", values=("● 就绪" if row["ok"] else "● 缺失", row["tag"], row["name"], str(row["path"])),
-                                        tags=("ok" if row["ok"] else "missing",))
+                if row["ok"]:
+                    state, tag = "● 就绪", "ok"
+                elif row["name"] == "FlowOCR 运行环境":
+                    state, tag = "○ 未装（按需）", "optional"
+                else:
+                    state, tag = "● 缺失", "missing"
+                self.status_tree.insert("", "end", values=(state, row["tag"], row["name"], str(row["path"])), tags=(tag,))
         core = ("Sakura-Galtransl-7B-v3.7", "ffmpeg", "llama-server (Vulkan)")
         st = {r["name"]: r["ok"] for r in rows}
         core_ok = sum(1 for name in core if st.get(name, False))
@@ -4427,10 +4439,15 @@ class KoeSubGUI(tk.Tk):
             if not asr_ok:
                 miss.append("ASR")
             miss += [name for name in ("PP-OCRv6 det", "PP-OCRv6 rec") if not st.get(name, False)]
+            if not st.get("FlowOCR 运行环境", False):
+                miss.append("FlowOCR 运行环境")
             if not tasks:
                 self.var_model_summary.set(f"全部 {total_slots} 项就绪（{mr}）")
             else:
-                self.var_model_summary.set(f"目录 {mr} 中缺失 {len(miss)} 项 · 待下载：{' / '.join(tasks)}")
+                summary = f"目录 {mr} 中缺失 {len(miss)} 项 · 待下载：{' / '.join(tasks)}"
+                if st.get("FlowOCR 运行环境", False):
+                    summary += " · FlowOCR 就绪"
+                self.var_model_summary.set(summary)
         if hasattr(self, "btn_dl_missing"):
             try:
                 tasks_now = missing_download_tasks()
@@ -4461,6 +4478,7 @@ class KoeSubGUI(tk.Tk):
         self.var_dl_c2.set("c2" in tasks)
         self.var_dl_moss.set(False)
         self.var_dl_ocr.set("ocr" in tasks)
+        self.var_dl_flowocr.set("flowocr" in tasks or "ocr" in tasks)
         self._start_download()
 
     def _refresh_dl_defaults(self):
@@ -4470,6 +4488,7 @@ class KoeSubGUI(tk.Tk):
         rows = {r["name"]: r["ok"] for r in model_status()}
         self.var_dl_sakura.set(not rows.get("Sakura-Galtransl-7B-v3.7", False))
         self.var_dl_ocr.set(not (rows.get("PP-OCRv6 det", False) and rows.get("PP-OCRv6 rec", False)))
+        self.var_dl_flowocr.set(not rows.get("FlowOCR 运行环境", False))
         need_asr = not rows.get("MOSS-Transcribe-Diarize-0.9B", False) and not rows.get("C2 Cohere 2.0", False)
         self.var_dl_c2.set(need_asr)
         self.var_dl_moss.set(False)
@@ -4510,6 +4529,8 @@ class KoeSubGUI(tk.Tk):
             tasks.append("moss")
         if self.var_dl_ocr.get():
             tasks.append("ocr")
+        if getattr(self, "var_dl_flowocr", None) is not None and self.var_dl_flowocr.get():
+            tasks.append("flowocr")
         if not tasks:
             messagebox.showinfo("KoeSub", "请至少勾选一项要下载的内容。")
             return
@@ -4691,10 +4712,94 @@ class KoeSubGUI(tk.Tk):
                                 raise RuntimeError("已取消")
                     if not ok:
                         raise RuntimeError(f"PP-OCRv6 {fn} 下载失败：{lerr}")
+            fr_py = effective_flowocr_runtime() / "venv" / ("Scripts" if IS_WIN else "bin") / ("python.exe" if IS_WIN else "python")
+            if "flowocr" in tasks or ("ocr" in tasks and not fr_py.is_file()):
+                log("== 安装 FlowOCR 屏幕字 OCR 运行环境 ==")
+                self._install_flowocr_env(log, prog, stop_ev)
         except Exception as e:
             ok_all = False
             log(f"[失败/取消] {e}")
         self.q.put(("dl_done", (ok_all, tasks)))
+
+    def _find_py312_313(self):
+        """找可用的 Python 3.12 / 3.13（FlowOCR 依赖需要）。"""
+        if sys.version_info[:2] in ((3, 12), (3, 13)):
+            return sys.executable
+        if IS_WIN:
+            for cmd in (["py", "-3.12"], ["py", "-3.13"]):
+                try:
+                    r = subprocess.run(cmd + ["-c", "import sys;print(sys.executable)"], capture_output=True,
+                                       text=True, timeout=15, encoding="utf-8", errors="replace")
+                    if r.returncode == 0 and (r.stdout or "").strip():
+                        return r.stdout.strip().splitlines()[-1].strip()
+                except Exception:
+                    pass
+            import glob as _glob
+            pats = []
+            for root in (os.environ.get("LOCALAPPDATA", ""), os.environ.get("USERPROFILE", ""), "C:\\"):
+                if not root:
+                    continue
+                for ver in ("312", "313"):
+                    pats.append(os.path.join(root, "AppData", "Local", "Programs", "Python", f"Python{ver}", "python.exe"))
+                    pats.append(os.path.join(root, f"Python{ver}", "python.exe"))
+                    pats.append(os.path.join(root, "Program Files", f"Python{ver}", "python.exe"))
+            seen = set()
+            for pat in pats:
+                if pat in seen:
+                    continue
+                seen.add(pat)
+                for hit in _glob.glob(pat):
+                    if Path(hit).is_file():
+                        return hit
+        return None
+
+    def _install_flowocr_env(self, log, prog, stop_ev):
+        """创建 init/flowocr_runtime/venv 并安装 flowocr（阿里云 PyPI 镜像，失败回退官方源）。"""
+        fr = effective_flowocr_runtime()
+        py = fr / "venv" / ("Scripts" if IS_WIN else "bin") / ("python.exe" if IS_WIN else "python")
+        if py.is_file():
+            log(f"[跳过] FlowOCR 运行环境已存在：{py}")
+            return
+        base = self._find_py312_313()
+        if not base:
+            raise RuntimeError("未找到 Python 3.12 / 3.13；请先安装 Python 3.13 后重试（安装时勾选 py launcher）")
+        log(f"[FlowOCR] 基础解释器：{base}")
+
+        def _run(cmd, label):
+            log(f"[FlowOCR] {label}")
+            p = subprocess.Popen(cmd, cwd=str(BASE), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                 text=True, encoding="utf-8", errors="replace", bufsize=1)
+            try:
+                for ln in p.stdout:
+                    if stop_ev.is_set():
+                        p.terminate()
+                        raise RuntimeError("已取消")
+                    ln = (ln or "").rstrip()
+                    if ln:
+                        log(ln)
+                rc = p.wait()
+            finally:
+                try:
+                    if p.poll() is None:
+                        p.terminate()
+                except Exception:
+                    pass
+            if rc != 0:
+                raise RuntimeError(f"{label}失败（退出码 {rc}）")
+
+        fr.mkdir(parents=True, exist_ok=True)
+        _run([base, "-m", "venv", str(fr / "venv")], "创建虚拟环境 init/flowocr_runtime/venv")
+        req = BASE / "requirements-flowocr.txt"
+        base_cmd = [str(py), "-m", "pip", "install", "-r", str(req), "--disable-pip-version-check", "--prefer-binary"]
+        try:
+            _run(base_cmd + ["-i", "https://mirrors.aliyun.com/pypi/simple/", "--trusted-host", "mirrors.aliyun.com"],
+                 "从阿里云镜像安装 flowocr（约 1.9GB）")
+        except Exception as e:
+            if stop_ev.is_set():
+                raise
+            log(f"[重试] 镜像安装失败：{e}，回退 PyPI 官方源")
+            _run(base_cmd, "从 PyPI 官方源安装 flowocr")
+        log("[FlowOCR] 运行环境安装完成")
 
     def _install_runtimes(self, log, prog, stop_ev):
         mr = effective_models_root()
