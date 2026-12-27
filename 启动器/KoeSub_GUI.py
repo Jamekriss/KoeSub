@@ -94,7 +94,7 @@ _DEFAULT_UI_FONT = "Microsoft YaHei UI" if IS_WIN else ("PingFang SC" if IS_MAC 
 UI_FONT = _DEFAULT_UI_FONT
 FONT_DELTA = 0
 MONO_FONT = "Consolas" if IS_WIN else "Monospace"
-VERSION = "v0.6.3"
+VERSION = "v0.6.4"
 GUI_PREFS = {
     "font_family": UI_FONT,
     "font_size": 10,
@@ -2976,14 +2976,41 @@ class KoeSubGUI(tk.Tk):
             pass
         return "break"
 
+    def _zone_nudge(self, zone, d):
+        """在当前区域用 Ctrl+滚轮加码：放大该区域、另两区缩小（0.8x ~ 1.8x 强度）。"""
+        try:
+            cur = float(self._zone_zoom.get(zone, 1.0)) + 0.1 * (1 if d > 0 else -1)
+            self._zone_zoom[zone] = max(0.8, min(1.8, round(cur, 2)))
+            self._apply_zone_focus(zone)
+        except Exception:
+            pass
+
+    def _on_ctrl_wheel_any(self, event):
+        """Ctrl+滚轮：光标停在哪个区域（视频 / 字幕表 / 手动校对）就放大哪个区域，另外两区自动缩小。"""
+        try:
+            if getattr(self, "_current_page", "") != "preview":
+                return None
+            w = getattr(event, "widget", None)
+            if w is None:
+                return None
+            zone = self._zone_of_widget(w)
+            if zone is None:
+                return None
+            if zone == "editor" and w is getattr(self, "tl_canvas", None):
+                return None  # 频谱自己的 Ctrl+滚轮用于缩放时间轴
+            self._zone_nudge(zone, 1 if int(getattr(event, "delta", 0)) > 0 else -1)
+            return "break"
+        except Exception:
+            return None
+
     def _zone_hover_poll(self):
-        """每 240ms 检查一次鼠标悬停区域，命中新区域就切换放大布局。"""
+        """可选：悬停自动放大（默认关闭，避免鼠标路过就乱跳；用户主动用 Ctrl+滚轮放大当前区域）。"""
         try:
             if not self.winfo_exists():
                 return
             page = getattr(self, "_current_page", "")
             if page == "preview":
-                if bool(GUI_PREFS.get("zone_auto_zoom", True)) and getattr(self, "_zone_suspend", 0) <= 0:
+                if bool(GUI_PREFS.get("zone_auto_zoom", False)) and getattr(self, "_zone_suspend", 0) <= 0:
                     st = getattr(self, "_style_win", None)
                     if not (st is not None and getattr(st, "winfo_exists", lambda: False)()):
                         px, py = self.winfo_pointerxy()
@@ -3811,6 +3838,12 @@ class KoeSubGUI(tk.Tk):
             self.txt_edit_text.bind("<Control-MouseWheel>", lambda e: self._on_zone_wheel(e, "editor"), add="+")
         except Exception:
             pass
+        if not getattr(self, "_zone_wheel_all_bound", False):
+            self._zone_wheel_all_bound = True
+            try:
+                self.bind_all("<Control-MouseWheel>", self._on_ctrl_wheel_any, add="+")
+            except Exception:
+                pass
         main.bind("<Configure>", lambda e: self._init_preview_vsash())
         main.bind("<ButtonRelease-1>", self._on_vsash_user, add="+")
         try:
@@ -4216,6 +4249,11 @@ class KoeSubGUI(tk.Tk):
         self._refresh_video_view()
 
     def _on_video_wheel(self, event):
+        try:
+            if int(getattr(event, "state", 0)) & 0x0004:  # Ctrl 按住：当前区域（视频区）放大、另两区缩小
+                self._zone_nudge("video", 1 if event.delta > 0 else -1)
+        except Exception:
+            pass
         self._zoom_video(1 if event.delta > 0 else -1, around=(event.x, event.y))
         return "break"
 
