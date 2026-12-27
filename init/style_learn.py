@@ -64,6 +64,9 @@ def check_reference_source(path: str | os.PathLike, policy: dict | None = None) 
     """校验参考字幕是否来自白名单字幕组；命中禁用词或不在白名单 → 拒绝。
     返回 (allowed, 说明/命中的字幕组)。"""
     pol = policy or load_reference_policy()
+    # 参考来源名单已取消（不再按字幕组区分）：无名单时不做来源过滤
+    if not (pol.get("deny") or pol.get("allow_normal") or pol.get("allow_hentai")):
+        return True, "未设置参考来源名单（不限字幕组）"
     hay = str(path).lower()
     for bad in pol.get("deny", []):
         if bad.lower() in hay:
@@ -282,7 +285,7 @@ def main(argv=None):
     _ok, _src = check_reference_source(a.ref)
     if not _ok:
         print(f"✗ 参考字幕来源未通过校验：{_src}")
-        print("  规则：init/vocab/style/reference_policy.txt（只允许白名单字幕组，禁用荻原/萩原/未知/提取/机翻来源）")
+        print("  规则：默认不限制参考字幕来源（字幕组名单已移除）")
         return 2
     print(f"参考来源校验通过：{_src}（{Path(a.ref).name}）")
 

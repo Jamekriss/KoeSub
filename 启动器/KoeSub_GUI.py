@@ -8862,7 +8862,6 @@ class KoeSubGUI(tk.Tk):
             self._vocab_item("翻译风格与语料", "text", "global_style", "全局翻译风格 global_style.md", S / "global_style.md", "所有片都会追加到翻译提示的全局风格规则。"),
             self._vocab_item("翻译风格与语料", "text", "lyrics_style", "歌词翻译规则 lyrics_style.md", S / "lyrics_style.md", "检测为 OP/ED/插曲歌词时使用的翻译规则。"),
             self._vocab_item("翻译风格与语料", "text", "tone_style", "轻口吻层 tone_style.md", S / "tone_style.md", "可选轻口吻风格层（SUBAUTO_TONE_STYLE=1 时启用）。"),
-            self._vocab_item("翻译风格与语料", "text", "reference_policy", "字幕组白名单 reference_policy.txt", S / "reference_policy.txt", "允许学习 / 禁用的参考字幕组名单。"),
             self._vocab_item("翻译风格与语料", "table", "reference_pairs", "字幕组参考句对（大）", S / "reference_pairs.tsv", "从推荐字幕组沉淀的日→中参考句对，翻译时检索相似句作参考。"),
             # ---- 番剧 / Bangumi 数据库
             self._vocab_item("番剧 / Bangumi 数据库", "table", "anime_titles", "番剧标题库（大）", T / "anime_titles.tsv", "番剧标题 / 别名索引（series_id → 标题 → 别名 → 年份）。"),
