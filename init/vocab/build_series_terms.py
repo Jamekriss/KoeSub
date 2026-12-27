@@ -28,7 +28,10 @@ INIT = HERE.parent
 sys.path.insert(0, str(INIT))
 sys.path.insert(0, str(HERE))
 
-from sources.bangumi import build_bangumi  # noqa: E402
+try:
+    from sources.bangumi import build_bangumi  # noqa: E402
+except Exception:
+    build_bangumi = None
 from sources.wikipedia import build_wikipedia  # noqa: E402
 from sources.moegirl import build_moegirl  # noqa: E402
 
@@ -232,6 +235,8 @@ def build(title: str, *, title_ja: str | None = None, year: int | None = None,
     errors = []
 
     try:
+        if build_bangumi is None:
+            raise RuntimeError("Bangumi 数据源已移除")
         bangumi = build_bangumi(title, year, episodes, title_ja)
         log(f"[源] Bangumi：{bangumi['subject'].get('name_cn') or bangumi['subject'].get('name')} "
             f"({bangumi['subject'].get('id')})，{len(bangumi['characters'])} 个角色")

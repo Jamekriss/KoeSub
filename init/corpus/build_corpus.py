@@ -91,9 +91,8 @@ def classify_group(path: str) -> tuple[str, str]:
     return "unknown", raw
 
 
-_CATEGORY_DIRS = ("【动漫】", "【动漫】", "【动漫】",
-                  "【动漫】", "【动漫】", "【动漫】",
-                  "🖤🖤🖤里番🖤🖤🖤")
+# 分类根目录（如「【…分类】」「🖤…🖤」这类按收藏类别分的顶层目录）只用于跳过，不写入作品键
+_CATEGORY_DIR_RE = re.compile(r"^【.*分类】$|^🖤.*🖤$")
 _AUX_DIR_RE = re.compile(
     r"^(简体|繁体|简中|繁中|简体中文|繁体中文|简|繁|chs|cht|sc|tc|cn|jp|ja|"
     r"外挂|外挂字幕|字幕|fonts?|字体|改字体|.*更改.*字体.*|@my.*|.*字幕组.*|"
@@ -107,30 +106,22 @@ def series_key_of(path: str, root: str) -> str:
     parts = rel.split(os.sep)
     dirs = parts[:-1]
     for i, d in enumerate(dirs):
-        if d in _CATEGORY_DIRS or d.lower() in ("【动漫】", "【动漫】"):
-            cat = d
+        if _CATEGORY_DIR_RE.match(d):
             after = dirs[i + 1:]
             # 跳过 【A】 这样的首字母索引
             if after and re.fullmatch(r"【[A-Za-z0-9#]+】", after[0]):
-                letter = after[0]
-                rest = after[1:]
-                if rest:
-                    title = rest[0]
-                    key = f"{cat}\\{letter}\\{title}"
-                    # 季目录：01.光之美少女 / 第2季 / S02
-                    if len(rest) >= 2 and _SEASON_RE.match(rest[1]):
-                        key += f"\\{rest[1]}"
-                    return key
+                after = after[1:]
             # 合集式目录：去掉尾部 简体/繁体/字幕组/外挂 等辅助目录，保留作品目录
             kept = list(after)
             while kept and _AUX_DIR_RE.match(kept[-1]):
                 kept.pop()
             if kept:
-                # 对 1969-2022合集\2012\... 取最后两级中的作品目录
-                if "合集" in cat or any("合集" in x for x in kept):
-                    return f"{cat}\\" + "\\".join(kept[-2:])
-                return f"{cat}\\" + "\\".join(kept)
-            return cat
+                title = kept[0]
+                # 季目录：01.光之美少女 / 第2季 / S02
+                if len(kept) >= 2 and _SEASON_RE.match(kept[1]):
+                    return f"{title} {kept[1]}"
+                return title
+            return os.path.splitext(parts[-1])[0]
     # 其他目录：LF Final 这类合集按「厂牌\作品名（去集数）」细分，避免整个合集共用作品键
     if dirs and dirs[0].lower() == "lf final":
         base = os.path.splitext(parts[-1])[0]

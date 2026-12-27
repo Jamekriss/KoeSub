@@ -8868,7 +8868,6 @@ class KoeSubGUI(tk.Tk):
             self._vocab_item("番剧 / Bangumi 数据库", "table", "anime_titles", "番剧标题库（大）", T / "anime_titles.tsv", "番剧标题 / 别名索引（series_id → 标题 → 别名 → 年份）。"),
             self._vocab_item("番剧 / Bangumi 数据库", "table", "extra_title_pairs", "补充标题对（大）", T / "extra_title_pairs.tsv", "补充的番剧标题 / 别名对。"),
             self._vocab_item("番剧 / Bangumi 数据库", "table", "series_terms", "角色 / 系列术语库（大）", vr / "characters" / "series_terms.tsv", "各番角色名与专有名词（series_id → 日文 / 中文 → 类型）。"),
-            self._vocab_item("番剧 / Bangumi 数据库", "text", "bangumi_py", "Bangumi 数据源 bangumi.py", vr / "sources" / "bangumi.py", "接入 Bangumi / 萌娘百科 / 维基 的数据源脚本（只读）。"),
         ]
         cdir = self._vocab_custom_dir()
         try:
@@ -9231,10 +9230,80 @@ class KoeSubGUI(tk.Tk):
         box.columnconfigure(0, weight=1)
         tv.bind("<Double-Button-1>", lambda e: self._vocab_edit_row())
         tv.bind("<Delete>", lambda e: self._vocab_del_row())
+        tv.bind("<Configure>", lambda e: self._vocab_schedule_autofit(), add="+")
         self.vocab_tree = tv
         self._vocab_tree_cols = cols
         self.vocab_table_wrap.pack(fill="both", expand=True)
         self._vocab_render()
+
+    def _vocab_schedule_autofit(self):
+        """表格/窗口尺寸变化后稍等布局稳定再自动适配列宽（防抖，不卡顿）。"""
+        try:
+            job = getattr(self, "_vocab_fit_job", None)
+            if job is not None:
+                try:
+                    self.after_cancel(job)
+                except Exception:
+                    pass
+            self._vocab_fit_job = self.after(120, self._vocab_autofit_columns)
+        except Exception:
+            self._vocab_fit_job = None
+
+    def _vocab_autofit_columns(self):
+        """表格预览列宽自适应：按表头 + 当前显示行内容测宽，再整体缩放填满表格可视宽度，
+        不用每次手动拖列宽，也不出现横向滚动条。"""
+        self._vocab_fit_job = None
+        tv = getattr(self, "vocab_tree", None)
+        cols = getattr(self, "_vocab_tree_cols", None)
+        heads = getattr(self, "_vocab_headers", None) or []
+        if tv is None or not cols or not tv.winfo_exists():
+            return
+        try:
+            vis_w = tv.winfo_width()
+            if vis_w < 120:
+                return
+            try:
+                fnt = tkfont.Font(font=F(9))
+            except Exception:
+                fnt = tkfont.nametofont("TkDefaultFont")
+            iids = tv.get_children()
+            sample = iids[:300]
+            base = []
+            for ci, c in enumerate(cols):
+                h = str(heads[ci]) if ci < len(heads) else ""
+                try:
+                    w = fnt.measure(h) + 28
+                except Exception:
+                    w = 90
+                for iid in sample:
+                    try:
+                        vals = tv.item(iid, "values")
+                        txt = str(vals[ci]) if ci < len(vals) else ""
+                    except Exception:
+                        txt = ""
+                    if txt:
+                        try:
+                            w = max(w, fnt.measure(txt) + 20)
+                        except Exception:
+                            pass
+                base.append(min(520, max(64, w)))
+            tot = sum(base) or 1
+            avail = max(160, vis_w - 3)
+            scale = avail / float(tot)
+            # 内容很窄时允许适度拉伸铺满；内容很宽时按比例压缩到可视宽度，不出横向滚动条
+            scale = max(0.35, min(2.2, scale))
+            final = [max(56, int(round(b * scale))) for b in base]
+            diff = avail - sum(final)
+            if diff:
+                k = max(range(len(final)), key=lambda j: final[j])
+                final[k] = max(56, final[k] + diff)
+            for c, w in zip(cols, final):
+                try:
+                    tv.column(c, width=w, minwidth=48, stretch=True)
+                except Exception:
+                    pass
+        except Exception:
+            pass
 
     def _vocab_cell(self, row, k) -> str:
         try:
@@ -9287,6 +9356,7 @@ class KoeSubGUI(tk.Tk):
             if getattr(self, "_vocab_dirty", False):
                 msg += "   ● 有未保存修改"
             self.vocab_status_var.set(msg)
+            self._vocab_schedule_autofit()
             return
         view = []
         for i, row in enumerate(self._vocab_all):
@@ -9319,6 +9389,7 @@ class KoeSubGUI(tk.Tk):
         if getattr(self, "_vocab_dirty", False):
             msg += "   ● 有未保存修改"
         self.vocab_status_var.set(msg)
+        self._vocab_schedule_autofit()
 
     def _vocab_set_dirty(self, flag: bool):
         self._vocab_dirty = bool(flag)

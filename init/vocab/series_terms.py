@@ -516,8 +516,8 @@ def _find_entry(src: str, explicit: str | None = None):
         pname = p.parent.name or ""
         # 盘符根目录或非常通用的下载根目录不做系列名，避免把不相关的视频混进一个词表
         if pname and len(pname.strip()) >= 2 and pname.strip().lower() not in (
-                "downloads", "download", "video", "videos", "anime", "动漫", "动漫",
-                "动漫", "新番", "动画", "电影", "电视剧"):
+                "downloads", "download", "video", "videos", "anime", "动漫",
+                "新番", "动画", "电影", "电视剧"):
             nm = _safe(pname)
             synthetic = {"id": nm, "canonical": nm, "year": "", "aliases": [], "_folder_fallback": True}
             return synthetic, [synthetic], "folder-fallback"

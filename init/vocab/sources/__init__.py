@@ -6,8 +6,7 @@
 - 所有请求带缓存，首次慢，后续离线可用；
 - 单个源失败不影响主流程，最后由 series_terms 决定是否使用。
 """
-from .bangumi import build_bangumi
 from .wikipedia import build_wikipedia
 from .moegirl import build_moegirl
 
-__all__ = ["build_bangumi", "build_wikipedia", "build_moegirl"]
+__all__ = ["build_wikipedia", "build_moegirl"]
