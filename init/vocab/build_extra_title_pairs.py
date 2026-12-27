@@ -76,30 +76,9 @@ def lang_of(s: str) -> str:
 
 
 def _punct_variants(s: str) -> list[str]:
-    out = [s]
-    if PUNCT_END_RE.search(s):
-        base = PUNCT_END_RE.sub("", s).rstrip()
-        for p in ("", ".", "!", "！", "。", "?", "？"):
-            v = base + p
-            if v and v not in out:
-                out.append(v)
-    # 连字符/中点/间隔号只差一个符号的写法也一起收
-    if " - " in s:
-        out.append(s.replace(" - ", " "))
-        out.append(s.replace(" - ", "－"))
-    if "・" in s:
-        out.append(s.replace("・", " "))
-        out.append(s.replace("・", ""))
-    if "～" in s or "~" in s:
-        out.append(s.replace("～", "~").replace("~", "～"))
-    # 去重保序
-    seen, res = set(), []
-    for v in out:
-        c = clean_text(v)
-        if c and c not in seen:
-            seen.add(c)
-            res.append(c)
-    return res
+    """只保留清洗后的原写法：不再批量合成「. / ! / 。 / ?」等纯标点变体（对搜索无帮助，且会制造噪音行）。"""
+    c = clean_text(s)
+    return [c] if c else []
 
 
 def _strip_trailing_tags(s: str) -> str:
@@ -179,7 +158,7 @@ def parse_line(line: str) -> list[str]:
     if not raw:
         return []
     # 普通动漫行（带年/集）交给主索引，仅当整行含 >=2 个有译名分隔段时也收
-    parts = SPACED_SLASH_RE.split(raw)
+    parts = re.split(r"\s+/\s+|/(?=\s*\[)", raw)
     if len(parts) < 2:
         if "／" in raw and re.search(r"[\u3040-\u30ff]", raw):
             parts = re.split(r"\s*／\s*", raw)
