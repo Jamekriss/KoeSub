@@ -241,7 +241,7 @@ def load_gui_prefs() -> None:
     FONT_DELTA = size - 10
     lay = g.get("layout") if isinstance(g.get("layout"), dict) else {}
     try:
-        split = min(900, max(360, int(lay.get("preview_split") or 480)))
+        split = min(1400, max(320, int(lay.get("preview_split") or 480)))
     except Exception:
         split = 480
     GUI_PREFS = {
@@ -445,9 +445,9 @@ def parse_srt_text(s: str) -> list[tuple[str, str, str]]:
         m = re.match(r"\s*(\S+)\s*-->\s*(\S+)", lines[ti])
         if not m:
             continue
-        text = " ".join(lines[ti + 1:]).strip()
-        text = re.sub(r"<[^>]+>", "", text).replace("\\N", " ")
-        cues.append((_srt_time(m.group(1)), _srt_time(m.group(2)), text))
+        text = "\n".join(x.strip() for x in lines[ti + 1:] if x.strip()).strip()
+        text = re.sub(r"<[^>]+>", "", text).replace("\\N", "\n").replace("\\n", "\n")
+        cues.append((_srt_time(m.group(1)), _srt_time(m.group(2)), text, None))
     return cues
 
 
@@ -458,16 +458,53 @@ def _ass_time(t: str) -> str:
     return t.strip()
 
 
-def parse_ass_text(s: str) -> list[tuple[str, str, str]]:
-    cues = []
+def parse_ass_text(s: str) -> list[tuple[str, str, str, object]]:
+    """解析 ASS Dialogue，保留双语双行（JA + 中文合并为一条）与 \\pos(x,y) 坐标。"""
+    raw = []
     for line in s.splitlines():
         if not line.startswith("Dialogue:"):
             continue
         parts = line.split(",", 9)
         if len(parts) < 10:
             continue
-        text = re.sub(r"\{[^}]*\}", "", parts[9]).replace("\\N", " ").replace("\\n", " ").replace("\\h", " ").strip()
-        cues.append((_ass_time(parts[1]), _ass_time(parts[2]), text))
+        raw_text = parts[9]
+        pm = re.search(r"\\pos\(\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*\)", raw_text)
+        pos = (int(round(float(pm.group(1)))), int(round(float(pm.group(2))))) if pm else None
+        text = re.sub(r"\{[^}]*\}", "", raw_text)
+        text = text.replace("\\N", "\n").replace("\\n", "\n").replace("\\h", " ").strip()
+        style = parts[3].strip()
+        raw.append((_ass_time(parts[1]), _ass_time(parts[2]), text, pos, style))
+    cues = []
+    groups = {}
+    order = []
+    for st, en, text, pos, style in raw:
+        if not text:
+            continue
+        key = (st, en)
+        if key not in groups:
+            groups[key] = {"lines": [], "pos": pos}
+            order.append(key)
+        groups[key]["lines"].append((style, text))
+        if pos is not None and groups[key]["pos"] is None:
+            groups[key]["pos"] = pos
+    for key in order:
+        g = groups[key]
+        lines = g["lines"]
+        if len(lines) > 1:
+            ja, zh = [], []
+            for style, text in lines:
+                st_l = style.lower()
+                if st_l in ("ja", "jp") or "ja" in st_l or _KANA_RE.search(text):
+                    ja.append(text)
+                else:
+                    zh.append(text)
+            if not ja and not zh:
+                txt = "\n".join(t for _s, t in lines)
+            else:
+                txt = "\n".join(ja + zh)
+        else:
+            txt = lines[0][1]
+        cues.append((key[0], key[1], txt, g["pos"]))
     return cues
 
 
@@ -482,6 +519,21 @@ def parse_subtitle_file(path: Path) -> list[tuple[str, str, str]]:
     if ext == ".srt":
         return parse_srt_text(s)
     return []
+
+
+def pick_preferred_subtitle(cands):
+    """优先双语字幕（非繁中）> SRT > ASS；同优先级取最新修改。"""
+    def _key(p):
+        try:
+            nm = p.name.lower()
+            is_bi = 1 if ("bilingual" in nm or "双语" in nm) else 0
+            is_tw = 1 if ("繁" in p.name or ".zh-hant" in nm or "cht" in nm) else 0
+            ext_rank = 2 if p.suffix.lower() == ".srt" else 1
+            mt = p.stat().st_mtime
+        except Exception:
+            is_bi, is_tw, ext_rank, mt = 0, 0, 0, 0
+        return (is_bi, 1 - is_tw, ext_rank, mt)
+    return max(cands, key=_key)
 
 
 def parse_clock(text: str):
@@ -534,7 +586,8 @@ def _cue_times(st: str, en: str, fallback: float = 0.0):
 
 def cues_to_srt(cues) -> str:
     blocks = []
-    for i, (st, en, tx) in enumerate(cues, 1):
+    for i, c in enumerate(cues, 1):
+        st, en, tx = c[0], c[1], c[2]
         a, b = _cue_times(st, en, fallback=float(i - 1))
         text = str(tx).replace("\r\n", "\n").replace("\r", "\n").strip()
         blocks.append(f"{i}\n{sec_to_srt(a)} --> {sec_to_srt(b)}\n{text}\n")
@@ -557,10 +610,19 @@ Style: Default,Microsoft YaHei,58,&H00FFFFFF,&H000000FF,&H00000000,&H64000000,0,
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 """
     lines = [header.rstrip("\n")]
-    for i, (st, en, tx) in enumerate(cues, 1):
+    for i, c in enumerate(cues, 1):
+        st, en, tx = c[0], c[1], c[2]
+        pos = c[3] if len(c) > 3 else None
         a, b = _cue_times(st, en, fallback=float(i - 1))
         text = str(tx).replace("\r\n", "\n").replace("\r", "\n").strip().replace("\n", r"\N")
-        lines.append(f"Dialogue: 0,{sec_to_ass(a)},{sec_to_ass(b)},Default,,0,0,0,,{text}")
+        override = ""
+        if pos:
+            try:
+                px, py = int(round(float(pos[0]))), int(round(float(pos[1])))
+                override = r"{\an5\pos(%d,%d)}" % (max(0, min(1920, px)), max(0, min(1080, py)))
+            except Exception:
+                override = ""
+        lines.append(f"Dialogue: 0,{sec_to_ass(a)},{sec_to_ass(b)},Default,,0,0,0,,{override}{text}")
     return "\n".join(lines) + "\n"
 
 
@@ -645,7 +707,9 @@ def build_export_cues(cues, kind: str):
     conv_s = _opencc_conv("t2s") if kind == "s" else None
     conv_t = _opencc_conv("s2tw", "s2t", "t2tw") if kind == "t" else None
     out = []
-    for st, en, tx in cues:
+    for c in cues:
+        st, en, tx = c[0], c[1], c[2]
+        pos = c[3] if len(c) > 3 else None
         ja, zh = split_cue_languages(tx)
         if kind == "bi":
             new = "\n".join(x for x in (ja, zh) if x) if (ja and zh) else (ja or zh or str(tx).strip())
@@ -659,7 +723,7 @@ def build_export_cues(cues, kind: str):
             new = ja or str(tx).strip()
         else:
             new = str(tx)
-        out.append([st, en, new])
+        out.append([st, en, new, pos])
     return out
 
 
@@ -2360,18 +2424,50 @@ class KoeSubGUI(tk.Tk):
 
     def _set_preview_split(self, x: int):
         try:
-            x = max(360, min(900, int(x)))
-            if hasattr(self, "_preview_body") and self._preview_body.winfo_manager():
+            x = max(320, min(1400, int(x)))
+            if hasattr(self, "_preview_body") and self._preview_body.winfo_exists():
                 self._preview_body.update_idletasks()
+                try:
+                    # 允许视频侧放大到占主体 72%（给右侧校对区留约 360 物理 px）
+                    body_logical = self._preview_body.winfo_width() / max(0.5, UI_SCALE)
+                    max_x = max(360, int(body_logical) - 260)
+                    x = max(320, min(max_x, int(x)))
+                except Exception:
+                    pass
                 self._preview_body.sash_place(0, S(x), 0)
-                GUI_PREFS["preview_split"] = x
+                GUI_PREFS["preview_split"] = int(x)
+        except Exception:
+            pass
+
+    def _toggle_video_big(self):
+        """放大视频区（右侧表格/校对缩小），再次点击还原。"""
+        try:
+            if not hasattr(self, "_preview_body") or not self._preview_body.winfo_exists():
+                return
+            self._preview_body.update_idletasks()
+            body_logical = self._preview_body.winfo_width() / max(0.5, UI_SCALE)
+            cur = int(round(self._preview_body.sash_coord(0)[0] / max(0.5, UI_SCALE)))
+            big = max(620, int(body_logical * 0.70))
+            if cur >= big - 30:
+                restore = self._split_before_big or 480
+                self._set_preview_split(restore)
+                self._split_before_big = None
+                if hasattr(self, "btn_video_big"):
+                    self.btn_video_big.config(text="放大视频")
+            else:
+                self._split_before_big = cur
+                self._set_preview_split(big)
+                if hasattr(self, "btn_video_big"):
+                    self.btn_video_big.config(text="还原视频")
+            self.after(80, self._save_layout_prefs)
         except Exception:
             pass
 
     def _on_preview_sash(self, event=None):
         try:
             x = int(round(int(self._preview_body.sash_coord(0)[0]) / max(0.5, UI_SCALE)))
-            if 340 <= x <= 920:
+            body_logical = self._preview_body.winfo_width() / max(0.5, UI_SCALE)
+            if 300 <= x <= max(940, int(body_logical * 0.85)):
                 GUI_PREFS["preview_split"] = x
                 if self._sash_save_after:
                     try:
@@ -2832,7 +2928,11 @@ class KoeSubGUI(tk.Tk):
         _split = int(GUI_PREFS.get("preview_split", 480))
 
         # ---------------- 左：视频预览 + 时间轴 ----------------
-        left = tk.Frame(body, bg=C_CARD, width=480, highlightbackground=C_BORDER, highlightthickness=1)
+        left = tk.Frame(body, bg=C_CARD, width=480, height=1, highlightbackground=C_BORDER, highlightthickness=1)
+        try:
+            left.pack_propagate(False)  # 由分栏决定宽度，避免内容请求宽度锁死视频区
+        except Exception:
+            pass
         lw = tk.Frame(left, bg=C_CARD)
         lw.pack(fill="both", expand=True, padx=10, pady=8)
 
@@ -2841,8 +2941,11 @@ class KoeSubGUI(tk.Tk):
         tk.Label(head, text="视频预览", bg=C_CARD, fg=C_TEXT, font=F(10, True)).pack(side="left")
         self.var_video_name = tk.StringVar(value="")
         tk.Label(head, textvariable=self.var_video_name, bg=C_CARD, fg=C_MUTED, font=F(8)).pack(side="left", padx=(8, 0))
+        self.btn_video_big = tk.Button(head, text="放大视频", command=self._toggle_video_big, bg=C_SOFT, fg=C_TEXT,
+                                       activebackground=C_BORDER, relief="flat", bd=0, padx=8, pady=3, font=F(8), cursor="hand2")
+        self.btn_video_big.pack(side="right", padx=(0, 6))
         tk.Button(head, text="选择视频…", command=self._pick_preview_video, bg=C_SOFT, fg=C_TEXT,
-                  activebackground=C_BORDER, relief="flat", bd=0, padx=8, pady=3, font=F(8), cursor="hand2").pack(side="right")
+                  activebackground=C_BORDER, relief="flat", bd=0, padx=8, pady=3, font=F(8), cursor="hand2").pack(side="right", padx=(0, 6))
 
         holder = tk.Frame(lw, bg="#000000", height=252)
         holder.pack(fill="x")
@@ -2857,6 +2960,7 @@ class KoeSubGUI(tk.Tk):
         self.video_canvas.bind("<ButtonPress-1>", self._on_video_press)
         self.video_canvas.bind("<B1-Motion>", self._on_video_drag)
         self.video_canvas.bind("<ButtonRelease-1>", self._on_video_release)
+        self.video_canvas.bind("<Motion>", self._on_video_motion)
         self.video_canvas.bind("<MouseWheel>", self._on_video_wheel)
         self.video_canvas.bind("<Double-Button-1>", lambda e: self._reset_video_view())
         self.video_canvas.bind("<Configure>", lambda e: self._refresh_video_view(False))
@@ -2865,7 +2969,12 @@ class KoeSubGUI(tk.Tk):
         self.lbl_overlay = tk.Label(lw, textvariable=self.var_sub_overlay, bg=C_SUB_BG, fg=C_SUB_FG,
                                     font=(UI_FONT, max(10, 11 + FONT_DELTA), "bold"), height=2,
                                     wraplength=448, justify="center", anchor="center")
-        self.lbl_overlay.pack(fill="x", pady=(5, 4))
+        # 字幕改为在视频画布内绘制，可拖动定位并导出 ASS \pos（此 Label 保留变量但不再占位）
+        self._sub_drag = None
+        self._sub_bbox = None
+        self._sub_center_canvas = None
+        self._overlay_cue_idx = None
+        self._split_before_big = None
 
         ctrl = tk.Frame(lw, bg=C_CARD)
         ctrl.pack(fill="x", pady=(0, 4))
@@ -2922,9 +3031,13 @@ class KoeSubGUI(tk.Tk):
         keys.grid_columnconfigure(3, weight=1)
 
         # ---------------- 右：手动校对 + 字幕表 + 导出 ----------------
-        right = tk.Frame(body, bg=C_BG)
-        body.add(left, minsize=360, width=_split, stretch="never")
-        body.add(right, minsize=380, stretch="always")
+        right = tk.Frame(body, bg=C_BG, width=1, height=1)
+        try:
+            right.pack_propagate(False)  # 允许视频放大时右侧面板跟随缩小
+        except Exception:
+            pass
+        body.add(left, minsize=320, width=_split, stretch="never")
+        body.add(right, minsize=260, stretch="always")
 
         ed = tk.Frame(right, bg=C_CARD, highlightbackground=C_BORDER, highlightthickness=1)
         ed.pack(fill="x")
@@ -3045,8 +3158,8 @@ class KoeSubGUI(tk.Tk):
         return f"{h}:{m:02d}:{s:05.2f}" if h else f"{m:02d}:{s:05.2f}"
 
     def _cue_span(self, idx: int):
-        st, en, _tx = self.preview_cues[idx]
-        return _cue_times(st, en, fallback=0.0)
+        c = self.preview_cues[idx]
+        return _cue_times(c[0], c[1], fallback=0.0)
 
     def _fallback_duration(self) -> float:
         mx = 0.0
@@ -3080,12 +3193,12 @@ class KoeSubGUI(tk.Tk):
                 if q.exists():
                     cands.append(q)
         if cands:
-            cands.sort(key=lambda q: q.stat().st_mtime, reverse=True)
-            self.last_subtitle = cands[0]
-            self.last_output_dir = cands[0].parent
+            chosen = pick_preferred_subtitle(cands)
+            self.last_subtitle = chosen
+            self.last_output_dir = chosen.parent
             self._preview_loaded_path = None
             self._load_preview(auto=True)
-            self.var_status.set(f"已加载视频与字幕：{cands[0].name}")
+            self.var_status.set(f"已加载视频与字幕：{chosen.name}")
             self.show_page("preview")
             if self.preview_cues:
                 self._select_idx(0, seek=True)
@@ -3365,6 +3478,8 @@ class KoeSubGUI(tk.Tk):
             self._video_pan_y = max(-my, min(my, self._video_pan_y))
             self.video_canvas.coords(self._video_photo_item, cw / 2.0 + self._video_pan_x, ch / 2.0 + self._video_pan_y)
             self.var_video_zoom.set(f"{int(round(self._video_zoom * 100))}%")
+            if hasattr(self, "_draw_sub_overlay"):
+                self._draw_sub_overlay()
         except Exception:
             pass
 
@@ -3421,10 +3536,42 @@ class KoeSubGUI(tk.Tk):
         return "break"
 
     def _on_video_press(self, event):
+        bb = getattr(self, "_sub_bbox", None)
+        if bb and self._overlay_cue_idx is not None and bb[0] <= event.x <= bb[2] and bb[1] <= event.y <= bb[3]:
+            cc = getattr(self, "_sub_center_canvas", None) or ((bb[0] + bb[2]) / 2.0, (bb[1] + bb[3]) / 2.0)
+            self._sub_drag = {
+                "idx": self._overlay_cue_idx,
+                "offx": event.x - cc[0],
+                "offy": event.y - cc[1],
+                "moved": False,
+            }
+            self._video_drag = None
+            self._video_moved = False
+            return
+        self._sub_drag = None
         self._video_drag = (event.x, event.y, self._video_pan_x, self._video_pan_y)
         self._video_moved = False
 
     def _on_video_drag(self, event):
+        sd = getattr(self, "_sub_drag", None)
+        if sd:
+            idx = sd["idx"]
+            if idx is None or idx >= len(self.preview_cues):
+                return
+            self._sub_drag_moved = True
+            if not sd["moved"]:
+                sd["moved"] = True
+                try:
+                    self._push_undo()
+                except Exception:
+                    pass
+            px, py = self._canvas_to_play(event.x - sd["offx"], event.y - sd["offy"])
+            cue = self.preview_cues[idx]
+            while len(cue) < 4:
+                cue.append(None)
+            cue[3] = (px, py)
+            self._draw_sub_overlay()
+            return
         if not self._video_drag or self._video_zoom <= 1.001:
             return
         x0, y0, px, py = self._video_drag
@@ -3436,7 +3583,30 @@ class KoeSubGUI(tk.Tk):
         if self._video_photo is not None and self._video_item_size[0] > 0:
             self._place_video_photo(self._video_photo, *self._video_item_size)
 
+    def _on_video_motion(self, event):
+        bb = getattr(self, "_sub_bbox", None)
+        try:
+            if bb and bb[0] <= event.x <= bb[2] and bb[1] <= event.y <= bb[3]:
+                self.video_canvas.config(cursor="fleur")
+            elif self._video_zoom > 1.001:
+                self.video_canvas.config(cursor="fleur")
+            else:
+                self.video_canvas.config(cursor="hand2")
+        except Exception:
+            pass
+
     def _on_video_release(self, event):
+        sd = getattr(self, "_sub_drag", None)
+        if sd:
+            self._sub_drag = None
+            if sd["moved"]:
+                pos = self.preview_cues[sd["idx"]][3] if sd["idx"] < len(self.preview_cues) else None
+                if pos:
+                    self.var_status.set(f"字幕位置已记录 ({pos[0]}, {pos[1]})：导出 ASS 时写入 \\pos，SRT 不保存位置")
+                return
+            # 点到字幕但没拖动：保持播放/暂停切换
+            self._toggle_play()
+            return
         if not self._video_moved:
             self._toggle_play()
         self._video_drag = None
@@ -3500,13 +3670,117 @@ class KoeSubGUI(tk.Tk):
         if not hasattr(self, "var_sub_overlay"):
             return
         t = self._preview_time
+        idx = None
         txt = ""
-        for st, en, tx in self.preview_cues:
-            a, b = _cue_times(st, en, fallback=0.0)
+        for i, c in enumerate(self.preview_cues):
+            a, b = _cue_times(c[0], c[1], fallback=0.0)
             if a <= t <= b:
-                txt = str(tx)
+                idx = i
+                txt = str(c[2]).strip()
                 break
+        self._overlay_cue_idx = idx
         self.var_sub_overlay.set(txt if txt else " ")
+        self._draw_sub_overlay()
+
+    def _canvas_video_rect(self):
+        cw, ch = self._video_view_size()
+        tw, th = getattr(self, "_video_item_size", (0, 0)) or (0, 0)
+        if tw <= 2 or th <= 2:
+            return 0.0, 0.0, 0.0, 0.0
+        cx = cw / 2.0 + self._video_pan_x
+        cy = ch / 2.0 + self._video_pan_y
+        return cx - tw / 2.0, cy - th / 2.0, float(tw), float(th)
+
+    def _canvas_to_play(self, cx, cy):
+        rx, ry, rw, rh = self._canvas_video_rect()
+        if rw <= 2 or rh <= 2:
+            return 960, 960
+        px = max(0.0, min(1920.0, (cx - rx) / rw * 1920.0))
+        py = max(0.0, min(1080.0, (cy - ry) / rh * 1080.0))
+        return int(round(px)), int(round(py))
+
+    def _draw_sub_overlay(self):
+        c = getattr(self, "video_canvas", None)
+        if c is None:
+            return
+        try:
+            if not c.winfo_exists():
+                return
+            c.delete("subov")
+        except Exception:
+            return
+        self._sub_bbox = None
+        self._sub_center_canvas = None
+        idx = getattr(self, "_overlay_cue_idx", None)
+        if idx is None or idx >= len(self.preview_cues) or getattr(self, "_video_photo", None) is None:
+            return
+        cue = self.preview_cues[idx]
+        txt = str(cue[2]).strip()
+        if not txt:
+            return
+        rx, ry, rw, rh = self._canvas_video_rect()
+        if rw <= 10 or rh <= 10:
+            return
+        ja, zh = split_cue_languages(txt)
+        lines = []
+        if ja and zh and ja != zh:
+            lines.append((ja, False))
+            lines.append((zh, True))
+        elif zh:
+            lines.append((zh, True))
+        elif ja:
+            lines.append((ja, True))
+        else:
+            for ln in txt.split("\n"):
+                ln = ln.strip()
+                if ln:
+                    lines.append((ln, True))
+        if not lines:
+            return
+        pos = cue[3] if len(cue) > 3 else None
+        if pos and pos[0] is not None and pos[1] is not None:
+            px, py = float(pos[0]), float(pos[1])
+        else:
+            px, py = 960.0, (956.0 if len(lines) > 1 else 1008.0)
+        cx = rx + px / 1920.0 * rw
+        cy = ry + py / 1080.0 * rh
+        wrap = max(120, int(rw * 0.90))
+        items = []
+        for text, big in lines:
+            fnt = F(15 if big else 11, big)
+            sh = c.create_text(cx, cy, text=text, font=fnt, fill="#050505", anchor="center",
+                               width=wrap, justify="center", tags=("subov", "subov_shadow"))
+            tx = c.create_text(cx, cy, text=text, font=fnt, fill="#FFFFFF", anchor="center",
+                               width=wrap, justify="center", tags=("subov", "subov_text"))
+            items.append((sh, tx))
+        gap = max(2, S(4))
+        heights = []
+        for _sh, tx in items:
+            bb = c.bbox(tx)
+            heights.append((bb[3] - bb[1]) if bb else 24)
+        total = sum(heights) + gap * (len(items) - 1)
+        y0 = cy - total / 2.0
+        bbox = [1e9, 1e9, -1e9, -1e9]
+        for (sh, tx), hh in zip(items, heights):
+            target_cy = y0 + hh / 2.0
+            dy = target_cy - cy
+            c.move(tx, 0, dy)
+            c.move(sh, 0, dy)
+            c.move(sh, 2, 2)
+            bb = c.bbox(tx)
+            if bb:
+                bbox[0] = min(bbox[0], bb[0])
+                bbox[1] = min(bbox[1], bb[1])
+                bbox[2] = max(bbox[2], bb[2])
+                bbox[3] = max(bbox[3], bb[3])
+            y0 += hh + gap
+        # 保证所有文字在阴影之上
+        for sh, tx in items:
+            c.tag_raise(sh)
+            c.tag_raise(tx)
+        if bbox[0] < 1e8:
+            self._sub_bbox = (bbox[0] - 10, bbox[1] - 8, bbox[2] + 10, bbox[3] + 8)
+            self._sub_center_canvas = (cx, cy)
 
     def _draw_timeline(self):
         if not hasattr(self, "tl_canvas"):
@@ -3566,8 +3840,8 @@ class KoeSubGUI(tk.Tk):
         # 字幕轨道
         c.create_rectangle(pad, band_y1, w - pad, band_y2, fill=C_SOFT, outline="")
         if dur > 0:
-            for idx, (st, en, _tx) in enumerate(self.preview_cues):
-                a, b = _cue_times(st, en, fallback=0.0)
+            for idx, cue in enumerate(self.preview_cues):
+                a, b = _cue_times(cue[0], cue[1], fallback=0.0)
                 a = max(0.0, min(dur, a))
                 b = max(a, min(dur, b))
                 x1 = pad + a / dur * span
@@ -3811,7 +4085,8 @@ class KoeSubGUI(tk.Tk):
             self._tree_map = {}
             q = self.var_search.get().strip().lower()
             shown = 0
-            for i, (st, en, tx) in enumerate(self.preview_cues):
+            for i, c in enumerate(self.preview_cues):
+                st, en, tx = c[0], c[1], c[2]
                 if q and q not in str(tx).lower() and q not in str(st).lower() and q not in str(en).lower():
                     continue
                 iid = f"cue{i}"
@@ -3844,7 +4119,7 @@ class KoeSubGUI(tk.Tk):
         if not auto and self._preview_loaded_path == sub and self.preview_cues:
             return
         raw = parse_subtitle_file(sub)
-        self.preview_cues = [[a, b, c] for a, b, c in raw]
+        self.preview_cues = [list(c[:3]) + [c[3] if len(c) > 3 else None] for c in raw]
         self._undo_stack.clear()
         self._redo_stack.clear()
         self._dirty = False
@@ -3864,7 +4139,7 @@ class KoeSubGUI(tk.Tk):
     def _load_cue_into_editor(self, idx: int):
         if idx < 0 or idx >= len(self.preview_cues) or not hasattr(self, "var_edit_start"):
             return
-        st, en, tx = self.preview_cues[idx]
+        st, en, tx = self.preview_cues[idx][:3]
         self.var_edit_start.set(st)
         self.var_edit_end.set(en)
         self.var_edit_idx.set(f"第 {idx + 1} / {len(self.preview_cues)} 条")
@@ -4007,7 +4282,7 @@ class KoeSubGUI(tk.Tk):
         idx = self._preview_selected
         if idx is None or idx < 0 or idx >= len(self.preview_cues) or not hasattr(self, "txt_edit_text"):
             return False
-        st, en, tx = self.preview_cues[idx]
+        st, en, tx = self.preview_cues[idx][:3]
         cur_st = self.var_edit_start.get().strip()
         cur_en = self.var_edit_end.get().strip()
         cur_tx = self.txt_edit_text.get("1.0", "end-1c").strip()
@@ -4056,8 +4331,10 @@ class KoeSubGUI(tk.Tk):
                 return False
             if not messagebox.askyesno("KoeSub", "字幕文本为空，仍然保存这一句吗？"):
                 return False
-        new_cue = [sec_to_srt(a), sec_to_srt(b), text]
-        if self.preview_cues[idx] == new_cue:
+        old_cue = self.preview_cues[idx]
+        old_pos = old_cue[3] if len(old_cue) > 3 else None
+        new_cue = [sec_to_srt(a), sec_to_srt(b), text, old_pos]
+        if old_cue == new_cue:
             if not auto:
                 self.var_status.set("内容没有变化")
             return False
@@ -4098,7 +4375,7 @@ class KoeSubGUI(tk.Tk):
             pos = len(self.preview_cues)
             new_start = self._preview_time if self.preview_video else self._fallback_duration()
         self._push_undo()
-        self.preview_cues.insert(pos, [sec_to_srt(new_start), sec_to_srt(new_start + 2.0), "新字幕"])
+        self.preview_cues.insert(pos, [sec_to_srt(new_start), sec_to_srt(new_start + 2.0), "新字幕", None])
         self._preview_selected = pos
         self._render_preview()
         self._select_idx(pos, seek=True)
@@ -4289,9 +4566,9 @@ class KoeSubGUI(tk.Tk):
                 cands = same
         cands = [p for p in set(cands) if p.is_file()]
         if cands:
-            cands.sort(key=lambda p: p.stat().st_mtime, reverse=True)
-            self.last_subtitle = cands[0]
-            self.last_output_dir = cands[0].parent
+            chosen = pick_preferred_subtitle(cands)
+            self.last_subtitle = chosen
+            self.last_output_dir = chosen.parent
         else:
             self.last_subtitle = None
             self.last_output_dir = folder
@@ -5590,7 +5867,7 @@ class KoeSubGUI(tk.Tk):
             if key in self._live_seen:
                 return
             self._live_seen.add(key)
-            self._live_cues.append([key[0], key[1], text])
+            self._live_cues.append([key[0], key[1], text, None])
             self._apply_live_cues(self._live_cues)
         except Exception:
             pass
@@ -5620,14 +5897,13 @@ class KoeSubGUI(tk.Tk):
                     except Exception:
                         pass
                 if good:
-                    good.sort(key=lambda q: q.stat().st_mtime, reverse=True)
-                    q = good[0]
+                    q = pick_preferred_subtitle(good)
                     try:
                         parsed = parse_subtitle_file(q)
                     except Exception:
                         parsed = []
                     if parsed:
-                        cues = [[a, b, c] for a, b, c in parsed]
+                        cues = [[c[0], c[1], c[2], c[3] if len(c) > 3 else None] for c in parsed]
                         sig = (len(cues), cues[-1][0], cues[-1][1], cues[-1][2], str(q))
                         if sig != last_sig:
                             last_sig = sig
@@ -5640,7 +5916,7 @@ class KoeSubGUI(tk.Tk):
         if not cues or not self._live_active:
             return
         try:
-            self.preview_cues = [[a, b, c] for a, b, c in cues]
+            self.preview_cues = [list(c[:3]) + [c[3] if len(c) > 3 else None] for c in cues]
             self._live_cues = self.preview_cues
             self._preview_selected = None
             self._render_preview()

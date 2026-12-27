@@ -100,6 +100,20 @@ ENTRY = {
 }
 
 
+def _live_ts(x) -> str:
+    try:
+        ms = int(round(max(0.0, float(x)) * 1000.0))
+    except Exception:
+        ms = 0
+    h = ms // 3600000
+    ms %= 3600000
+    m = ms // 60000
+    ms %= 60000
+    s = ms // 1000
+    ms %= 1000
+    return "%02d:%02d:%02d,%03d" % (h, m, s, ms)
+
+
 def log(msg: str = ""):
     try:
         print(msg, flush=True)
@@ -1387,6 +1401,13 @@ def process_one(video: Path, args, rt, env) -> int:
     cues = balance_ocr_quotes(cues, log=log)
 
     out_cues = wrap_ocr_cues(cues, _wrap_chars()) if args.no_translate else cues
+    for c in cues:
+        try:
+            _tx = str(c.get("text", "")).strip().replace("\n", " ")
+            if _tx:
+                log("[LIVE] %s --> %s | %s" % (_live_ts(c.get("start", 0.0)), _live_ts(c.get("end", 0.0)), _tx))
+        except Exception:
+            pass
     write_srt(out_cues, outdir / f"{stem}.ja.srt")
 
     # 同名直出（OCR 只识别模式）：在视频旁写 <视频名>.ass / <视频名>.srt

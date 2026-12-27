@@ -28,6 +28,17 @@ INIT = Path(__file__).resolve().parent
 BASE = INIT.parent
 DEFAULT_MODEL = _st.model_path("asr", "07.cohere-transcribe-2.0")
 
+
+def _live_ts(x: float) -> str:
+    ms = int(round(max(0.0, float(x)) * 1000.0))
+    h = ms // 3600000
+    ms %= 3600000
+    m = ms // 60000
+    ms %= 60000
+    s = ms // 1000
+    ms %= 1000
+    return "%02d:%02d:%02d,%03d" % (h, m, s, ms)
+
 TARGET = 28.0
 SEARCH = 4.0
 FRAME = 320  # 20ms @16k
@@ -264,6 +275,12 @@ def main(argv=None):
             "i": ci, "a": round(a, 3), "b": round(b, 3), "text": transcript_text,
             "tokens": toks, "sec": round(time.time() - tc, 2),
         })
+        try:
+            for seg in build_segments(toks, gap_thresh=args.gap, maxdur=args.maxdur, maxchars=args.maxchars):
+                print("[LIVE] %s --> %s | %s" % (
+                    _live_ts(seg["start"]), _live_ts(seg["end"]), seg["text"]), flush=True)
+        except Exception:
+            pass
         if ci <= 3 or ci % 5 == 0 or ci == len(chunks):
             print("[Cohere] chunk %02d/%02d %.1f-%.1fs %.1fs | %s" % (
                 ci, len(chunks), a, b, time.time() - tc, transcript_text[:70]), flush=True)
