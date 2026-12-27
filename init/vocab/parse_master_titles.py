@@ -534,44 +534,50 @@ def build_outputs(anime, doujin, out_dir: Path, log=print):
                         "kind": kind, "rank": rank, "nsfw": rank >= 1})
     unified.sort(key=lambda x: (x["rank"], x["year"] is None, x["year"] or 0, x["lines"][0]))
 
+    normal = [x for x in unified if x["rank"] == 0]
+    nsfw = [x for x in unified if x["rank"] > 0]
     header = ["group_id", "kind", "canonical", "中文名", "日文名", "英文名/罗马名", "year", "episodes", "type", "source_lines"]
-    table_rows = ["\t".join(header)]
     series_json = []
     alias_idx = {}
     total_alias = 0
     def esc_cell(s):
         return str(s).replace("\t", " ").replace("\n", " ").strip()
-    for i, e in enumerate(unified, 1):
-        sid = f"a{i:06d}"
-        titles = [{"text": t, "norm": norm2(t), "lang": lang_of(t)} for t in e["titles"]]
-        total_alias += len(titles)
-        row = [sid, e["kind"], esc_cell(e["canonical"]),
-               esc_cell(" ｜ ".join(e["zh"])), esc_cell(" ｜ ".join(e["ja"])), esc_cell(" ｜ ".join(e["en"])),
-               str(e["year"] or ""), str(e["episodes"] or ""), str(e["type"] or ""), ",".join(map(str, e["lines"]))]
-        table_rows.append("\t".join(row))
-        series_json.append({"line": e["lines"][0], "canonical": e["canonical"], "titles": titles,
-                            "year": e["year"], "episodes": e["episodes"], "type": e["type"],
-                            "lines": e["lines"], "id": sid, "nsfw": bool(e["nsfw"]), "kind": e["kind"], "extra": False})
-        for t in titles:
-            n = t["norm"]
-            if len(n) < 2 or n.isdigit(): continue
-            if re.search(r"[A-Za-z]", n) and not re.search(r"[\u3400-\u9fff\u3040-\u30ff]", n) and len(n) < 4: continue
-            if re.search(r"[\u3040-\u30ff]", n) and not re.search(r"[\u3400-\u9fff]", n) and len(n) < 3: continue
-            alias_idx.setdefault(n, [])
-            if sid not in alias_idx[n]: alias_idx[n].append(sid)
-    table_text = "\n".join(table_rows) + "\n"
-    # 三个表统一成同一份“去重多列总表”，GUI 的番剧标题库/补充标题对/总参考表看到的都是同一套去重结果
+    def table_for(group, id_prefix, to_json=False):
+        rows = ["\t".join(header)]
+        for i, e in enumerate(group, 1):
+            sid = f"{id_prefix}{i:06d}"
+            titles = [{"text": t, "norm": norm2(t), "lang": lang_of(t)} for t in e["titles"]]
+            row = [sid, e["kind"], esc_cell(e["canonical"]),
+                   esc_cell(" ｜ ".join(e["zh"])), esc_cell(" ｜ ".join(e["ja"])), esc_cell(" ｜ ".join(e["en"])),
+                   str(e["year"] or ""), str(e["episodes"] or ""), str(e["type"] or ""), ",".join(map(str, e["lines"]))]
+            rows.append("\t".join(row))
+            if to_json:
+                series_json.append({"line": e["lines"][0], "canonical": e["canonical"], "titles": titles,
+                                    "year": e["year"], "episodes": e["episodes"], "type": e["type"],
+                                    "lines": e["lines"], "id": sid, "nsfw": False, "kind": e["kind"], "extra": False})
+                for t in titles:
+                    n = t["norm"]
+                    if len(n) < 2 or n.isdigit(): continue
+                    if re.search(r"[A-Za-z]", n) and not re.search(r"[\u3400-\u9fff\u3040-\u30ff]", n) and len(n) < 4: continue
+                    if re.search(r"[\u3040-\u30ff]", n) and not re.search(r"[\u3400-\u9fff]", n) and len(n) < 3: continue
+                    alias_idx.setdefault(n, [])
+                    if sid not in alias_idx[n]: alias_idx[n].append(sid)
+        return "\n".join(rows) + "\n", len(rows) - 1
+    table_text, n_rows = table_for(normal, "a", to_json=True)
+    total_alias = sum(len(e["titles"]) for e in normal)
+    # 主标题库只收录表番；里番/本子不再进入番剧标题库
     for fn in ("titles_master_reference.tsv", "anime_titles.tsv", "extra_title_pairs.tsv"):
         (out_dir / fn).write_text(table_text, encoding="utf-8")
     (out_dir / "anime_series.json").write_text(json.dumps(series_json, ensure_ascii=False, indent=1), encoding="utf-8")
     (out_dir / "alias_index.json").write_text(json.dumps(alias_idx, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
-    # 运行时不再需要两份重复的 extra 索引；统一由 anime_series/alias_index 提供
     (out_dir / "extra_title_entries.json").write_text("[]\n", encoding="utf-8")
     (out_dir / "extra_alias_index.json").write_text("{}\n", encoding="utf-8")
-    normal = sum(1 for x in unified if x["rank"] == 0)
-    nsfw_anime = sum(1 for x in unified if x["rank"] == 1)
-    doujin_only = sum(1 for x in unified if x["rank"] == 2)
-    log(f"unified works={len(unified)} (表番={normal} 里番动画={nsfw_anime} 仅本子={doujin_only}) titles={total_alias} rows={len(table_rows)-1}")
+    # 里番/本子名称单独收进 NSFW 词库，不混入主标题库
+    nsfw_dir = out_dir.parent / "lexicon"
+    nsfw_dir.mkdir(parents=True, exist_ok=True)
+    nsfw_text, n_nsfw = table_for(nsfw, "n")
+    (nsfw_dir / "nsfw_titles.tsv").write_text(nsfw_text, encoding="utf-8")
+    log(f"表番 works={len(normal)} rows={n_rows} titles={total_alias} | NSFW 词库 works={len(nsfw)} rows={n_nsfw}")
     return series_json, []
 def main():
     lines = SRC.read_text(encoding="utf-8-sig", errors="replace").splitlines()

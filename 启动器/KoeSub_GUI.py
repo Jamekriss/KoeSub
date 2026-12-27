@@ -4067,16 +4067,16 @@ class KoeSubGUI(tk.Tk):
         self.chk_force.pack(side="left", padx=(18, 0))
 
         self.var_nsfw = tk.BooleanVar(value=bool(GUI_PREFS.get("nsfw_mode", False)))
-        self.chk_nsfw = NiceCheck(checks, text="里番模式（NSFW 专用词库）", variable=self.var_nsfw, command=self._on_nsfw_toggle,
+        self.chk_nsfw = NiceCheck(checks, text="NSFW模式（NSFW 专用词库）", variable=self.var_nsfw, command=self._on_nsfw_toggle,
                                   bg=C_CARD, activebackground=C_CARD, fg=C_TEXT, selectcolor=C_ACCENT, font=F(9), anchor="w")
         self.chk_nsfw.pack(side="left", padx=(18, 0))
-        _nsfw_tip = "仅在处理里番时开启：开启后才会加载里番 / 成人专用术语、替换词与 ASR 纠正词库。\n关闭时强制按表番处理，不会干扰正常番剧。\n警告：禁止用于买卖等情况，本项目不承担责任。"
+        _nsfw_tip = "仅在处理NSFW时开启：开启后才会加载NSFW / 成人专用术语、替换词与 ASR 纠正词库。\n关闭时强制按表番处理，不会干扰正常番剧。\n警告：禁止用于买卖等情况，本项目不承担责任。"
         _tip = tk.Label(checks, text="ⓘ", bg=C_CARD, fg=C_MUTED, font=F(10), cursor="hand2")
         _tip.pack(side="left", padx=(4, 0))
         self._attach_tip(_tip, _nsfw_tip)
         self._attach_tip(self.chk_nsfw.cv, _nsfw_tip)
         self._attach_tip(self.chk_nsfw.lbl, _nsfw_tip)
-        self.lbl_nsfw_warn = tk.Label(grid, text="⚠ 里番模式已开启：仅加载 NSFW 专用词库；禁止用于买卖等情况，本项目不承担责任。",
+        self.lbl_nsfw_warn = tk.Label(grid, text="⚠ NSFW模式已开启：仅加载 NSFW 专用词库；禁止用于买卖等情况，本项目不承担责任。",
                                       bg=C_CARD, fg=C_BAD, font=F(8), anchor="w", justify="left", wraplength=760)
         self.lbl_nsfw_warn.grid(row=5, column=0, columnspan=4, sticky="w", pady=(6, 0))
         if not self.var_nsfw.get():
@@ -8838,7 +8838,7 @@ class KoeSubGUI(tk.Tk):
         T = vr / "titles"
         items = [
             # ---- 翻译术语库
-            self._vocab_item("翻译术语库", "table", "domain_terms_normal", "表番术语（整句直译）", L / "domain_terms_normal.tsv", "表番/一般向整句直译术语；仅表番域加载，不会与里番混用。列：ja 日文 → zh 译文 → mode 生效方式。"),
+            self._vocab_item("翻译术语库", "table", "domain_terms_normal", "表番术语（整句直译）", L / "domain_terms_normal.tsv", "表番/一般向整句直译术语；仅表番域加载，不会与NSFW混用。列：ja 日文 → zh 译文 → mode 生效方式。"),
             self._vocab_item("翻译术语库", "table", "curated_token_prefs", "精修用词偏好", L / "curated_token_prefs.tsv", "人工精修的高频词对应（日文 → 中文 → 备注），用于翻译提示与词库门闸。"),
             self._vocab_item("翻译术语库", "table", "curated_line_constants", "精选整句常量", L / "curated_line_constants.tsv", "人工精修的整句固定译法（日文 → 中文 → 备注）。"),
             self._vocab_item("翻译术语库", "table", "global_line_constants", "全局整句常量", L / "global_line_constants.tsv", "跨作品共识的整句直译常量；mode 必须是 direct_line 才会全局直替换。"),
@@ -8853,13 +8853,14 @@ class KoeSubGUI(tk.Tk):
             self._vocab_item("日语纠错库（识别 / OCR）", "table", "ocr_fix_global", "OCR 全局形近字纠错", vr / "ocr_fix_global.tsv", "OCR 硬字幕识别的形近字 / 乱码修正：错误文本<TAB>正确文本（# 开头为注释）。"),
             self._vocab_item("日语纠错库（识别 / OCR）", "table", "ocr_fix_xlsx", "纠错表.xlsx", vr / "纠错表.xlsx", "表格形式的纠错表（xlsx）：界面只读预览，点击「打开当前文件」用系统表格软件编辑后重新加载。"),
             self._vocab_item("日语纠错库（识别 / OCR）", "table", "japan_dict", "日语词典 japan_dict.txt", vr / "japan_dict.txt", "日语词典（每行一条），供分词/纠错参考。"),
-            # ---- NSFW 里番词库
-            self._vocab_item("NSFW 里番词库（需开启里番模式）", "table", "nsfw_glossary", "里番固定译法词库", R / "personal_hentai_glossary.tsv", "里番固定译法 / 术语库（日文 → 推荐中文 → 语境备注）。🔒 仅当「生成字幕」页开启里番模式后才会加载。", nsfw=True),
-            self._vocab_item("NSFW 里番词库（需开启里番模式）", "table", "nsfw_asr_fix", "里番 ASR 错听修复", R / "hentai_asr_fix.tsv", "里番专用成人词错听修复：错听文本<TAB>正确日文。🔒 仅开启里番模式后加载。", nsfw=True),
-            self._vocab_item("NSFW 里番词库（需开启里番模式）", "table", "nsfw_domain_terms", "里番术语（整句直译）", L / "domain_terms_hentai.tsv", "里番域整句直译术语；表番模式绝不加载。🔒", nsfw=True),
-            self._vocab_item("NSFW 里番词库（需开启里番模式）", "table", "nsfw_token_prefs", "里番用词偏好", L / "domain_token_prefs_hentai.tsv", "里番专用词对应与备注（日文 → 中文 → 备注）。🔒 仅开启里番模式后加载。", nsfw=True),
-            self._vocab_item("NSFW 里番词库（需开启里番模式）", "text", "nsfw_style", "里番翻译风格 hentai_style.md", R / "hentai_style.md", "里番专用翻译风格规则（追加到翻译提示）。🔒 仅开启里番模式后加载。", nsfw=True),
-            self._vocab_item("NSFW 里番词库（需开启里番模式）", "text", "nsfw_titles", "里番番名关键词 hentai_titles.txt", R / "hentai_titles.txt", "每行一个里番番名 / 路径关键词，用于判定是否加载里番词库。🔒 公开发布版不内置具体作品名，可按需自行添加。", nsfw=True),
+            # ---- NSFW 词库
+            self._vocab_item("NSFW 词库（需开启 NSFW 模式）", "table", "nsfw_glossary", "NSFW固定译法词库", R / "personal_hentai_glossary.tsv", "NSFW固定译法 / 术语库（日文 → 推荐中文 → 语境备注）。🔒 仅当「生成字幕」页开启NSFW模式后才会加载。", nsfw=True),
+            self._vocab_item("NSFW 词库（需开启 NSFW 模式）", "table", "nsfw_asr_fix", "NSFW ASR 错听修复", R / "hentai_asr_fix.tsv", "NSFW专用成人词错听修复：错听文本<TAB>正确日文。🔒 仅开启NSFW模式后加载。", nsfw=True),
+            self._vocab_item("NSFW 词库（需开启 NSFW 模式）", "table", "nsfw_domain_terms", "NSFW术语（整句直译）", L / "domain_terms_hentai.tsv", "NSFW域整句直译术语；表番模式绝不加载。🔒", nsfw=True),
+            self._vocab_item("NSFW 词库（需开启 NSFW 模式）", "table", "nsfw_token_prefs", "NSFW用词偏好", L / "domain_token_prefs_hentai.tsv", "NSFW专用词对应与备注（日文 → 中文 → 备注）。🔒 仅开启NSFW模式后加载。", nsfw=True),
+            self._vocab_item("NSFW 词库（需开启 NSFW 模式）", "table", "nsfw_titles", "NSFW 标题库", L / "nsfw_titles.tsv", "NSFW 作品标题 / 译名索引（中文名 ｜ 日文名 ｜ 英文名/罗马名），与主番剧标题库分开存放。🔒 仅开启 NSFW 模式后加载。", nsfw=True),
+            self._vocab_item("NSFW 词库（需开启 NSFW 模式）", "text", "nsfw_style", "NSFW翻译风格 hentai_style.md", R / "hentai_style.md", "NSFW专用翻译风格规则（追加到翻译提示）。🔒 仅开启NSFW模式后加载。", nsfw=True),
+            self._vocab_item("NSFW 词库（需开启 NSFW 模式）", "text", "nsfw_keywords", "NSFW番名关键词 hentai_titles.txt", R / "hentai_titles.txt", "每行一个NSFW番名 / 路径关键词，用于判定是否加载NSFW词库。🔒 公开发布版不内置具体作品名，可按需自行添加。", nsfw=True),
             # ---- 风格与语料
             self._vocab_item("翻译风格与语料", "text", "global_style", "全局翻译风格 global_style.md", S / "global_style.md", "所有片都会追加到翻译提示的全局风格规则。"),
             self._vocab_item("翻译风格与语料", "text", "lyrics_style", "歌词翻译规则 lyrics_style.md", S / "lyrics_style.md", "检测为 OP/ED/插曲歌词时使用的翻译规则。"),
@@ -9754,7 +9755,7 @@ class KoeSubGUI(tk.Tk):
             pass
 
     def _attach_tip(self, widget, text: str):
-        """悬停提示气泡（用于里番模式免责说明等）。"""
+        """悬停提示气泡（用于NSFW模式免责说明等）。"""
         tip = {"win": None}
         def show(_e=None):
             if tip["win"] is not None:
@@ -9787,7 +9788,7 @@ class KoeSubGUI(tk.Tk):
         widget.bind("<Leave>", hide, add="+")
         widget.bind("<Button-1>", hide, add="+")
 
-    # --------------------------------------------------------- 里番模式（NSFW）
+    # --------------------------------------------------------- NSFW模式（NSFW）
     def _nsfw_on(self) -> bool:
         try:
             v = getattr(self, "var_nsfw", None)
@@ -9815,7 +9816,7 @@ class KoeSubGUI(tk.Tk):
             pass
         try:
             if hasattr(self, "var_status"):
-                self.var_status.set("里番模式（NSFW 词库）：开启" if on else "里番模式（NSFW 词库）：关闭（按表番处理）")
+                self.var_status.set("NSFW模式（NSFW 词库）：开启" if on else "NSFW模式（NSFW 词库）：关闭（按表番处理）")
         except Exception:
             pass
 
@@ -10088,7 +10089,7 @@ class KoeSubGUI(tk.Tk):
         self.last_target = Path(target)
         self._clear_log()
         self._append("$ " + " ".join(cmd) + "\n\n")
-        self._append("[模式] 里番模式（NSFW 词库）：%s（SUBAUTO_DOMAIN=%s）\n\n" % ("开启" if self._nsfw_on() else "关闭", env.get("SUBAUTO_DOMAIN", "")))
+        self._append("[模式] NSFW模式（NSFW 词库）：%s（SUBAUTO_DOMAIN=%s）\n\n" % ("开启" if self._nsfw_on() else "关闭", env.get("SUBAUTO_DOMAIN", "")))
         try:
             flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if IS_WIN else 0
             self.proc = subprocess.Popen(cmd, cwd=str(BASE), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
