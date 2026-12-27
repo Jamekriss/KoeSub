@@ -8,6 +8,15 @@
 
 最新版本：https://github.com/Jamekriss/KoeSub/releases/latest
 
+## 下载版本选择（v0.7.3）
+
+从 v0.7.3 起提供两个**完整项目压缩包**（含源码、启动脚本、依赖环境、默认配置；不再只发 exe）。两个包均为 7-Zip 分卷（单卷约 1.9 GB），请把同一版本的**全部分卷下载到同一个文件夹**，然后用 7-Zip 打开 `.001` 解压（或右键 `.001` → 7-Zip → 提取到当前文件夹）：
+
+- **`KoeSub-v0.7.3-Integration-Pack-With-Models.7z.001` ~ `.012`（整合版 / 带模型）**：解压即用，内含全部已下载模型：MOSS、Whisper large-v3-turbo、Cohere Transcribe 2.0（C2）、Sakura-Galtransl-7B-v3.7、llama.cpp Vulkan 运行时、PP-OCRv6 det/rec 与 FlowOCR 运行环境，以及全部番名/人物/术语词库。适合不想自己下载模型、直接使用全部功能（含韩语转中文）的用户。
+- **`KoeSub-v0.7.3-No-Models.7z.001` ~ `.004`（无模型版）**：完整项目与依赖环境，但不含 `init/models` 和 `init/flowocr_runtime` 大模型（体积小很多）；解压后打开 GUI 的「模型管理」按需下载缺失模型即可。适合只需要程序、自己管理模型的用户。
+
+> 分卷必须全部下载齐全，缺一卷无法解压。解压后的目录名可自行修改；不要覆盖旧目录里的个人 `config.json`。压缩包不包含旧版 `KoeSub.old*.exe`、日志、运行记录、字幕输出和测试素材。
+
 ## 界面截图
 
 ![生成字幕](docs/images/ui_generate.png)

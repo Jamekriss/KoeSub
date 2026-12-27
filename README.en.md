@@ -8,6 +8,15 @@ Repository: https://github.com/Jamekriss/KoeSub
 
 Latest release: https://github.com/Jamekriss/KoeSub/releases/latest
 
+## Which package to download (v0.7.3)
+
+Starting with v0.7.3, KoeSub is distributed as **two complete project archives** (source, launchers, bundled Python environments and default config — not just an EXE). Both are 7-Zip split archives (~1.9 GB per volume). Download **all volumes of one variant into the same folder**, then open the `.001` file with 7-Zip and extract:
+
+- **`KoeSub-v0.7.3-Integration-Pack-With-Models.7z.001` … `.012` (Integration Pack With Models)** — ready to run after extraction. Includes every bundled model: MOSS, Whisper large-v3-turbo, Cohere Transcribe 2.0 (C2), Sakura-Galtransl-7B-v3.7, llama.cpp Vulkan runtime, PP-OCRv6 det/rec and the FlowOCR runtime, plus all title/character/terminology databases. Recommended if you do not want to download models separately and want every mode (including Korean → Chinese).
+- **`KoeSub-v0.7.3-No-Models.7z.001` … `.004` (No-Models)** — the complete project and Python environments without `init/models` and the `init/flowocr_runtime` model bundle (much smaller). After extracting, use "Model Manager" in the GUI to download only the models you need.
+
+> All volumes are required; a missing volume cannot be extracted. The archives exclude old `KoeSub.old*.exe`, logs, run records, subtitle outputs and test media. The GUI in the Integration Pack also contains the editable model directory, so users can add or replace models later.
+
 ## Screenshots
 
 ![Generate subtitles](docs/images/ui_generate.png)
