@@ -547,7 +547,8 @@ def _pixel_spaces(text: str, cap, ev: dict) -> str:
             return text
         glyphs, h = res
         n = len(text)
-        if len(glyphs) < 3 or abs(len(glyphs) - n) > 1:
+        # 允许合并前多出 1~2 个碎块（左右偏旁被拆），合并后必须与字数严格一一对应
+        if len(glyphs) < 3 or len(glyphs) < n - 2 or len(glyphs) > n + 2:
             return text
         cs = [(a + b) / 2.0 for a, b in glyphs]
         dcs = [cs[i + 1] - cs[i] for i in range(len(cs) - 1)]
@@ -555,7 +556,9 @@ def _pixel_spaces(text: str, cap, ev: dict) -> str:
         if pitch <= 0 or not (0.5 * h <= pitch <= 1.6 * h):
             return text
         glyphs = _merge_split_glyphs(glyphs, pitch)
-        if len(glyphs) < 3 or abs(len(glyphs) - n) > 1:
+        # 合并碎块后字形数必须 == 字数：多一个 / 少一个都说明认错了字（漏字、混入符号等），
+        # 逐字位置映射会整体错位 → 直接放弃，绝不按错位补空格（宁缺毋滥）
+        if len(glyphs) != n:
             return text
         cs = [(a + b) / 2.0 for a, b in glyphs]
         ws = [b - a + 1 for a, b in glyphs]

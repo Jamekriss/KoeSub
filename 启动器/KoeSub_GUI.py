@@ -105,7 +105,7 @@ PREVIEW_VSASH_RATIO_DEFAULT = 0.62
 
 PROGRESS_TRACK = "#4a4f58"   # 视频进度条轨道（深灰）
 PROGRESS_FILL = "#ff8a1e"    # 视频进度条已播放部分（亮橙，深色界面里很显眼）
-VERSION = "v0.6.8"
+VERSION = "v0.6.9"
 GUI_PREFS = {
     "font_family": UI_FONT,
     "font_size": 10,
@@ -287,6 +287,7 @@ def load_gui_prefs() -> None:
         "theme": str(g.get("theme") or "studio"),
         "export_auto_dir": bool(g.get("export_auto_dir", True)),
         "export_style": str(g.get("export_style") or "bi") if str(g.get("export_style") or "bi") in ("bi", "s", "t", "all", "ja") else "bi",
+        "nsfw_mode": bool(g.get("nsfw_mode", False)),
     }
 
 
@@ -1904,6 +1905,7 @@ class KoeSubGUI(tk.Tk):
         self.page_meta: dict[str, tuple[str, str]] = {
             "generate": ("生成字幕", ""),
             "preview": ("预览 · 时间轴 · 校对导出", ""),
+            "glossary": ("术语库 · 词表管理", "左侧选择词表即可预览；支持搜索、新增、编辑、删除，保存时自动备份原文件"),
             "models": ("模型管理", ""),
             "log": ("运行日志", ""),
             "appearance": ("外观与布局", ""),
@@ -1925,6 +1927,7 @@ class KoeSubGUI(tk.Tk):
         self._build_layout()
         self._build_generate_page()
         self._build_preview_page()
+        self._build_glossary_page()
         self._build_models_page()
         self._build_log_page()
         self._build_appearance_page()
@@ -2969,6 +2972,7 @@ class KoeSubGUI(tk.Tk):
         nav_row("generate", "生成字幕", "play")
         nav_row("preview", "预览与校对", "preview")
         section("资源")
+        nav_row("glossary", "术语库管理", "models")
         nav_row("models", "模型管理", "models")
         nav_row("log", "运行日志", "log")
         section("系统")
@@ -3899,6 +3903,22 @@ class KoeSubGUI(tk.Tk):
         self.chk_force = NiceCheck(checks, text="强制重跑（忽略已完成标记）", variable=self.var_force,
                                         bg=C_CARD, activebackground=C_CARD, fg=C_TEXT, selectcolor=C_ACCENT, font=F(9), anchor="w")
         self.chk_force.pack(side="left", padx=(18, 0))
+
+        self.var_nsfw = tk.BooleanVar(value=bool(GUI_PREFS.get("nsfw_mode", False)))
+        self.chk_nsfw = NiceCheck(checks, text="里番模式（NSFW 专用词库）", variable=self.var_nsfw, command=self._on_nsfw_toggle,
+                                  bg=C_CARD, activebackground=C_CARD, fg=C_TEXT, selectcolor=C_ACCENT, font=F(9), anchor="w")
+        self.chk_nsfw.pack(side="left", padx=(18, 0))
+        _nsfw_tip = "仅在处理里番时开启：开启后才会加载里番 / 成人专用术语、替换词与 ASR 纠正词库。\n关闭时强制按表番处理，不会干扰正常番剧。\n警告：禁止用于买卖等情况，本项目不承担责任。"
+        _tip = tk.Label(checks, text="ⓘ", bg=C_CARD, fg=C_MUTED, font=F(10), cursor="hand2")
+        _tip.pack(side="left", padx=(4, 0))
+        self._attach_tip(_tip, _nsfw_tip)
+        self._attach_tip(self.chk_nsfw.cv, _nsfw_tip)
+        self._attach_tip(self.chk_nsfw.lbl, _nsfw_tip)
+        self.lbl_nsfw_warn = tk.Label(grid, text="⚠ 里番模式已开启：仅加载 NSFW 专用词库；禁止用于买卖等情况，本项目不承担责任。",
+                                      bg=C_CARD, fg=C_BAD, font=F(8), anchor="w", justify="left", wraplength=760)
+        self.lbl_nsfw_warn.grid(row=5, column=0, columnspan=4, sticky="w", pady=(6, 0))
+        if not self.var_nsfw.get():
+            self.lbl_nsfw_warn.grid_remove()
 
         self.ocr_box = tk.Frame(grid, bg=C_CARD)
         self.ocr_box.grid(row=3, column=0, columnspan=4, sticky="w", pady=(8, 0))
@@ -8512,6 +8532,831 @@ class KoeSubGUI(tk.Tk):
         except Exception:
             messagebox.showinfo("KoeSub", url)
 
+# --------------------------------------------------------------- 术语库页
+    def _vocab_root(self) -> Path:
+        return INIT / "vocab"
+
+    def _vocab_custom_dir(self) -> Path:
+        p = self._vocab_root() / "custom"
+        try:
+            p.mkdir(parents=True, exist_ok=True)
+        except Exception:
+            pass
+        return p
+
+    @staticmethod
+    def _vocab_header_like(cells) -> bool:
+        """首行是否像表头（全为常见字段名）。"""
+        toks = [str(c).strip() for c in cells]
+        if len([t for t in toks if t]) < 2:
+            return False
+        cn_hdr = {"原文", "译文", "原句", "译句", "错", "对", "错误", "正确", "错误文本", "正确文本",
+                  "备注", "备注/语境", "日文", "中文", "说明", "来源", "错听文本", "正确日文"}
+        ascii_hdr = {"ja", "zh", "bad", "good", "note", "mode", "ratio", "src", "dst", "from", "to",
+                     "a", "b", "jp", "type", "lang", "source", "text", "scope_type", "scope_value", "hits",
+                     "series_key", "ja_key", "series_id", "canonical", "alias", "group_id", "source_line",
+                     "kind", "priority", "year", "episodes", "source_lines", "zh_s", "variants", "n_occ",
+                     "n_files", "n_series", "high_share", "normal_share", "hentai_share", "top_ratio",
+                     "n_variants", "reason", "curated_zh", "corpus_top_zh"}
+        hit = False
+        for t, raw in zip([x.lower() for x in toks], toks):
+            if not t:
+                continue
+            if raw in cn_hdr or t in cn_hdr or t in ascii_hdr:
+                hit = True
+                continue
+            if re.fullmatch(r"[a-z][a-z0-9_]*", t):
+                continue
+            return False
+        return hit
+
+    def _vocab_read_tsv_file(self, path: Path, max_rows: int | None = None) -> dict:
+        raw = path.read_bytes()
+        bom = raw.startswith(b"\xef\xbb\xbf")
+        text = raw.decode("utf-8-sig", errors="replace")
+        comments, data = [], []
+        started = False
+        for ln in text.splitlines():
+            if not started:
+                if ln.startswith("#"):
+                    comments.append(ln)
+                    continue
+                if not ln.strip():
+                    continue
+                started = True
+            if not ln.strip():
+                continue
+            data.append(ln.split("\t"))
+            if max_rows is not None and len(data) > max_rows + 1:
+                break
+        header = None
+        if data and self._vocab_header_like(data[0]):
+            header = [c.strip() or ("列%d" % (i + 1)) for i, c in enumerate(data[0])]
+            data = data[1:]
+        if max_rows is not None and len(data) > max_rows:
+            data = data[:max_rows]
+        return {"bom": bom, "comments": comments, "header": header, "rows": data}
+
+    def _vocab_item(self, group: str, fmt: str, key: str, label: str, path: Path, desc: str, nsfw: bool = False) -> dict:
+        return {"group": group, "fmt": fmt, "key": key, "label": label, "path": Path(path), "desc": desc, "nsfw": nsfw}
+
+    def _vocab_catalog(self) -> list[dict]:
+        vr = self._vocab_root()
+        L = vr / "lexicon"
+        S = vr / "style"
+        R = S / ".research"
+        T = vr / "titles"
+        items = [
+            # ---- 翻译术语库
+            self._vocab_item("翻译术语库", "table", "domain_terms_normal", "表番术语（整句直译）", L / "domain_terms_normal.tsv", "表番/一般向整句直译术语；仅表番域加载，不会与里番混用。列：ja 日文 → zh 译文 → mode 生效方式。"),
+            self._vocab_item("翻译术语库", "table", "curated_token_prefs", "精修用词偏好", L / "curated_token_prefs.tsv", "人工精修的高频词对应（日文 → 中文 → 备注），用于翻译提示与词库门闸。"),
+            self._vocab_item("翻译术语库", "table", "curated_line_constants", "精选整句常量", L / "curated_line_constants.tsv", "人工精修的整句固定译法（日文 → 中文 → 备注）。"),
+            self._vocab_item("翻译术语库", "table", "global_line_constants", "全局整句常量", L / "global_line_constants.tsv", "跨作品共识的整句直译常量；mode 必须是 direct_line 才会全局直替换。"),
+            self._vocab_item("翻译术语库", "table", "series_constants", "各番固定译名", L / "series_constants.tsv", "按番剧（series_key）生效的固定译名；domain 列区分 normal / hentai。"),
+            self._vocab_item("翻译术语库", "table", "variable_phrases", "可变短语库（大）", L / "variable_phrases.tsv", "同一日文的多种译法分布统计，用于参考与门闸。"),
+            self._vocab_item("翻译术语库", "table", "kana_terms_s", "假名术语（简）", vr / "out" / "kana_terms_s.tsv", "假名 → 简体中文对应表。"),
+            self._vocab_item("翻译术语库", "table", "words_ext", "扩展词表（大）", vr / "out" / "words_ext.tsv", "日语词典扩展词表（日文 → 读音/中文）。"),
+            self._vocab_item("翻译术语库", "table", "tm", "翻译记忆 tm.tsv（大）", vr / "out" / "tm.tsv", "翻译记忆库（日文 → 中文句对），供翻译时参考。"),
+            # ---- 日语纠错库
+            self._vocab_item("日语纠错库（识别 / OCR）", "table", "asr_fix_all", "全局识别纠错", vr / "asr_fix_all.tsv", "语音识别结果全局替换：错误文<TAB>正确文（每行一条，# 开头为注释）。"),
+            self._vocab_item("日语纠错库（识别 / OCR）", "table", "asr_fixes", "ASR 纠错（带作用域）", L / "asr_fixes.tsv", "带 scope_type / scope_value 的识别纠错，只在对应作用域内生效。"),
+            self._vocab_item("日语纠错库（识别 / OCR）", "table", "ocr_fix_global", "OCR 全局形近字纠错", vr / "ocr_fix_global.tsv", "OCR 硬字幕识别的形近字 / 乱码修正：错误文本<TAB>正确文本（# 开头为注释）。"),
+            self._vocab_item("日语纠错库（识别 / OCR）", "table", "ocr_fix_xlsx", "纠错表.xlsx", vr / "纠错表.xlsx", "表格形式的纠错表（xlsx）：点击「打开当前文件」用系统表格软件编辑。"),
+            self._vocab_item("日语纠错库（识别 / OCR）", "table", "japan_dict", "日语词典 japan_dict.txt", vr / "japan_dict.txt", "日语词典（每行一条），供分词/纠错参考。"),
+            # ---- NSFW 里番词库
+            self._vocab_item("NSFW 里番词库（需开启里番模式）", "table", "nsfw_glossary", "里番固定译法词库", R / "personal_hentai_glossary.tsv", "里番固定译法 / 术语库（日文 → 推荐中文 → 语境备注）。🔒 仅当「生成字幕」页开启里番模式后才会加载。", nsfw=True),
+            self._vocab_item("NSFW 里番词库（需开启里番模式）", "table", "nsfw_asr_fix", "里番 ASR 错听修复", R / "hentai_asr_fix.tsv", "里番专用成人词错听修复：错听文本<TAB>正确日文。🔒 仅开启里番模式后加载。", nsfw=True),
+            self._vocab_item("NSFW 里番词库（需开启里番模式）", "table", "nsfw_domain_terms", "里番术语（整句直译）", L / "domain_terms_hentai.tsv", "里番域整句直译术语；表番模式绝不加载。🔒", nsfw=True),
+            self._vocab_item("NSFW 里番词库（需开启里番模式）", "table", "nsfw_token_prefs", "里番用词偏好", L / "domain_token_prefs_hentai.tsv", "里番专用词对应与备注（日文 → 中文 → 备注）。🔒 仅开启里番模式后加载。", nsfw=True),
+            self._vocab_item("NSFW 里番词库（需开启里番模式）", "text", "nsfw_style", "里番翻译风格 hentai_style.md", R / "hentai_style.md", "里番专用翻译风格规则（追加到翻译提示）。🔒 仅开启里番模式后加载。", nsfw=True),
+            self._vocab_item("NSFW 里番词库（需开启里番模式）", "text", "nsfw_titles", "里番番名关键词 hentai_titles.txt", R / "hentai_titles.txt", "每行一个里番番名 / 路径关键词，用于判定是否加载里番词库。🔒 公开发布版不内置具体作品名，可按需自行添加。", nsfw=True),
+            # ---- 风格与语料
+            self._vocab_item("翻译风格与语料", "text", "global_style", "全局翻译风格 global_style.md", S / "global_style.md", "所有片都会追加到翻译提示的全局风格规则。"),
+            self._vocab_item("翻译风格与语料", "text", "lyrics_style", "歌词翻译规则 lyrics_style.md", S / "lyrics_style.md", "检测为 OP/ED/插曲歌词时使用的翻译规则。"),
+            self._vocab_item("翻译风格与语料", "text", "tone_style", "轻口吻层 tone_style.md", S / "tone_style.md", "可选轻口吻风格层（SUBAUTO_TONE_STYLE=1 时启用）。"),
+            self._vocab_item("翻译风格与语料", "text", "reference_policy", "字幕组白名单 reference_policy.txt", S / "reference_policy.txt", "允许学习 / 禁用的参考字幕组名单。"),
+            self._vocab_item("翻译风格与语料", "table", "reference_pairs", "字幕组参考句对（大）", S / "reference_pairs.tsv", "从推荐字幕组沉淀的日→中参考句对，翻译时检索相似句作参考。"),
+            # ---- 番剧 / Bangumi 数据库
+            self._vocab_item("番剧 / Bangumi 数据库", "table", "anime_titles", "番剧标题库（大）", T / "anime_titles.tsv", "番剧标题 / 别名索引（series_id → 标题 → 别名 → 年份）。"),
+            self._vocab_item("番剧 / Bangumi 数据库", "table", "extra_title_pairs", "补充标题对（大）", T / "extra_title_pairs.tsv", "补充的番剧标题 / 别名对。"),
+            self._vocab_item("番剧 / Bangumi 数据库", "table", "series_terms", "角色 / 系列术语库（大）", vr / "characters" / "series_terms.tsv", "各番角色名与专有名词（series_id → 日文 / 中文 → 类型）。"),
+            self._vocab_item("番剧 / Bangumi 数据库", "text", "bangumi_py", "Bangumi 数据源 bangumi.py", vr / "sources" / "bangumi.py", "接入 Bangumi / 萌娘百科 / 维基 的数据源脚本（只读）。"),
+        ]
+        cdir = self._vocab_custom_dir()
+        try:
+            for p in sorted(cdir.glob("*")):
+                if p.is_file() and p.suffix.lower() in (".tsv", ".txt", ".md"):
+                    items.append(self._vocab_item(
+                        "自定义词表", "text" if p.suffix.lower() in (".txt", ".md") else "table",
+                        "custom::" + p.name, p.stem, p,
+                        "自己新增的词表（init/vocab/custom/）。可自由增删改查；如需参与识别/翻译，把条目整理进上方对应的纠错库或术语库。"))
+        except Exception:
+            pass
+        return items
+
+    def _build_glossary_page(self):
+        page = self._make_page("glossary")
+        self._vocab_items = {}
+        self._vocab_nav_map = []
+        self._vocab_current = None
+        self._vocab_all = []
+        self._vocab_view = []
+        self._vocab_headers = ["列1", "列2"]
+        self._vocab_header_n = 0
+        self._vocab_has_header = False
+        self._vocab_comments = []
+        self._vocab_bom = False
+        self._vocab_editable = False
+        self._vocab_dirty = False
+        self._vocab_readonly_note = ""
+        self._vocab_search_after = None
+        self.vocab_tree = None
+
+        wrap = tk.Frame(page, bg=C_BG)
+        wrap.pack(fill="both", expand=True)
+
+        left = tk.Frame(wrap, bg=C_CARD, highlightbackground=C_BORDER, highlightthickness=1, width=248)
+        left.pack(side="left", fill="y")
+        left.pack_propagate(False)
+        lh = tk.Frame(left, bg=C_CARD)
+        lh.pack(fill="x", padx=10, pady=(8, 4))
+        tk.Label(lh, text="词表导航", bg=C_CARD, fg=C_TEXT, font=F(10, True)).pack(side="left")
+        self._button(lh, "⟳", self._vocab_reload_catalog, kind="ghost", padx=6, pady=1).pack(side="right")
+        navwrap = tk.Frame(left, bg=C_CARD)
+        navwrap.pack(fill="both", expand=True, padx=6, pady=(0, 6))
+        self.vocab_nav = tk.Listbox(navwrap, bg=C_CARD, fg=C_TEXT, font=F(9), relief="flat", bd=0, highlightthickness=0,
+                                    activestyle="none", selectbackground=C_ACCENT_SOFT, selectforeground=C_ACCENT,
+                                    exportselection=False)
+        navsb = ttk.Scrollbar(navwrap, orient="vertical", command=self.vocab_nav.yview)
+        self.vocab_nav.configure(yscrollcommand=navsb.set)
+        navsb.pack(side="right", fill="y")
+        self.vocab_nav.pack(side="left", fill="both", expand=True)
+        self.vocab_nav.bind("<<ListboxSelect>>", self._vocab_on_nav)
+
+        right = tk.Frame(wrap, bg=C_BG)
+        right.pack(side="left", fill="both", expand=True, padx=(8, 0))
+
+        ih = tk.Frame(right, bg=C_BG)
+        ih.pack(fill="x")
+        self.vocab_title_var = tk.StringVar(value="")
+        tk.Label(ih, textvariable=self.vocab_title_var, bg=C_BG, fg=C_TEXT, font=F(11, True)).pack(side="left")
+        self.vocab_path_var = tk.StringVar(value="")
+        tk.Label(ih, textvariable=self.vocab_path_var, bg=C_BG, fg=C_MUTED, font=F(8)).pack(side="right")
+        self.vocab_desc_var = tk.StringVar(value="")
+        tk.Label(right, textvariable=self.vocab_desc_var, bg=C_BG, fg=C_MUTED, font=F(8), justify="left", anchor="w").pack(fill="x", pady=(2, 6))
+
+        bar = tk.Frame(right, bg=C_BG)
+        bar.pack(fill="x", pady=(0, 6))
+        tk.Label(bar, text="搜索", bg=C_BG, fg=C_MUTED, font=F(9)).pack(side="left")
+        self.var_vocab_search = tk.StringVar()
+        self.ent_vocab_search = tk.Entry(bar, textvariable=self.var_vocab_search, font=F(9), width=18, relief="solid", bd=1, highlightthickness=0)
+        self.ent_vocab_search.pack(side="left", padx=(4, 8), ipady=3)
+        self.ent_vocab_search.bind("<KeyRelease>", self._vocab_on_search)
+        self._button(bar, "＋ 新增条目", self._vocab_add_row).pack(side="left", padx=(0, 4))
+        self._button(bar, "✎ 编辑", self._vocab_edit_row).pack(side="left", padx=(0, 4))
+        self._button(bar, "🗑 删除", self._vocab_del_row, kind="danger").pack(side="left", padx=(0, 4))
+        self._button(bar, "💾 保存修改", self._vocab_save, kind="primary").pack(side="left", padx=(0, 4))
+        self._button(bar, "重新加载", self._vocab_reload_file, kind="ghost").pack(side="left", padx=(0, 4))
+        self._button(bar, "新建词表", self._vocab_new_table).pack(side="right")
+        self._button(bar, "打开当前文件", self._vocab_open_file, kind="ghost").pack(side="right", padx=(0, 4))
+        self._button(bar, "打开词表文件夹", self._vocab_open_folder, kind="ghost").pack(side="right", padx=(0, 4))
+
+        self.vocab_table_wrap = tk.Frame(right, bg=C_BG)
+        self.vocab_table_wrap.pack(fill="both", expand=True)
+
+        self.vocab_text_wrap = tk.Frame(right, bg=C_BG)
+        tw = tk.Frame(self.vocab_text_wrap, bg=C_CARD, highlightbackground=C_BORDER, highlightthickness=1)
+        tw.pack(fill="both", expand=True)
+        self.vocab_text = tk.Text(tw, wrap="word", font=(MONO_FONT, 9), bg=C_CARD, fg=C_TEXT, insertbackground=C_TEXT,
+                                  relief="flat", bd=0, padx=10, pady=8, highlightthickness=0, undo=True)
+        tsb = ttk.Scrollbar(tw, orient="vertical", command=self.vocab_text.yview)
+        self.vocab_text.configure(yscrollcommand=tsb.set)
+        tsb.pack(side="right", fill="y")
+        self.vocab_text.pack(side="left", fill="both", expand=True)
+        self.vocab_text.bind("<<Modified>>", self._vocab_text_modified)
+
+        self.vocab_status_var = tk.StringVar(value="")
+        tk.Label(right, textvariable=self.vocab_status_var, bg=C_BG, fg=C_MUTED, font=F(8), anchor="w", justify="left").pack(fill="x", pady=(4, 0))
+
+        self._vocab_reload_catalog()
+
+    def _vocab_reload_catalog(self, select_key: str | None = None):
+        if not hasattr(self, "vocab_nav") or not self.vocab_nav.winfo_exists():
+            return
+        cur = select_key or getattr(self, "_vocab_current", None)
+        self._vocab_items = {it["key"]: it for it in self._vocab_catalog()}
+        self._vocab_nav_map = []
+        lb = self.vocab_nav
+        lb.delete(0, "end")
+        last_group = None
+        target_idx = None
+        for it in self._vocab_items.values():
+            if it["group"] != last_group:
+                last_group = it["group"]
+                lb.insert("end", "")
+                lb.insert("end", "▸ " + it["group"])
+                self._vocab_nav_map.extend([None, None])
+                try:
+                    gi = lb.size() - 1
+                    lb.itemconfigure(gi, fg=C_MUTED)
+                except Exception:
+                    pass
+            if cur is None and target_idx is None:
+                target_idx = lb.size()
+            mark = " 🔒" if it.get("nsfw") else ""
+            lb.insert("end", "    " + it["label"] + mark)
+            self._vocab_nav_map.append(it["key"])
+            if cur == it["key"]:
+                target_idx = lb.size() - 1
+        if target_idx is not None and target_idx < lb.size():
+            lb.selection_clear(0, "end")
+            lb.selection_set(target_idx)
+            lb.activate(target_idx)
+            lb.see(target_idx)
+            key = self._vocab_nav_map[target_idx]
+            if key and key != getattr(self, "_vocab_current", None):
+                self._vocab_open_key(key)
+
+    def _vocab_restore_nav_selection(self):
+        lb = getattr(self, "vocab_nav", None)
+        if lb is None or not lb.winfo_exists():
+            return
+        cur = getattr(self, "_vocab_current", None)
+        try:
+            lb.selection_clear(0, "end")
+            for i, k in enumerate(self._vocab_nav_map):
+                if k == cur:
+                    lb.selection_set(i)
+                    lb.activate(i)
+                    lb.see(i)
+                    break
+        except Exception:
+            pass
+
+    def _vocab_on_nav(self, _event=None):
+        lb = self.vocab_nav
+        sel = lb.curselection()
+        if not sel:
+            return
+        idx = sel[0]
+        key = self._vocab_nav_map[idx] if idx < len(self._vocab_nav_map) else None
+        if not key:
+            self._vocab_restore_nav_selection()
+            return
+        if key == getattr(self, "_vocab_current", None):
+            return
+        if getattr(self, "_vocab_dirty", False):
+            ans = messagebox.askyesnocancel("术语库", "当前词表有未保存的修改，是否保存后再切换？\n「是」保存并切换 · 「否」放弃修改 · 「取消」留在当前词表")
+            if ans is None:
+                self._vocab_restore_nav_selection()
+                return
+            if ans and not self._vocab_save():
+                self._vocab_restore_nav_selection()
+                return
+            self._vocab_dirty = False
+        self._vocab_open_key(key)
+
+    def _vocab_open_key(self, key: str):
+        item = self._vocab_items.get(key)
+        if not item:
+            return
+        self._vocab_current = key
+        path: Path = item["path"]
+        try:
+            rel = str(path.relative_to(BASE))
+        except Exception:
+            rel = str(path)
+        self.vocab_title_var.set(("🔒 " if item.get("nsfw") else "") + item["label"])
+        self.vocab_path_var.set(rel)
+        self.vocab_desc_var.set(item["desc"])
+        try:
+            self.var_vocab_search.set("")
+        except Exception:
+            pass
+        self._vocab_dirty = False
+        self._vocab_readonly_note = ""
+        suffix = path.suffix.lower()
+        if not path.exists():
+            self._vocab_set_dirty(False)
+            self._vocab_show_text("", editable=False, note=f"文件不存在：{rel}\n\n点击「打开词表文件夹」查看词库目录，或用「新建词表」创建自定义词表。")
+            self.vocab_status_var.set(f"文件不存在：{rel}")
+            return
+        if suffix in (".tsv", ".csv"):
+            self._vocab_load_table(item, path)
+        elif suffix == ".xlsx":
+            self._vocab_set_dirty(False)
+            size_kb = path.stat().st_size / 1024.0
+            self._vocab_show_text("【表格文件（只读预览）】\n\n%s\n\n大小：%.1f KB\n请点击「打开当前文件」，用 Excel / WPS 等表格软件编辑后保存，再点「重新加载」。\n" % (rel, size_kb), editable=False, note="二进制表格文件，仅支持外部编辑。")
+            self.vocab_status_var.set("xlsx 表格文件：请用「打开当前文件」在表格软件中编辑")
+        elif suffix == ".py":
+            self._vocab_set_dirty(False)
+            try:
+                txt = path.read_text(encoding="utf-8-sig", errors="replace")
+            except Exception as e:
+                txt = "[读取失败] %s" % e
+            self._vocab_show_text(txt, editable=False, note="代码文件（只读预览）：如需修改请用「打开当前文件」在编辑器中打开。")
+            self.vocab_status_var.set("代码文件（只读预览）")
+        else:
+            size = path.stat().st_size
+            editable = size <= 2_000_000
+            try:
+                txt = path.read_text(encoding="utf-8-sig", errors="replace")
+            except Exception as e:
+                txt = "[读取失败] %s" % e
+            note = "" if editable else "文件较大（%.1f MB），已切换为只读预览。" % (size / 1048576.0)
+            self._vocab_show_text(txt, editable=editable, note=note)
+            self._vocab_editable = editable
+            self.vocab_status_var.set((note + "  " if note else "") + "文本文件：可直接编辑后点击「保存修改」" if editable else note)
+
+    def _vocab_show_text(self, txt: str, editable: bool, note: str = ""):
+        self._vocab_editable = editable
+        self._vocab_readonly_note = note
+        try:
+            self.vocab_table_wrap.pack_forget()
+        except Exception:
+            pass
+        self.vocab_text_wrap.pack(fill="both", expand=True)
+        t = self.vocab_text
+        t.configure(state="normal")
+        t.delete("1.0", "end")
+        t.insert("1.0", txt)
+        try:
+            t.edit_modified(False)
+            t.edit_reset()
+        except Exception:
+            pass
+        t.configure(state="normal" if editable else "disabled")
+
+    def _vocab_load_table(self, item: dict, path: Path):
+        size = path.stat().st_size
+        big = size > 2_000_000
+        info = self._vocab_read_tsv_file(path, max_rows=800 if big else None)
+        self._vocab_comments = info["comments"]
+        self._vocab_bom = info["bom"]
+        header = info["header"]
+        rows = info["rows"]
+        maxw = 2
+        if header:
+            maxw = max(maxw, len(header))
+        for r in rows:
+            if len(r) > maxw:
+                maxw = len(r)
+        if header:
+            self._vocab_has_header = True
+            self._vocab_header_n = len(header)
+            self._vocab_headers = list(header) + ["列%d" % (i + 1) for i in range(len(header), maxw)]
+        else:
+            self._vocab_has_header = False
+            self._vocab_header_n = 0
+            self._vocab_headers = ["列%d" % (i + 1) for i in range(maxw)]
+        self._vocab_all = [list(r) + [""] * (maxw - len(r)) for r in rows]
+        self._vocab_editable = not big
+        self._vocab_readonly_note = ("文件较大（%.1f MB），仅预览前 %d 行并已切换为只读：请用「打开当前文件」在外部编辑器修改。" % (size / 1048576.0, len(self._vocab_all))) if big else ""
+        self._vocab_dirty = False
+        self._vocab_show_table()
+
+    def _vocab_show_table(self):
+        try:
+            self.vocab_text_wrap.pack_forget()
+        except Exception:
+            pass
+        for ch in list(self.vocab_table_wrap.winfo_children()):
+            try:
+                ch.destroy()
+            except Exception:
+                pass
+        heads = self._vocab_headers
+        cols = ["c%d" % i for i in range(len(heads))]
+        box = tk.Frame(self.vocab_table_wrap, bg=C_CARD, highlightbackground=C_BORDER, highlightthickness=1)
+        box.pack(fill="both", expand=True)
+        tv = ttk.Treeview(box, columns=cols, show="headings", height=16, selectmode="extended")
+        for i, (c, h) in enumerate(zip(cols, heads)):
+            tv.heading(c, text=h)
+            w = 200 if i == 0 else (130 if len(str(h)) <= 6 else 180)
+            tv.column(c, width=w, minwidth=60, anchor="w", stretch=(len(heads) <= 4))
+        ys = ttk.Scrollbar(box, orient="vertical", command=tv.yview)
+        xs = ttk.Scrollbar(box, orient="horizontal", command=tv.xview)
+        tv.configure(yscrollcommand=ys.set, xscrollcommand=xs.set)
+        tv.grid(row=0, column=0, sticky="nsew")
+        ys.grid(row=0, column=1, sticky="ns")
+        xs.grid(row=1, column=0, sticky="ew")
+        box.rowconfigure(0, weight=1)
+        box.columnconfigure(0, weight=1)
+        tv.bind("<Double-Button-1>", lambda e: self._vocab_edit_row())
+        tv.bind("<Delete>", lambda e: self._vocab_del_row())
+        self.vocab_tree = tv
+        self._vocab_tree_cols = cols
+        self.vocab_table_wrap.pack(fill="both", expand=True)
+        self._vocab_render()
+
+    def _vocab_cell(self, row, k) -> str:
+        try:
+            v = str(row[k])
+        except Exception:
+            v = ""
+        v = v.replace("\t", " ").replace("\r", " ").replace("\n", " ")
+        return v if len(v) <= 200 else v[:197] + "..."
+
+    def _vocab_render(self):
+        tv = getattr(self, "vocab_tree", None)
+        if tv is None or not tv.winfo_exists():
+            return
+        try:
+            tv.delete(*tv.get_children())
+        except Exception:
+            pass
+        q = ""
+        try:
+            q = self.var_vocab_search.get().strip().lower()
+        except Exception:
+            pass
+        lim = 800
+        view = []
+        for i, row in enumerate(self._vocab_all):
+            if q and not any(q in str(c).lower() for c in row):
+                continue
+            view.append(i)
+            if len(view) > lim:
+                break
+        shown = view[:lim]
+        self._vocab_view = shown
+        cols = self._vocab_tree_cols
+        for i in shown:
+            vals = [self._vocab_cell(self._vocab_all[i], k) for k in range(len(cols))]
+            try:
+                tv.insert("", "end", iid=str(i), values=vals)
+            except Exception:
+                pass
+        total = len(self._vocab_all)
+        if q:
+            msg = "搜索「%s」匹配 %d%s 行（共 %d 行）" % (self.var_vocab_search.get().strip(), len(view), "+" if len(view) > lim else "", total)
+        else:
+            msg = "共 %d 行" % total
+        if len(view) > lim:
+            msg += "，当前只显示前 %d 行" % lim
+        if getattr(self, "_vocab_readonly_note", ""):
+            msg = self._vocab_readonly_note + ("  |  " + msg if msg else "")
+        if getattr(self, "_vocab_dirty", False):
+            msg += "   ● 有未保存修改"
+        self.vocab_status_var.set(msg)
+
+    def _vocab_set_dirty(self, flag: bool):
+        self._vocab_dirty = bool(flag)
+
+    def _vocab_text_modified(self, _event=None):
+        t = self.vocab_text
+        try:
+            if not t.edit_modified():
+                return
+            t.edit_modified(False)
+        except Exception:
+            return
+        if getattr(self, "_vocab_editable", False):
+            self._vocab_set_dirty(True)
+            self.vocab_status_var.set("● 有未保存修改（点击「保存修改」写回文件，自动备份原文件）")
+
+    def _vocab_on_search(self, _event=None):
+        if self.vocab_table_wrap.winfo_ismapped():
+            if getattr(self, "_vocab_search_after", None):
+                try:
+                    self.after_cancel(self._vocab_search_after)
+                except Exception:
+                    pass
+            self._vocab_search_after = self.after(220, self._vocab_render)
+
+    def _vocab_selected_indices(self) -> list[int]:
+        tv = getattr(self, "vocab_tree", None)
+        if tv is None or not tv.winfo_exists():
+            return []
+        out = []
+        try:
+            for iid in tv.selection():
+                if str(iid).isdigit():
+                    out.append(int(iid))
+        except Exception:
+            pass
+        return out
+
+    def _vocab_guard_editable(self) -> bool:
+        if not getattr(self, "_vocab_editable", False):
+            messagebox.showinfo("术语库", "当前视图为只读预览（文件较大、二进制表格或代码文件）。\n请用「打开当前文件」在外部软件中编辑，或切换到其他可编辑词表。")
+            return False
+        if getattr(self, "_vocab_current", None) is None:
+            return False
+        return True
+
+    def _vocab_prompt(self, title: str, label: str, initial: str = "") -> str | None:
+        top = tk.Toplevel(self)
+        top.title(title)
+        top.configure(bg=C_CARD)
+        top.transient(self)
+        top.resizable(False, False)
+        top.grab_set()
+        res = {"v": None}
+        body = tk.Frame(top, bg=C_CARD)
+        body.pack(fill="both", expand=True, padx=16, pady=14)
+        tk.Label(body, text=label, bg=C_CARD, fg=C_MUTED, font=F(9), anchor="w").pack(fill="x")
+        var = tk.StringVar(value=initial)
+        ent = tk.Entry(body, textvariable=var, font=F(10), width=46, relief="solid", bd=1, highlightthickness=0)
+        ent.pack(fill="x", pady=(4, 10), ipady=4)
+        btns = tk.Frame(body, bg=C_CARD)
+        btns.pack(fill="x")
+        def ok(_e=None):
+            res["v"] = var.get().strip()
+            top.destroy()
+        def cancel(_e=None):
+            res["v"] = None
+            top.destroy()
+        self._button(btns, "确定", ok, kind="primary").pack(side="right")
+        self._button(btns, "取消", cancel).pack(side="right", padx=(0, 6))
+        top.bind("<Escape>", cancel)
+        top.bind("<Return>", ok)
+        try:
+            top.update_idletasks()
+            x = self.winfo_rootx() + (self.winfo_width() - top.winfo_reqwidth()) // 2
+            y = self.winfo_rooty() + (self.winfo_height() - top.winfo_reqheight()) // 3
+            top.geometry("+%d+%d" % (max(0, x), max(0, y)))
+        except Exception:
+            pass
+        ent.focus_set()
+        ent.select_range(0, "end")
+        self.wait_window(top)
+        return res["v"]
+
+    def _vocab_row_dialog(self, title: str, values=None):
+        heads = self._vocab_headers
+        top = tk.Toplevel(self)
+        top.title(title)
+        top.configure(bg=C_CARD)
+        top.transient(self)
+        top.grab_set()
+        res = {"v": None}
+        body = tk.Frame(top, bg=C_CARD)
+        body.pack(fill="both", expand=True, padx=14, pady=12)
+        ents = []
+        for i, h in enumerate(heads):
+            tk.Label(body, text=h, bg=C_CARD, fg=C_MUTED, font=F(8), anchor="w").grid(row=i, column=0, sticky="w", padx=(0, 10), pady=3)
+            e = tk.Entry(body, font=F(9), width=72, relief="solid", bd=1, highlightthickness=0)
+            e.grid(row=i, column=1, sticky="ew", pady=3)
+            if values is not None and i < len(values):
+                e.insert(0, str(values[i]))
+            ents.append(e)
+        body.grid_columnconfigure(1, weight=1)
+        btns = tk.Frame(body, bg=C_CARD)
+        btns.grid(row=len(heads), column=0, columnspan=2, sticky="e", pady=(10, 0))
+        def ok(_e=None):
+            res["v"] = [e.get().replace("\t", " ").strip() for e in ents]
+            top.destroy()
+        def cancel(_e=None):
+            res["v"] = None
+            top.destroy()
+        self._button(btns, "确定", ok, kind="primary").pack(side="left", padx=(0, 6))
+        self._button(btns, "取消", cancel).pack(side="left")
+        top.bind("<Escape>", cancel)
+        top.bind("<Return>", ok)
+        try:
+            top.update_idletasks()
+            x = self.winfo_rootx() + (self.winfo_width() - top.winfo_reqwidth()) // 2
+            y = self.winfo_rooty() + (self.winfo_height() - top.winfo_reqheight()) // 3
+            top.geometry("+%d+%d" % (max(0, x), max(0, y)))
+        except Exception:
+            pass
+        if ents:
+            ents[0].focus_set()
+        self.wait_window(top)
+        return res["v"]
+
+    def _vocab_add_row(self):
+        if not self._vocab_guard_editable() or not self.vocab_table_wrap.winfo_ismapped():
+            return
+        vals = self._vocab_row_dialog("新增条目")
+        if vals is None:
+            return
+        vals = list(vals) + [""] * (len(self._vocab_headers) - len(vals))
+        self._vocab_all.append(vals[:len(self._vocab_headers)])
+        self._vocab_set_dirty(True)
+        try:
+            self.var_vocab_search.set("")
+        except Exception:
+            pass
+        self._vocab_render()
+        tv = self.vocab_tree
+        try:
+            iid = str(len(self._vocab_all) - 1)
+            if tv.exists(iid):
+                tv.selection_set(iid)
+                tv.see(iid)
+        except Exception:
+            pass
+
+    def _vocab_edit_row(self):
+        if not self._vocab_guard_editable() or not self.vocab_table_wrap.winfo_ismapped():
+            return
+        idxs = self._vocab_selected_indices()
+        if not idxs:
+            messagebox.showinfo("术语库", "请先在表格里点选要编辑的行（双击行也可以直接编辑）。")
+            return
+        i = idxs[0]
+        vals = self._vocab_row_dialog("编辑条目", self._vocab_all[i])
+        if vals is None:
+            return
+        vals = list(vals) + [""] * (len(self._vocab_headers) - len(vals))
+        self._vocab_all[i] = vals[:len(self._vocab_headers)]
+        self._vocab_set_dirty(True)
+        self._vocab_render()
+        try:
+            iid = str(i)
+            if self.vocab_tree.exists(iid):
+                self.vocab_tree.selection_set(iid)
+                self.vocab_tree.see(iid)
+        except Exception:
+            pass
+
+    def _vocab_del_row(self):
+        if not self._vocab_guard_editable() or not self.vocab_table_wrap.winfo_ismapped():
+            return
+        idxs = self._vocab_selected_indices()
+        if not idxs:
+            messagebox.showinfo("术语库", "请先在表格里点选要删除的行（可按住 Ctrl / Shift 多选）。")
+            return
+        if not messagebox.askyesno("术语库", "确定删除选中的 %d 条记录？\n（删除后需点击「保存修改」才会写入文件，原文件会自动备份）" % len(idxs)):
+            return
+        for i in sorted(set(idxs), reverse=True):
+            if 0 <= i < len(self._vocab_all):
+                del self._vocab_all[i]
+        self._vocab_set_dirty(True)
+        self._vocab_render()
+
+    def _vocab_backup(self, path: Path) -> Path | None:
+        if not path.exists():
+            return None
+        bdir = self._vocab_root() / "_backups"
+        bdir.mkdir(parents=True, exist_ok=True)
+        ts = time.strftime("%Y%m%d_%H%M%S")
+        dst = bdir / ("%s.%s%s.bak" % (path.stem, ts, path.suffix))
+        shutil.copy2(path, dst)
+        try:
+            olds = sorted(bdir.glob("%s.*.bak" % path.stem))
+            while len(olds) > 30:
+                olds.pop(0).unlink(missing_ok=True)
+        except Exception:
+            pass
+        return dst
+
+    def _vocab_save(self) -> bool:
+        item = self._vocab_items.get(getattr(self, "_vocab_current", None))
+        if not item:
+            return False
+        if not getattr(self, "_vocab_editable", False):
+            messagebox.showinfo("术语库", "当前词表为只读预览（文件过大、二进制表格或代码文件），不能直接保存。")
+            return False
+        path: Path = item["path"]
+        try:
+            if item["fmt"] == "text" or item["path"].suffix.lower() not in (".tsv", ".csv"):
+                txt = self.vocab_text.get("1.0", "end-1c")
+                if txt and not txt.endswith("\n"):
+                    txt += "\n"
+                self._vocab_backup(path)
+                path.write_text(txt, encoding="utf-8")
+            else:
+                self._vocab_backup(path)
+                out = list(self._vocab_comments)
+                if self._vocab_has_header and self._vocab_header_n:
+                    out.append("\t".join(self._vocab_headers[:self._vocab_header_n]))
+                for r in self._vocab_all:
+                    out.append("\t".join(str(x).replace("\t", " ").replace("\r", " ").replace("\n", " ") for x in r))
+                enc = "utf-8-sig" if self._vocab_bom else "utf-8"
+                path.write_text("\n".join(out) + "\n", encoding=enc)
+            self._vocab_set_dirty(False)
+            try:
+                self.vocab_status_var.set("已保存：%s（原文件已备份到 init/vocab/_backups/）" % path.name)
+                if hasattr(self, "var_status"):
+                    self.var_status.set("术语库已保存：%s" % path.name)
+            except Exception:
+                pass
+            return True
+        except Exception as e:
+            messagebox.showerror("术语库", "保存失败：%s" % e)
+            return False
+
+    def _vocab_reload_file(self):
+        cur = getattr(self, "_vocab_current", None)
+        if not cur:
+            return
+        if getattr(self, "_vocab_dirty", False):
+            if not messagebox.askyesno("术语库", "当前有未保存的修改，重新加载将丢弃这些修改，继续？"):
+                return
+        self._vocab_open_key(cur)
+
+    def _vocab_open_folder(self):
+        d = self._vocab_root()
+        try:
+            d.mkdir(parents=True, exist_ok=True)
+            self._open_path(d)
+        except Exception as e:
+            messagebox.showinfo("术语库", "无法打开文件夹：%s" % e)
+
+    def _vocab_open_file(self):
+        item = self._vocab_items.get(getattr(self, "_vocab_current", None))
+        if not item:
+            return
+        if getattr(self, "_vocab_dirty", False):
+            if not messagebox.askyesno("术语库", "当前有未保存的修改，先在外部软件打开文件可能导致修改丢失，继续？"):
+                return
+        self._open_path(item["path"])
+
+    def _vocab_new_table(self):
+        name = self._vocab_prompt("新建词表", "输入词表名称（将创建 init/vocab/custom/<名称>.tsv，列为：原文 / 译文）")
+        if not name:
+            return
+        safe = re.sub(r'[\\/:*?"<>|]+', "_", str(name)).strip()
+        if not safe:
+            return
+        if not safe.lower().endswith(".tsv"):
+            safe += ".tsv"
+        path = self._vocab_custom_dir() / safe
+        if path.exists():
+            messagebox.showinfo("术语库", "已存在同名词表：%s" % safe)
+            self._vocab_reload_catalog(select_key="custom::" + safe)
+            return
+        try:
+            path.write_text("原文\t译文\n", encoding="utf-8")
+        except Exception as e:
+            messagebox.showerror("术语库", "创建失败：%s" % e)
+            return
+        self._vocab_reload_catalog(select_key="custom::" + safe)
+        try:
+            if hasattr(self, "var_status"):
+                self.var_status.set("已新建词表：custom/%s" % safe)
+        except Exception:
+            pass
+
+    def _attach_tip(self, widget, text: str):
+        """悬停提示气泡（用于里番模式免责说明等）。"""
+        tip = {"win": None}
+        def show(_e=None):
+            if tip["win"] is not None:
+                return
+            try:
+                tw = tk.Toplevel(self)
+                tw.wm_overrideredirect(True)
+                tw.configure(bg=C_BORDER)
+                tk.Label(tw, text=text, bg=C_CARD, fg=C_TEXT, font=F(9), justify="left", padx=10, pady=7,
+                         wraplength=440, relief="flat").pack(padx=1, pady=1)
+                tw.update_idletasks()
+                x = widget.winfo_rootx() + 12
+                y = widget.winfo_rooty() + widget.winfo_height() + 8
+                sw = self.winfo_screenwidth()
+                if x + tw.winfo_reqwidth() > sw - 12:
+                    x = max(0, sw - tw.winfo_reqwidth() - 12)
+                tw.wm_geometry("+%d+%d" % (x, y))
+                tw.lift()
+                tip["win"] = tw
+            except Exception:
+                tip["win"] = None
+        def hide(_e=None):
+            try:
+                if tip["win"] is not None:
+                    tip["win"].destroy()
+            except Exception:
+                pass
+            tip["win"] = None
+        widget.bind("<Enter>", show, add="+")
+        widget.bind("<Leave>", hide, add="+")
+        widget.bind("<Button-1>", hide, add="+")
+
+    # --------------------------------------------------------- 里番模式（NSFW）
+    def _nsfw_on(self) -> bool:
+        try:
+            v = getattr(self, "var_nsfw", None)
+            if v is not None:
+                return bool(v.get())
+        except Exception:
+            pass
+        return bool(GUI_PREFS.get("nsfw_mode", False))
+
+    def _on_nsfw_toggle(self):
+        on = self._nsfw_on()
+        GUI_PREFS["nsfw_mode"] = on
+        try:
+            cfg = read_config()
+            cfg.setdefault("gui", {})["nsfw_mode"] = on
+            save_config(cfg)
+        except Exception:
+            pass
+        try:
+            if on:
+                self.lbl_nsfw_warn.grid()
+            else:
+                self.lbl_nsfw_warn.grid_remove()
+        except Exception:
+            pass
+        try:
+            if hasattr(self, "var_status"):
+                self.var_status.set("里番模式（NSFW 词库）：开启" if on else "里番模式（NSFW 词库）：关闭（按表番处理）")
+        except Exception:
+            pass
+
     # --------------------------------------------------------------- 日志页
     def _build_log_page(self):
         page = self._make_page("log")
@@ -8777,9 +9622,11 @@ class KoeSubGUI(tk.Tk):
         env["PYTHONUTF8"] = "1"
         env["PYTHONIOENCODING"] = "utf-8"
         env["PYTHONUNBUFFERED"] = "1"
+        env["SUBAUTO_DOMAIN"] = "hentai" if self._nsfw_on() else "normal"
         self.last_target = Path(target)
         self._clear_log()
         self._append("$ " + " ".join(cmd) + "\n\n")
+        self._append("[模式] 里番模式（NSFW 词库）：%s（SUBAUTO_DOMAIN=%s）\n\n" % ("开启" if self._nsfw_on() else "关闭", env.get("SUBAUTO_DOMAIN", "")))
         try:
             flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if IS_WIN else 0
             self.proc = subprocess.Popen(cmd, cwd=str(BASE), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
