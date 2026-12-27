@@ -94,7 +94,7 @@ _DEFAULT_UI_FONT = "Microsoft YaHei UI" if IS_WIN else ("PingFang SC" if IS_MAC 
 UI_FONT = _DEFAULT_UI_FONT
 FONT_DELTA = 0
 MONO_FONT = "Consolas" if IS_WIN else "Monospace"
-VERSION = "v0.6.2"
+VERSION = "v0.6.3"
 GUI_PREFS = {
     "font_family": UI_FONT,
     "font_size": 10,
@@ -601,16 +601,217 @@ def cues_to_srt(cues) -> str:
     return "\n".join(blocks)
 
 
-# 双语字幕样式：日文小字 / 中文大字，字体、颜色、大小、间距、描边、阴影分别可调
-SUB_STYLES = {
-    "ja": {"font": "Microsoft YaHei", "size": 34, "color": "#FFE7A3", "outline": "#000000",
-           "shadow": "#000000", "spacing": 1, "outline_w": 2, "shadow_w": 1, "bold": 0,
-           "canvas_size": 11, "canvas_bold": False},
-    "zh": {"font": "Microsoft YaHei", "size": 56, "color": "#FFFFFF", "outline": "#000000",
-           "shadow": "#000000", "spacing": 2, "outline_w": 3, "shadow_w": 1.5, "bold": 0,
-           "canvas_size": 15, "canvas_bold": True},
-    "gap": 10,
+# 双语字幕样式（对齐 Aegisub 样式编辑器字段）：日文副轨 JA / 中文主轨 Default，
+# 字体、字号、粗体/斜体/下划线/删除线、主色/次色/边框色/阴影色、边框、阴影、缩放、旋转、间距、
+# 对齐方式、左/右/垂直边距、不透明背景、编码全部独立可调，并保存到 config.json 的 gui.sub_styles。
+SUB_STYLE_DEFAULTS = {
+    "ja": {"font": "Microsoft YaHei", "size": 34, "color": "#FFE7A3", "color2": "#FFFFFF",
+           "outline": "#000000", "shadow": "#000000", "bold": 0, "italic": 0, "underline": 0,
+           "strikeout": 0, "spacing": 1, "outline_w": 2, "shadow_w": 1, "scale_x": 100,
+           "scale_y": 100, "angle": 0, "align": 2, "margin_l": 60, "margin_r": 60,
+           "margin_v": 122, "opaque": 0, "encoding": 1},
+    "zh": {"font": "Microsoft YaHei", "size": 56, "color": "#FFFFFF", "color2": "#FFFFFF",
+           "outline": "#000000", "shadow": "#000000", "bold": 1, "italic": 0, "underline": 0,
+           "strikeout": 0, "spacing": 2, "outline_w": 3, "shadow_w": 1.5, "scale_x": 100,
+           "scale_y": 100, "angle": 0, "align": 2, "margin_l": 60, "margin_r": 60,
+           "margin_v": 48, "opaque": 0, "encoding": 1},
 }
+SUB_STYLE_KEYS = ("ja", "zh")
+
+
+def _default_sub_styles() -> dict:
+    st = {"ja": dict(SUB_STYLE_DEFAULTS["ja"]), "zh": dict(SUB_STYLE_DEFAULTS["zh"]), "gap": 10}
+    return st
+
+
+def load_sub_styles() -> dict:
+    """读取用户保存的字幕样式；旧配置缺字段时按默认值补齐。"""
+    st = _default_sub_styles()
+    try:
+        cfg = read_config()
+        saved = (cfg.get("gui") or {}).get("sub_styles") or {}
+        if isinstance(saved, dict):
+            for k in SUB_STYLE_KEYS:
+                if isinstance(saved.get(k), dict):
+                    for kk in SUB_STYLE_DEFAULTS[k]:
+                        if kk in saved[k]:
+                            st[k][kk] = saved[k][kk]
+            try:
+                st["gap"] = max(0, min(80, float(saved.get("gap", st["gap"]))))
+            except Exception:
+                pass
+    except Exception:
+        pass
+    return st
+
+
+def save_sub_styles(st: dict) -> None:
+    try:
+        cfg = read_config()
+        g = cfg.setdefault("gui", {})
+        g["sub_styles"] = {"ja": dict(st["ja"]), "zh": dict(st["zh"]), "gap": float(st.get("gap", 10))}
+        save_config(cfg)
+    except Exception:
+        pass
+
+
+SUB_STYLES = load_sub_styles()
+
+
+_PIL_FONT_FILES = {
+    "microsoft yahei": ("msyh.ttc", "msyhbd.ttc"), "微软雅黑": ("msyh.ttc", "msyhbd.ttc"),
+    "simhei": ("simhei.ttf", "simhei.ttf"), "黑体": ("simhei.ttf", "simhei.ttf"),
+    "simsun": ("simsun.ttc", "simsun.ttc"), "宋体": ("simsun.ttc", "simsun.ttc"),
+    "nsimsun": ("simsun.ttc", "simsun.ttc"), "kaiti": ("simkai.ttf", "simkai.ttf"),
+    "楷体": ("simkai.ttf", "simkai.ttf"), "fangsong": ("simfang.ttf", "simfang.ttf"),
+    "arial": ("arial.ttf", "arialbd.ttf"), "segoe ui": ("segoeui.ttf", "segoeuib.ttf"),
+    "meiryo": ("meiryo.ttc", "meiryob.ttc"), "yu gothic": ("YuGothM.ttc", "YuGothB.ttc"),
+    "msgothic": ("msgothic.ttc", "msgothic.ttc"), "ms mincho": ("msmincho.ttc", "msmincho.ttc"),
+    "consolas": ("consola.ttf", "consolab.ttf"),
+}
+
+
+def _pil_load_font(family, px, bold=False):
+    from PIL import ImageFont
+    fam = str(family or "").strip().lower()
+    wdir = os.environ.get("WINDIR", r"C:\Windows")
+    cands = []
+    if fam in _PIL_FONT_FILES:
+        cands.append(os.path.join(wdir, "Fonts", _PIL_FONT_FILES[fam][1 if bold else 0]))
+        cands.append(os.path.join(wdir, "Fonts", _PIL_FONT_FILES[fam][0]))
+    if family:
+        cands.append(str(family))
+    cands += [os.path.join(wdir, "Fonts", "msyhbd.ttc" if bold else "msyh.ttc"),
+              os.path.join(wdir, "Fonts", "msyh.ttc"), "simhei.ttf", "arial.ttf"]
+    for c in cands:
+        try:
+            return ImageFont.truetype(c, max(4, int(px)))
+        except Exception:
+            continue
+    try:
+        return ImageFont.load_default()
+    except Exception:
+        return None
+
+
+def _pil_hex(color, default=(255, 255, 255), alpha=255):
+    try:
+        h = str(color).strip().lstrip("#")
+        if len(h) == 3:
+            h = "".join(ch * 2 for ch in h)
+        return (int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16), int(alpha))
+    except Exception:
+        return (default[0], default[1], default[2], int(alpha))
+
+
+def _pil_draw_styled_line(img, text, style, cx, cy, px_scale=0.8):
+    """在 PIL RGBA 图像上按 ASS 样式绘制一行字幕：字体/字号/粗斜/描边/阴影/间距/
+    水平垂直缩放/旋转/下划线/删除线/不透明背景全部生效（与导出 ASS 的 Style 字段一致）。"""
+    from PIL import Image, ImageDraw
+    size = float(style.get("size", 48)) * px_scale
+    px = max(6, int(round(size * max(0.2, float(style.get("scale_y", 100)) / 100.0))))
+    font = _pil_load_font(style.get("font"), px, bool(style.get("bold")))
+    if font is None:
+        return (0, 0)
+    spacing = float(style.get("spacing", 0)) * px_scale
+    outline_w = max(0.0, float(style.get("outline_w", 0)) * px_scale)
+    shadow_w = max(0.0, float(style.get("shadow_w", 0)) * px_scale)
+    widths = []
+    for ch in text:
+        try:
+            widths.append(float(font.getlength(ch)))
+        except Exception:
+            widths.append(float(px))
+    total_w = sum(widths) + spacing * max(0, len(text) - 1)
+    try:
+        asc, desc = font.getmetrics()
+    except Exception:
+        asc, desc = px, int(px * 0.25)
+    line_h = asc + desc
+    pad = int(max(10, outline_w + shadow_w + 8))
+    sx = max(0.2, float(style.get("scale_x", 100)) / 100.0)
+    layer = Image.new("RGBA", (max(8, int((total_w + pad * 2) * sx)), max(8, int(line_h + pad * 2))), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(layer)
+
+    def _put(x0, y0, fill, sw=0.0, sf=None):
+        xx = x0
+        for i, ch in enumerate(text):
+            try:
+                draw.text((xx, y0), ch, font=font, fill=fill, stroke_width=int(round(sw)), stroke_fill=sf or fill)
+            except Exception:
+                pass
+            xx += widths[i] + spacing
+
+    bx = float(pad)
+    by = float(pad)
+    main_col = _pil_hex(style.get("color", "#FFFFFF"))
+    out_col = _pil_hex(style.get("outline", "#000000"))
+    sh_col = _pil_hex(style.get("shadow", "#000000"), alpha=170)
+    if shadow_w > 0:
+        _put(bx + shadow_w, by + shadow_w, sh_col, sw=outline_w if not style.get("opaque") else 0, sf=sh_col)
+    if style.get("opaque"):
+        draw.rectangle((bx - 2, by, bx + total_w + outline_w, by + line_h + outline_w * 0.4), fill=out_col)
+        _put(bx, by, main_col)
+    elif outline_w > 0:
+        _put(bx, by, main_col, sw=outline_w, sf=out_col)
+    else:
+        _put(bx, by, main_col)
+    if style.get("underline"):
+        yl = by + asc + max(1.0, px * 0.07)
+        draw.line((bx, yl, bx + total_w, yl), fill=main_col, width=max(1, int(round(px * 0.06))))
+    if style.get("strikeout"):
+        ys = by + asc * 0.55
+        draw.line((bx, ys, bx + total_w, ys), fill=main_col, width=max(1, int(round(px * 0.06))))
+    angle = float(style.get("angle", 0))
+    if abs(angle) > 0.01:
+        try:
+            layer = layer.rotate(-angle, expand=True, resample=Image.BICUBIC)
+        except Exception:
+            pass
+    x = int(round(cx - layer.width / 2.0))
+    y = int(round(cy - layer.height / 2.0))
+    try:
+        img.alpha_composite(layer, dest=(max(0, x), max(0, y)),
+                            source=(max(0, -x), max(0, -y)))
+    except Exception:
+        try:
+            img.paste(layer, (x, y), layer)
+        except Exception:
+            pass
+    return layer.size
+
+
+def render_style_preview(styles, w=520, h=190):
+    """样式编辑器实时预览：Aegisub 蓝灰棋盘格背景上绘制中日双语示例。"""
+    from PIL import Image, ImageDraw
+    w, h = max(60, int(w)), max(40, int(h))
+    bg = Image.new("RGBA", (w, h), (108, 126, 148, 255))
+    d = ImageDraw.Draw(bg)
+    step = max(8, int(min(w, h) / 10))
+    for yy in range(0, h, step):
+        for xx in range(0, w, step):
+            if ((xx // step) + (yy // step)) % 2 == 0:
+                d.rectangle((xx, yy, xx + step - 1, yy + step - 1), fill=(118, 137, 160, 255))
+    ja_s = styles.get("ja", {})
+    zh_s = styles.get("zh", {})
+    scale = 0.8 * min(1.0, w / 520.0)
+    gap = float(styles.get("gap", 10)) * scale
+    h_zh = float(zh_s.get("size", 56)) * 1.15 * scale
+    h_ja = float(ja_s.get("size", 34)) * 1.15 * scale
+    total = h_ja + gap + h_zh
+    top = h - 14 - total
+    if top < 6:
+        scale *= max(0.35, (h - 20) / max(1.0, total))
+        gap = float(styles.get("gap", 10)) * scale
+        h_zh = float(zh_s.get("size", 56)) * 1.15 * scale
+        h_ja = float(ja_s.get("size", 34)) * 1.15 * scale
+        total = h_ja + gap + h_zh
+        top = h - 10 - total
+    zh_cy = top + h_ja + gap + h_zh / 2.0
+    ja_cy = top + h_ja / 2.0
+    _pil_draw_styled_line(bg, "即使知道也停不下来", zh_s, w / 2.0, zh_cy, px_scale=scale)
+    _pil_draw_styled_line(bg, "わかっても止まらない", ja_s, w / 2.0, ja_cy, px_scale=scale)
+    return bg.convert("RGB")
 
 
 def _ass_hex(color: str, alpha: int = 0) -> str:
@@ -624,16 +825,66 @@ def _ass_hex(color: str, alpha: int = 0) -> str:
         return "&H00000000"
 
 
-def _ass_style_def(name: str, s: dict, margin_v: int = 48) -> str:
-    return ("Style: %s,%s,%d,%s,&H000000FF,%s,%s,%d,0,0,0,100,100,%.1f,0,1,%.1f,%.1f,2,60,60,%d,1" % (
-        name, s["font"], int(s["size"]), _ass_hex(s["color"]), _ass_hex(s["outline"]),
-        _ass_hex(s["shadow"], 128), int(s.get("bold", 0)), float(s.get("spacing", 0)),
-        float(s.get("outline_w", 2)), float(s.get("shadow_w", 1)), int(margin_v)))
+def _si(v, default: int = 0) -> int:
+    try:
+        return int(round(float(v)))
+    except Exception:
+        return default
+
+
+def _sf(v, default: float = 0.0) -> float:
+    try:
+        return float(v)
+    except Exception:
+        return default
+
+
+def _ass_style_def(name: str, s: dict) -> str:
+    """按 ASS V4+ Styles 的 23 个字段输出完整样式定义（Aegisub 同款）。"""
+    def _bool(k):
+        return -1 if s.get(k) else 0
+    return ("Style: %s,%s,%d,%s,%s,%s,%s,%d,%d,%d,%d,%d,%d,%.1f,%.1f,%d,%.1f,%.1f,%d,%d,%d,%d,%d" % (
+        name, str(s.get("font", "Microsoft YaHei")), _si(s.get("size", 48), 48),
+        _ass_hex(s.get("color", "#FFFFFF")), _ass_hex(s.get("color2", "#FFFFFF")),
+        _ass_hex(s.get("outline", "#000000")), _ass_hex(s.get("shadow", "#000000"), 128),
+        _bool("bold"), _bool("italic"), _bool("underline"), _bool("strikeout"),
+        _si(s.get("scale_x", 100), 100), _si(s.get("scale_y", 100), 100),
+        _sf(s.get("spacing", 0)), _sf(s.get("angle", 0)),
+        3 if s.get("opaque") else 1, _sf(s.get("outline_w", 2)), _sf(s.get("shadow_w", 1)),
+        _si(s.get("align", 2), 2), _si(s.get("margin_l", 60), 60), _si(s.get("margin_r", 60), 60),
+        _si(s.get("margin_v", 48), 48), _si(s.get("encoding", 1), 1)))
+
+
+def sub_lang_of_text(text: str) -> str:
+    """判断一条字幕属于哪条轨：ja=日文副轨，zh=中文主轨，bi=中日双语。"""
+    ja, zh = split_cue_languages(str(text or ""))
+    if ja and zh and ja.strip() != zh.strip():
+        return "bi"
+    if ja and not zh:
+        return "ja"
+    return "zh"
+
+
+def cue_cps(cue) -> str:
+    """字/秒（Aegisub 字幕表列）：文本字符数 ÷ 时长。"""
+    try:
+        a, b = _cue_times(cue[0], cue[1], fallback=0.0)
+        dur = max(0.001, b - a)
+        txt = str(cue[2]).replace("\n", "").replace("\r", "").replace(" ", "").replace("\u3000", "")
+        v = len(txt) / dur
+        return ("%.1f" % v) if v < 100 else str(int(round(v)))
+    except Exception:
+        return "-"
+
+
+def cue_style_label(text: str) -> str:
+    """字幕表「样式」列：按文本语言显示所属轨道的 ASS 样式名。"""
+    return {"bi": "JA+Default", "ja": "JA", "zh": "Default"}.get(sub_lang_of_text(text), "Default")
 
 
 def cues_to_ass(cues, hint: str | None = None) -> str:
     """导出 ASS：中日双语拆成两条独立 Dialogue（JA 小字在上一行 / Default 中文大字在下一行），
-    各自样式独立字体/颜色/大小/间距/描边/阴影；拖动位置以块中心换算成两条 \\pos。"""
+    各自样式独立字体/颜色/大小/间距/描边/阴影/对齐边距；拖动位置以块中心换算成两条 \\pos。"""
     ja_s = SUB_STYLES["ja"]
     zh_s = SUB_STYLES["zh"]
     gap = float(SUB_STYLES.get("gap", 10))
@@ -651,8 +902,7 @@ Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour,
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
-""" % (_ass_style_def("JA", ja_s, int(round(48 + float(zh_s["size"]) * 1.15 + gap))),
-       _ass_style_def("Default", zh_s, 48))
+""" % (_ass_style_def("JA", ja_s), _ass_style_def("Default", zh_s))
     lines = [header.rstrip("\n")]
 
     def _pos_of(c):
@@ -693,7 +943,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                 ov_ja = "{\\an5\\pos(%d,%d)}" % (bx, y_ja)
                 ov_zh = "{\\an5\\pos(%d,%d)}" % (bx, y_zh)
             else:
-                # 没拖动过：靠 JA/Default 两个 Style 各自的 MarginV 自动上下分离，不写 \pos
+                # 没拖动过：靠 JA/Default 两个 Style 各自的 Alignment/MarginV 自动上下分离，不写 \pos
                 ov_ja = ov_zh = ""
             lines.append("Dialogue: 1,%s,%s,JA,,0,0,0,,%s%s" % (t0, t1, ov_ja, _fmt_text(ja)))
             lines.append("Dialogue: 0,%s,%s,Default,,0,0,0,,%s%s" % (t0, t1, ov_zh, _fmt_text(zh)))
@@ -701,8 +951,8 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             ov = "{\\an5\\pos(%d,%d)}" % pos if pos else ""
             lines.append("Dialogue: 0,%s,%s,Default,,0,0,0,,%s%s" % (t0, t1, ov, _fmt_text(zh)))
         elif ja:
-            bx, by = pos if pos else (960, 990)
-            lines.append("Dialogue: 0,%s,%s,JA,,0,0,0,,{\\an5\\pos(%d,%d)}%s" % (t0, t1, bx, by, _fmt_text(ja)))
+            ov = "{\\an5\\pos(%d,%d)}" % pos if pos else ""
+            lines.append("Dialogue: 0,%s,%s,JA,,0,0,0,,%s%s" % (t0, t1, ov, _fmt_text(ja)))
         else:
             lines.append("Dialogue: 0,%s,%s,Default,,0,0,0,,%s" % (t0, t1, raw))
     return "\n".join(lines) + "\n"
@@ -967,6 +1217,56 @@ def waveform_peaks(wav_path: Path, buckets: int = 1200) -> list:
             peaks.append(max(abs(hi), abs(lo)))
         mx = max(peaks) or 1
         return [min(1.0, p / float(mx)) for p in peaks[:buckets]]
+    except Exception:
+        return []
+
+
+def audio_spectrum(wav_path: Path, columns: int = 180, bins: int = 18) -> list:
+    """生成音频频谱矩阵（Aegisub 音频频谱风格）：columns 列 × bins 个对数频段，值 0..1。"""
+    try:
+        import wave as _wave
+        import array as _array
+        with _wave.open(str(wav_path), "rb") as w:
+            n = w.getnframes()
+            sr = w.getframerate() or 16000
+            sw = w.getsampwidth()
+            raw = w.readframes(n)
+        if sw != 2 or not raw:
+            return []
+        samples = _array.array("h")
+        samples.frombytes(raw[: len(raw) // 2 * 2])
+        total = len(samples)
+        if total <= 0:
+            return []
+        import numpy as np
+        hop = max(1, total // columns)
+        nfft = 1024
+        f_lo, f_hi = 50.0, float(min(8000.0, sr / 2.0))
+        edges = [f_lo * (f_hi / f_lo) ** (bi / float(bins)) for bi in range(bins + 1)]
+        mat = []
+        for ci in range(columns):
+            s0 = ci * hop
+            seg = samples[s0: s0 + hop]
+            if len(seg) < 64:
+                mat.append([0.0] * bins)
+                continue
+            chunk = np.frombuffer(seg.tobytes(), dtype=np.int16).astype(np.float32)[:nfft]
+            if len(chunk) < 64:
+                mat.append([0.0] * bins)
+                continue
+            spec = np.abs(np.fft.rfft(chunk * np.hanning(len(chunk))))
+            freqs = np.fft.rfftfreq(len(chunk), 1.0 / sr)
+            row = []
+            for bi in range(bins):
+                mask = (freqs >= edges[bi]) & (freqs < edges[bi + 1])
+                row.append(float(spec[mask].mean()) if bool(mask.any()) else 0.0)
+            mat.append(row)
+        mx = 0.0
+        for row in mat:
+            if row:
+                mx = max(mx, max(row))
+        mx = mx or 1.0
+        return [[min(1.0, math.sqrt(v / mx)) for v in row] for row in mat]
     except Exception:
         return []
 
@@ -1391,6 +1691,10 @@ class KoeSubGUI(tk.Tk):
         self._video_photo = None
         self._tl_pad = 8
         self._tl_playhead = None
+        self._tl_view_start = 0.0
+        self._tl_view_dur = 0.0
+        self._tl_zoom = 1.0
+        self._spectrum: list = []
         self._current_page = "generate"
         self._quiet_select = False
         self._subtitle_tmp = Path(tempfile.gettempdir()) / "koesub_preview_frames"
@@ -2005,6 +2309,25 @@ class KoeSubGUI(tk.Tk):
             None,
             cmd("搜索字幕", self._focus_search, "Ctrl+F"),
         ])
+        sub("字幕", [
+            cmd("样式编辑器…", self._open_style_editor, "Ctrl+T"),
+            None,
+            cmd("设开始 = 当前播放时间", lambda: self._set_cue_edge("start"), "Ctrl+["),
+            cmd("设结束 = 当前播放时间", lambda: self._set_cue_edge("end"), "Ctrl+]"),
+            None,
+            cmd("在光标处拆分为两句", self._split_cue_at_playhead, "Ctrl+K"),
+            cmd("与下一句合并", self._join_next_cue, "Ctrl+J"),
+            None,
+            cmd("上移", lambda: self._move_cue(-1), "Alt+↑"),
+            cmd("下移", lambda: self._move_cue(1), "Alt+↓"),
+            cmd("按开始时间排序", self._sort_cues),
+            None,
+            cmd("整体平移时间…", self._open_shift_times),
+            cmd("查找与替换…", self._open_replace_dialog, "Ctrl+H"),
+            None,
+            cmd("新增字幕", self._menu_add_cue, "Insert"),
+            cmd("删除选中字幕", self._menu_delete_cue, "Delete"),
+        ])
         sub("视图", [
             cmd("生成字幕", lambda: self.show_page("generate"), "Ctrl+1"),
             cmd("字幕预览与校对", lambda: self.show_page("preview"), "Ctrl+2"),
@@ -2022,8 +2345,12 @@ class KoeSubGUI(tk.Tk):
             None,
             cmd("播放 / 暂停", self._toggle_play, "Space"),
             cmd("重播", self._replay, "Ctrl+R"),
-            cmd("上一句", self._prev_cue, "Left"),
-            cmd("下一句", self._next_cue, "Right"),
+            cmd("快退 1 秒", lambda: self._seek_step(-1.0), "Left"),
+            cmd("快进 1 秒", lambda: self._seek_step(1.0), "Right"),
+            cmd("上一句", self._prev_cue, "↑"),
+            cmd("下一句", self._next_cue, "↓"),
+            cmd("缩放音频时间轴", lambda: self._tl_zoom_step(1.6, None), "Ctrl+滚轮"),
+            cmd("复位音频时间轴", self._reset_tl_zoom),
         ])
         tools_menu = [
             cmd("开始生成字幕", self._run, "F5"),
@@ -2085,6 +2412,15 @@ class KoeSubGUI(tk.Tk):
         key(self._run, "<F5>")
         key(self._stop, "<Escape>")
         key(self._replay, "<Control-r>", page="preview")
+        # Aegisub 风格字幕快捷键：样式编辑器 / 设开始结束 / 拆分合并 / 上下移动 / 查找替换
+        key(self._open_style_editor, "<Control-t>")
+        key(lambda: self._set_cue_edge("start"), "<Control-bracketleft>", page="preview")
+        key(lambda: self._set_cue_edge("end"), "<Control-bracketright>", page="preview")
+        key(self._split_cue_at_playhead, "<Control-k>", page="preview")
+        key(self._join_next_cue, "<Control-j>", page="preview")
+        key(self._open_replace_dialog, "<Control-h>", page="preview")
+        key(lambda: self._move_cue(-1), "<Alt-Up>", page="preview")
+        key(lambda: self._move_cue(1), "<Alt-Down>", page="preview")
         for i, k in enumerate(["generate", "preview", "models", "log", "appearance", "about"], 1):
             key(lambda kk=k: self.show_page(kk), f"<Control-Key-{i}>")
         for acc, fn in [("<space>", self._toggle_play),
@@ -2509,20 +2845,46 @@ class KoeSubGUI(tk.Tk):
         self._set_shortcut_card(GUI_PREFS["show_shortcut_card"])
         self._save_layout_prefs()
 
+    def _place_hsplit(self, x_logical, remember: bool = False):
+        """把视频/校对区左右分隔条放到指定逻辑像素位置（不写配置，供悬停放大等临时布局用）。"""
+        try:
+            if not (hasattr(self, "_preview_body") and self._preview_body.winfo_exists()):
+                return
+            self._preview_body.update_idletasks()
+            body_logical = self._preview_body.winfo_width() / max(0.5, UI_SCALE)
+            x = max(320, min(max(360, int(body_logical) - 260), int(x_logical)))
+            self._preview_body.sash_place(0, S(x), 0)
+            if remember:
+                GUI_PREFS["preview_split"] = int(x)
+        except Exception:
+            pass
+
+    def _place_vsplit(self, ratio: float, remember: bool = False):
+        """把上方（视频+频谱/校对）与下方（全宽字幕表）的横向分隔条放到指定比例。"""
+        try:
+            main = self._preview_main
+            if not main.winfo_exists():
+                return
+            h = main.winfo_height()
+            if h < 200:
+                return
+            ratio = max(0.24, min(0.82, float(ratio)))
+            self._vsash_ratio = ratio
+            if remember:
+                self._vsash_base_ratio = ratio
+            self._vsash_h = h
+            log_y = max(110, int(round((h / max(0.5, UI_SCALE)) * ratio)))
+            main.sash_place(0, 0, S(log_y))
+            self._vsash_inited = True
+            if remember:
+                GUI_PREFS["vsash_ratio"] = round(float(ratio), 3)
+        except Exception:
+            pass
+
     def _set_preview_split(self, x: int):
         try:
             x = max(320, min(1400, int(x)))
-            if hasattr(self, "_preview_body") and self._preview_body.winfo_exists():
-                self._preview_body.update_idletasks()
-                try:
-                    # 允许视频侧放大到占主体 72%（给右侧校对区留约 360 物理 px）
-                    body_logical = self._preview_body.winfo_width() / max(0.5, UI_SCALE)
-                    max_x = max(360, int(body_logical) - 260)
-                    x = max(320, min(max_x, int(x)))
-                except Exception:
-                    pass
-                self._preview_body.sash_place(0, S(x), 0)
-                GUI_PREFS["preview_split"] = int(x)
+            self._place_hsplit(x, remember=True)
         except Exception:
             pass
 
@@ -2547,6 +2909,94 @@ class KoeSubGUI(tk.Tk):
                 if hasattr(self, "btn_video_big"):
                     self.btn_video_big.config(text="还原视频")
             self.after(80, self._save_layout_prefs)
+        except Exception:
+            pass
+
+    # ---------------- 三区悬停放大：视频区 / 字幕表 / 手动校对区 ----------------
+    def _zone_of_widget(self, w):
+        """判断某个控件属于哪个区域：video（视频）/ table（字幕表）/ editor（校对+频谱）。"""
+        try:
+            for name, z in (("video", getattr(self, "_zone_video", None)),
+                            ("table", getattr(self, "_zone_table", None)),
+                            ("editor", getattr(self, "_zone_editor", None))):
+                if z is None:
+                    continue
+                cur = w
+                depth = 0
+                while cur is not None and depth < 12:
+                    if str(cur) == str(z):
+                        return name
+                    cur = getattr(cur, "master", None)
+                    depth += 1
+        except Exception:
+            pass
+        return None
+
+    def _apply_zone_focus(self, zone):
+        """鼠标光标在哪个区域，就把那个区域放大、另外两个缩小；Ctrl+滚轮可在该区域继续加码。"""
+        self._zone_cur = zone
+        try:
+            z = float(self._zone_zoom.get(zone, 1.0)) if zone else 1.0
+        except Exception:
+            z = 1.0
+        z = max(0.8, min(1.8, z))
+        try:
+            body = getattr(self, "_preview_body", None)
+            body_logical = (body.winfo_width() / max(0.5, UI_SCALE)) if (body is not None and body.winfo_exists()) else 900.0
+        except Exception:
+            body_logical = 900.0
+        base_x = int(GUI_PREFS.get("preview_split", 480))
+        base_r = float(getattr(self, "_vsash_base_ratio", 0.58) or 0.58)
+        if zone == "video":
+            # 视频区：左侧分栏拉宽 + 上区略增
+            frac = min(0.74, 0.42 + 0.22 * z)
+            self._place_hsplit(int(body_logical * frac), remember=False)
+            self._place_vsplit(min(0.68, 0.50 + 0.08 * z), remember=False)
+        elif zone == "table":
+            # 下方字幕表：下区占大头，上区压到约 40% 以下
+            self._place_hsplit(base_x, remember=False)
+            self._place_vsplit(max(0.24, 0.56 - 0.16 * z), remember=False)
+        elif zone == "editor":
+            # 手动校对（右侧）：右栏拉宽 + 上区增高
+            frac = max(0.27, 0.50 - 0.12 * z)
+            self._place_hsplit(int(body_logical * frac), remember=False)
+            self._place_vsplit(min(0.80, 0.50 + 0.16 * z), remember=False)
+        else:
+            self._place_hsplit(base_x, remember=False)
+            self._place_vsplit(base_r, remember=False)
+
+    def _on_zone_wheel(self, event, zone):
+        """Ctrl+滚轮：在当前区域继续放大 / 缩小（0.8x ~ 1.8x）。"""
+        try:
+            d = 1 if int(getattr(event, "delta", 0)) > 0 else -1
+            cur = float(self._zone_zoom.get(zone, 1.0)) + 0.1 * d
+            self._zone_zoom[zone] = max(0.8, min(1.8, round(cur, 2)))
+            self._apply_zone_focus(zone)
+        except Exception:
+            pass
+        return "break"
+
+    def _zone_hover_poll(self):
+        """每 240ms 检查一次鼠标悬停区域，命中新区域就切换放大布局。"""
+        try:
+            if not self.winfo_exists():
+                return
+            page = getattr(self, "_current_page", "")
+            if page == "preview":
+                if bool(GUI_PREFS.get("zone_auto_zoom", True)) and getattr(self, "_zone_suspend", 0) <= 0:
+                    st = getattr(self, "_style_win", None)
+                    if not (st is not None and getattr(st, "winfo_exists", lambda: False)()):
+                        px, py = self.winfo_pointerxy()
+                        w = self.winfo_containing(px, py)
+                        if w is not None:
+                            z = self._zone_of_widget(w)
+                            if z is not None and z != getattr(self, "_zone_cur", None):
+                                self._apply_zone_focus(z)
+        except Exception:
+            pass
+        try:
+            if self.winfo_exists():
+                self.after(240, self._zone_hover_poll)
         except Exception:
             pass
 
@@ -2826,6 +3276,12 @@ class KoeSubGUI(tk.Tk):
             except Exception:
                 pass
         self._current_page = key
+        if key != "preview" and getattr(self, "_zone_cur", None):
+            self._zone_cur = None
+            try:
+                self.after(80, lambda: self._apply_zone_focus(None))
+            except Exception:
+                pass
         if key == "preview":
             try:
                 self.focus_set()
@@ -2996,25 +3452,64 @@ class KoeSubGUI(tk.Tk):
             self.asr_hint.configure(text="C2 最快，MOSS 最准，MOSS 快速兼顾速度与质量。")
 
     # -------------------------------------------------------------- 预览页
+    def _init_preview_vsash(self, force: bool = False):
+        """Aegisub 式上下布局：上方视频 + 音频/编辑区，下方全宽字幕表。
+        首次显示和窗口高度变化时把横向分隔条放到 62%，用户手动拖动后不再自动覆盖。"""
+        try:
+            main = self._preview_main
+            if not main.winfo_exists():
+                return
+            h = main.winfo_height()
+            if h < 200:
+                return
+            if getattr(self, "_vsash_user", False):
+                return
+            last = getattr(self, "_vsash_h", 0)
+            if not force and abs(h - last) < 30 and getattr(self, "_vsash_inited", False):
+                return
+            self._vsash_h = h
+            # sash_place 的坐标按 UI 逻辑单位（tk scaling）解释，需要 S() 换算成物理像素
+            target_logical = max(120, int(round((h / max(0.5, UI_SCALE)) * float(getattr(self, "_vsash_base_ratio", 0.58) or 0.58))))
+            main.sash_place(0, 0, S(target_logical))
+            self._vsash_inited = True
+        except Exception:
+            pass
+
+    def _on_vsash_user(self, event=None):
+        try:
+            if event is not None and str(event.widget) == str(self._preview_main):
+                self._vsash_user = True
+        except Exception:
+            pass
+
     def _build_preview_page(self):
         page = self._make_page("preview")
 
         top = tk.Frame(page, bg=C_BG)
-        top.pack(fill="x", pady=(0, 8))
+        top.pack(fill="x", pady=(0, 6))
         self.var_preview = tk.StringVar(value="尚未加载字幕")
         tk.Label(top, textvariable=self.var_preview, bg=C_BG, fg=C_MUTED, font=F(9)).pack(side="left", fill="x", expand=True)
         self._button(top, "刷新", lambda: self._load_preview(auto=True), kind="ghost").pack(side="right", padx=(6, 0))
         self._button(top, "打开字幕文件…", self._pick_subtitle, kind="ghost").pack(side="right", padx=(6, 0))
         self._button(top, "打开输出目录", self._open_out, kind="ghost").pack(side="right", padx=(6, 0))
+        self._btn_subtools = self._button(top, "字幕工具 ▾", lambda: self._show_subtitle_menu(self._btn_subtools), kind="ghost")
+        self._btn_subtools.pack(side="right", padx=(6, 0))
+        self._button(top, "样式编辑器…", self._open_style_editor, kind="ghost").pack(side="right", padx=(6, 0))
 
-        body = tk.PanedWindow(page, orient="horizontal", bg=C_BORDER, sashwidth=5, sashrelief="flat",
+        # 外层面板：上（视频 + 音频频谱/校对） / 下（全宽字幕表）——对齐 Aegisub 布局
+        main = tk.PanedWindow(page, orient="vertical", bg=C_BORDER, sashwidth=5, sashrelief="flat",
                               bd=0, opaqueresize=True)
-        body.pack(fill="both", expand=True)
+        main.pack(fill="both", expand=True)
+        self._preview_main = main
+        self._vsash_inited = False
+
+        body = tk.PanedWindow(main, orient="horizontal", bg=C_BORDER, sashwidth=5, sashrelief="flat",
+                              bd=0, opaqueresize=True)
         self._preview_body = body
         body.bind("<ButtonRelease-1>", self._on_preview_sash)
         _split = int(GUI_PREFS.get("preview_split", 480))
 
-        # ---------------- 左：视频预览 + 时间轴 ----------------
+        # ---------------- 左上：视频预览 ----------------
         left = tk.Frame(body, bg=C_CARD, width=480, height=1, highlightbackground=C_BORDER, highlightthickness=1)
         try:
             left.pack_propagate(False)  # 由分栏决定宽度，避免内容请求宽度锁死视频区
@@ -3095,23 +3590,17 @@ class KoeSubGUI(tk.Tk):
         self.play_pb = ttk.Progressbar(lw, maximum=1000, mode="determinate", style="Horizontal.TProgressbar")
         self.play_pb.pack(fill="x", pady=(0, 4))
 
-        self.tl_canvas = tk.Canvas(lw, height=108, bg=C_SUB_BG, highlightthickness=1, highlightbackground=C_BORDER, bd=0)
-        self.tl_canvas.pack(fill="x", pady=(4, 2))
-        self.tl_canvas.bind("<Button-1>", self._on_timeline_click)
-        self.tl_canvas.bind("<B1-Motion>", self._on_timeline_drag)
-        self.tl_canvas.bind("<Configure>", lambda e: self._draw_timeline())
-        tk.Label(lw, text="波形 · 字幕段 · 红线为播放头，点击或拖动跳转",
-                 bg=C_CARD, fg=C_MUTED, font=F(8), anchor="w", wraplength=430, justify="left").pack(fill="x")
         keys = tk.Frame(lw, bg=C_SOFT, highlightbackground=C_BORDER, highlightthickness=1)
         self.shortcut_card = keys
         if GUI_PREFS.get("show_shortcut_card", True):
-            keys.pack(side="bottom", fill="x", pady=(8, 0))
+            keys.pack(side="bottom", fill="x", pady=(6, 0))
         tk.Label(keys, text="快捷操作", bg=C_SOFT, fg=C_MUTED, font=F(7, True), anchor="w").grid(
             row=0, column=0, columnspan=2, sticky="w", padx=8, pady=(4, 1))
         for _i, (_k, _d) in enumerate([("Space", "播放 / 暂停"), ("← / →", "快退 / 快进 1s"),
-                                       ("↑ / ↓", "上一句 / 下一句"), ("Ctrl+滚轮", "缩放视频"),
-                                       ("Insert", "新增字幕"), ("Delete", "删除选中"),
-                                       ("Ctrl+Z / Y", "撤销 / 重做"), ("Ctrl+E", "导出 SRT")]):
+                                       ("↑ / ↓", "上一句 / 下一句"), ("Ctrl+滚轮", "缩放视频 / 波形"),
+                                       ("Ctrl+[ / ]", "设开始 / 结束时间"), ("Ctrl+K / J", "拆分 / 合并"),
+                                       ("Insert / Delete", "新增 / 删除"), ("Alt+↑ / ↓", "上移 / 下移"),
+                                       ("Ctrl+Z / Y", "撤销 / 重做"), ("Ctrl+E", "导出字幕")]):
             _r, _c = 1 + _i // 2, _i % 2
             tk.Label(keys, text=_k, bg=C_SOFT, fg=C_TEXT, font=(MONO_FONT, 8), anchor="w").grid(
                 row=_r, column=_c * 2, sticky="w", padx=(8, 4), pady=0)
@@ -3120,7 +3609,7 @@ class KoeSubGUI(tk.Tk):
         keys.grid_columnconfigure(1, weight=1)
         keys.grid_columnconfigure(3, weight=1)
 
-        # ---------------- 右：手动校对 + 字幕表 + 导出 ----------------
+        # ---------------- 右上：音频频谱 + 手动校对 ----------------
         right = tk.Frame(body, bg=C_BG, width=1, height=1)
         try:
             right.pack_propagate(False)  # 允许视频放大时右侧面板跟随缩小
@@ -3129,40 +3618,56 @@ class KoeSubGUI(tk.Tk):
         body.add(left, minsize=320, width=_split, stretch="never")
         body.add(right, minsize=260, stretch="always")
 
+        tl_card = tk.Frame(right, bg=C_CARD, highlightbackground=C_BORDER, highlightthickness=1)
+        tl_card.pack(fill="x")
+        tl_head = tk.Frame(tl_card, bg=C_CARD)
+        tl_head.pack(fill="x", padx=8, pady=(5, 2))
+        tk.Label(tl_head, text="音频频谱", bg=C_CARD, fg=C_TEXT, font=F(9, True)).pack(side="left")
+        tk.Label(tl_head, text="Ctrl+滚轮缩放 · 双击复位", bg=C_CARD, fg=C_MUTED, font=F(7)).pack(side="left", padx=(6, 0))
+        tk.Button(tl_head, text="适应", command=self._reset_tl_zoom, bg=C_SOFT, fg=C_TEXT, activebackground=C_BORDER,
+                  relief="flat", bd=0, padx=6, pady=2, font=F(8), cursor="hand2").pack(side="right", padx=(2, 0))
+        self.var_tl_zoom = tk.StringVar(value="适应")
+        tk.Label(tl_head, textvariable=self.var_tl_zoom, bg=C_CARD, fg=C_MUTED, font=(MONO_FONT, 8), width=5).pack(side="right", padx=(2, 0))
+        tk.Button(tl_head, text="＋", command=lambda: self._tl_zoom_step(1.6, None), bg=C_SOFT, fg=C_TEXT,
+                  activebackground=C_BORDER, relief="flat", bd=0, padx=6, pady=2, font=F(8), cursor="hand2").pack(side="right", padx=(2, 0))
+        tk.Button(tl_head, text="−", command=lambda: self._tl_zoom_step(1.0 / 1.6, None), bg=C_SOFT, fg=C_TEXT,
+                  activebackground=C_BORDER, relief="flat", bd=0, padx=6, pady=2, font=F(8), cursor="hand2").pack(side="right")
+
+        self.tl_canvas = tk.Canvas(tl_card, height=70, bg=C_SUB_BG, highlightthickness=0, bd=0, cursor="hand2")
+        self.tl_canvas.pack(fill="x", padx=8, pady=(0, 6))
+        self.tl_canvas.bind("<Button-1>", self._on_timeline_click)
+        self.tl_canvas.bind("<B1-Motion>", self._on_timeline_drag)
+        self.tl_canvas.bind("<MouseWheel>", self._on_timeline_wheel)
+        self.tl_canvas.bind("<Control-MouseWheel>", self._on_timeline_wheel)
+        self.tl_canvas.bind("<Double-Button-1>", lambda e: self._reset_tl_zoom())
+        self.tl_canvas.bind("<Configure>", lambda e: self._draw_timeline())
+        self._tl_cue_items = []
+        self._tl_playhead = None
+        self._tl_pad = 8
+
         ed = tk.Frame(right, bg=C_CARD, highlightbackground=C_BORDER, highlightthickness=1)
-        ed.pack(fill="x")
+        ed.pack(fill="both", expand=True, pady=(6, 0))
         edw = tk.Frame(ed, bg=C_CARD)
-        edw.pack(fill="x", padx=12, pady=7)
+        edw.pack(fill="both", expand=True, padx=12, pady=6)
         trow = tk.Frame(edw, bg=C_CARD)
         trow.pack(fill="x")
         tk.Label(trow, text="手动校对", bg=C_CARD, fg=C_TEXT, font=F(10, True)).pack(side="left")
         tk.Label(trow, text="00:00:01.234 或秒数", bg=C_CARD, fg=C_MUTED, font=F(8)).pack(side="left", padx=(8, 0))
+        tk.Button(trow, text="样式编辑器…", command=self._open_style_editor, bg=C_SOFT, fg=C_TEXT,
+                  activebackground=C_BORDER, relief="flat", bd=0, padx=8, pady=3, font=F(8), cursor="hand2").pack(side="right")
 
         timerow = tk.Frame(edw, bg=C_CARD)
-        timerow.pack(fill="x", pady=(6, 4))
+        timerow.pack(fill="x", pady=(4, 3))
         tk.Label(timerow, text="开始", bg=C_CARD, fg=C_MUTED, font=F(9)).pack(side="left")
         self.var_edit_start = tk.StringVar()
         self.ent_edit_start = tk.Entry(timerow, textvariable=self.var_edit_start, font=F(9), width=13, relief="solid", bd=1, highlightthickness=0)
-        self.ent_edit_start.pack(side="left", padx=(5, 10), ipady=3)
+        self.ent_edit_start.pack(side="left", padx=(5, 10), ipady=2)
         tk.Label(timerow, text="结束", bg=C_CARD, fg=C_MUTED, font=F(9)).pack(side="left")
         self.var_edit_end = tk.StringVar()
         self.ent_edit_end = tk.Entry(timerow, textvariable=self.var_edit_end, font=F(9), width=13, relief="solid", bd=1, highlightthickness=0)
-        self.ent_edit_end.pack(side="left", padx=(5, 0), ipady=3)
+        self.ent_edit_end.pack(side="left", padx=(5, 0), ipady=2)
         self.var_edit_idx = tk.StringVar(value="未选中")
         tk.Label(timerow, textvariable=self.var_edit_idx, bg=C_CARD, fg=C_ACCENT, font=F(9, True)).pack(side="right")
-
-        self.txt_edit_text = tk.Text(edw, height=3, width=24, font=F(10), wrap="word", relief="solid", bd=1, highlightthickness=0,
-                                     bg=C_CARD, fg=C_TEXT, insertbackground=C_TEXT, padx=6, pady=4)
-        self.txt_edit_text.pack(fill="x")
-        for _w in (self.ent_edit_start, self.ent_edit_end):
-            _w.bind("<Return>", self._on_editor_enter)
-            _w.bind("<KP_Enter>", self._on_editor_enter)
-        self.txt_edit_text.bind("<Return>", self._on_editor_enter)
-        self.txt_edit_text.bind("<KP_Enter>", self._on_editor_enter)
-        self.txt_edit_text.bind("<Shift-Return>", lambda e: (self.txt_edit_text.insert("insert", "\n"), "break")[1])
-
-        btns = tk.Frame(edw, bg=C_CARD)
-        btns.pack(fill="x", pady=(6, 0))
 
         def sbtn(parent, text, cmd, primary=False, danger=False):
             if primary:
@@ -3172,8 +3677,21 @@ class KoeSubGUI(tk.Tk):
             else:
                 bg, fg, act = C_SOFT, C_TEXT, C_BORDER
             return tk.Button(parent, text=text, command=cmd, bg=bg, fg=fg, activebackground=act, activeforeground=fg,
-                             relief="flat", bd=0, padx=9, pady=4, font=F(9, primary), cursor="hand2")
+                             relief="flat", bd=0, padx=9, pady=3, font=F(9, primary), cursor="hand2")
 
+        # 按钮行用 side="bottom" 先占位，窗口较矮（4K 225%）时只压缩文本编辑框，按钮永不消失
+        btns2 = tk.Frame(edw, bg=C_CARD)
+        btns2.pack(side="bottom", fill="x", pady=(4, 0))
+        for _t, _cmd in [("设开始", lambda: self._set_cue_edge("start")),
+                         ("设结束", lambda: self._set_cue_edge("end")),
+                         ("在光标处拆分", self._split_cue_at_playhead),
+                         ("合并下一句", self._join_next_cue),
+                         ("平移时间…", self._open_shift_times)]:
+            tk.Button(btns2, text=_t, command=_cmd, bg=C_SOFT, fg=C_TEXT, activebackground=C_BORDER,
+                      relief="flat", bd=0, padx=7, pady=2, font=F(8), cursor="hand2").pack(side="left", padx=(0, 4))
+
+        btns = tk.Frame(edw, bg=C_CARD)
+        btns.pack(side="bottom", fill="x", pady=(4, 0))
         sbtn(btns, "应用修改", self._apply_edit, primary=True).pack(side="left")
         sbtn(btns, "上一句", self._prev_cue).pack(side="left", padx=(6, 0))
         sbtn(btns, "下一句", self._next_cue).pack(side="left", padx=(4, 0))
@@ -3181,31 +3699,58 @@ class KoeSubGUI(tk.Tk):
         sbtn(btns, "删除", self._delete_cue, danger=True).pack(side="left", padx=(4, 0))
         sbtn(btns, "复制文本", self._copy_selected_cue).pack(side="left", padx=(4, 0))
 
-        search = tk.Frame(right, bg=C_BG)
-        search.pack(fill="x", pady=(8, 4))
+        self.txt_edit_text = tk.Text(edw, height=2, width=24, font=F(10), wrap="word", relief="solid", bd=1, highlightthickness=0,
+                                     bg=C_CARD, fg=C_TEXT, insertbackground=C_TEXT, padx=6, pady=4)
+        self.txt_edit_text.pack(fill="both", expand=True)
+        for _w in (self.ent_edit_start, self.ent_edit_end):
+            _w.bind("<Return>", self._on_editor_enter)
+            _w.bind("<KP_Enter>", self._on_editor_enter)
+        self.txt_edit_text.bind("<Return>", self._on_editor_enter)
+        self.txt_edit_text.bind("<KP_Enter>", self._on_editor_enter)
+        self.txt_edit_text.bind("<Shift-Return>", lambda e: (self.txt_edit_text.insert("insert", "\n"), "break")[1])
+
+        # ---------------- 下方：全宽字幕表（# / 开始 / 结束 / 字/秒 / 样式 / 文本） ----------------
+        lower = tk.Frame(main, bg=C_BG)
+        main.add(body, minsize=200, stretch="always")
+        main.add(lower, minsize=150, stretch="never")
+
+        search = tk.Frame(lower, bg=C_BG)
+        search.pack(fill="x", pady=(2, 2))
         tk.Label(search, text="搜索", bg=C_BG, fg=C_MUTED, font=F(9)).pack(side="left")
         self.var_search = tk.StringVar()
         self.ent_search = tk.Entry(search, textvariable=self.var_search, font=F(10), relief="solid", bd=1, highlightthickness=0)
-        self.ent_search.pack(side="left", fill="x", expand=True, padx=(8, 8), ipady=5)
+        self.ent_search.pack(side="left", fill="x", expand=True, padx=(8, 8), ipady=2)
         self.var_search.trace_add("write", lambda *_: self._render_preview())
+        self._button(search, "替换…", self._open_replace_dialog, kind="ghost").pack(side="right", padx=(6, 0))
         self.var_cue_count = tk.StringVar(value="共 0 条")
-        tk.Label(search, textvariable=self.var_cue_count, bg=C_BG, fg=C_MUTED, font=F(8)).pack(side="right")
+        tk.Label(search, textvariable=self.var_cue_count, bg=C_BG, fg=C_MUTED, font=F(8)).pack(side="right", padx=(0, 6))
 
-        tbl = tk.Frame(right, bg=C_CARD, highlightbackground=C_BORDER, highlightthickness=1)
+        tbl = tk.Frame(lower, bg=C_CARD, highlightbackground=C_BORDER, highlightthickness=1)
         inner = tk.Frame(tbl, bg=C_CARD)
         inner.pack(fill="both", expand=True, padx=6, pady=6)
-        cols = ("idx", "start", "end", "text")
-        self.tree = ttk.Treeview(inner, columns=cols, show="headings", height=5, selectmode="browse")
-        for c, title, w, anchor in [("idx", "#", 36, "center"), ("start", "开始", 104, "center"),
-                                    ("end", "结束", 104, "center"), ("text", "字幕内容", 210, "w")]:
+        cols = ("idx", "start", "end", "cps", "style", "text")
+        self.tree = ttk.Treeview(inner, columns=cols, show="headings", height=6, selectmode="browse")
+        for c, title, w, anchor in [("idx", "#", 36, "center"), ("start", "开始时间", 104, "center"),
+                                    ("end", "结束时间", 104, "center"), ("cps", "字/秒", 58, "center"),
+                                    ("style", "样式", 88, "center"), ("text", "文本", 300, "w")]:
             self.tree.heading(c, text=title, anchor=anchor)
             self.tree.column(c, width=S(w), minwidth=S(w), anchor=anchor, stretch=(c == "text"))
         ysb = ttk.Scrollbar(inner, orient="vertical", command=self.tree.yview)
         self.tree.configure(yscrollcommand=ysb.set)
         self.tree.pack(side="left", fill="both", expand=True)
         ysb.pack(side="right", fill="y")
-        self.tree.tag_configure("odd", background=C_SOFT)
-        self.tree.tag_configure("even", background=C_CARD)
+        # 行配色对齐 Aegisub：中文主轨浅黄 / 日文副轨浅绿 / 双语淡蓝（深色主题用低饱和暗色）
+        dark_ui = False
+        try:
+            dark_ui = _color_luma(C_CARD) < 0.5
+        except Exception:
+            pass
+        if dark_ui:
+            self._row_colors = {"zh": ("#2c2a20", C_TEXT), "ja": ("#1f2d25", C_TEXT), "bi": ("#1f2836", C_TEXT)}
+        else:
+            self._row_colors = {"zh": ("#fff9dc", "#2a1f05"), "ja": ("#e9ffe9", "#0d3b0d"), "bi": ("#eaf2ff", "#15356b")}
+        for _lang, (_bg, _fg) in self._row_colors.items():
+            self.tree.tag_configure(f"row_{_lang}", background=_bg, foreground=_fg)
         self.tree.bind("<<TreeviewSelect>>", self._on_tree_select)
         self.tree.bind("<Double-1>", lambda e: self.txt_edit_text.focus_set())
         self.tree.bind("<Button-3>", self._on_tree_context)
@@ -3215,13 +3760,25 @@ class KoeSubGUI(tk.Tk):
         self._tree_menu.add_command(label="定位到此句", command=lambda: self._select_idx(self._preview_selected or 0, True))
         self._tree_menu.add_command(label="复制字幕文本", command=self._copy_selected_cue)
         self._tree_menu.add_separator()
+        self._tree_menu.add_command(label="设开始 = 当前播放时间", command=lambda: self._set_cue_edge("start"))
+        self._tree_menu.add_command(label="设结束 = 当前播放时间", command=lambda: self._set_cue_edge("end"))
+        self._tree_menu.add_command(label="在光标处拆分为两句", command=self._split_cue_at_playhead)
+        self._tree_menu.add_command(label="与下一句合并", command=self._join_next_cue)
+        self._tree_menu.add_separator()
         self._tree_menu.add_command(label="在此句后新增", command=self._add_cue)
+        self._tree_menu.add_command(label="上移", command=lambda: self._move_cue(-1))
+        self._tree_menu.add_command(label="下移", command=lambda: self._move_cue(1))
+        self._tree_menu.add_separator()
+        self._tree_menu.add_command(label="整体平移时间…", command=self._open_shift_times)
+        self._tree_menu.add_command(label="按开始时间排序", command=self._sort_cues)
         self._tree_menu.add_command(label="删除此句", command=self._delete_cue)
+        self._tree_menu.add_separator()
+        self._tree_menu.add_command(label="样式编辑器…", command=self._open_style_editor)
 
-        ex = tk.Frame(right, bg=C_BG)
+        ex = tk.Frame(lower, bg=C_BG)
         sbtn(ex, "导出 SRT", lambda: self._export_subtitle("srt"), primary=True).pack(side="left")
         sbtn(ex, "导出 ASS", lambda: self._export_subtitle("ass")).pack(side="left", padx=(6, 0))
-        ex_opt = tk.Frame(right, bg=C_BG)
+        ex_opt = tk.Frame(lower, bg=C_BG)
         tk.Label(ex_opt, text="导出内容", bg=C_BG, fg=C_MUTED, font=F(9)).pack(side="left")
         self.var_export_style = tk.StringVar(
             value=dict((k, n) for n, k in EXPORT_STYLES).get(GUI_PREFS.get("export_style", "bi"), EXPORT_STYLES[0][0]))
@@ -3233,10 +3790,41 @@ class KoeSubGUI(tk.Tk):
         self.chk_export_auto = NiceCheck(ex_opt, text="自动保存到视频目录", variable=self.var_export_auto,
                                          bg=C_BG, fg=C_TEXT, font=F(9), command=self._on_export_auto_toggled)
         self.chk_export_auto.pack(side="left", padx=(10, 0))
-        # 导出区固定在右栏底部，再让字幕表格填充剩余高度（窗口再矮也不会把导出按钮挤出可视区）
-        ex_opt.pack(side="bottom", fill="x", pady=(6, 0))
-        ex.pack(side="bottom", fill="x", pady=(8, 0))
+        ex_opt.pack(side="bottom", fill="x", pady=(2, 0))
+        ex.pack(side="bottom", fill="x", pady=(3, 0))
         tbl.pack(fill="both", expand=True)
+
+        self._vsash_user = False
+        self._vsash_h = 0
+        self._vsash_base_ratio = float(GUI_PREFS.get("vsash_ratio", 0.58) or 0.58)
+        self._vsash_ratio = self._vsash_base_ratio
+        # ---- 三区悬停放大 ----
+        self._zone_video = left
+        self._zone_table = lower
+        self._zone_editor = right
+        self._zone_cur = None
+        self._zone_suspend = 0
+        if not hasattr(self, "_zone_zoom") or not isinstance(getattr(self, "_zone_zoom", None), dict):
+            self._zone_zoom = {"video": 1.0, "table": 1.0, "editor": 1.0}
+        try:
+            self.tree.bind("<Control-MouseWheel>", lambda e: self._on_zone_wheel(e, "table"), add="+")
+            self.txt_edit_text.bind("<Control-MouseWheel>", lambda e: self._on_zone_wheel(e, "editor"), add="+")
+        except Exception:
+            pass
+        main.bind("<Configure>", lambda e: self._init_preview_vsash())
+        main.bind("<ButtonRelease-1>", self._on_vsash_user, add="+")
+        try:
+            self.after(120, lambda: self._init_preview_vsash(True))
+            self.after(420, lambda: self._init_preview_vsash(True))
+            self.after(800, lambda: self._init_preview_vsash(True))
+        except Exception:
+            pass
+        if not getattr(self, "_zone_poll_started", False):
+            self._zone_poll_started = True
+            try:
+                self.after(400, self._zone_hover_poll)
+            except Exception:
+                pass
 
     # ------------------------------------------------------------ 视频/时间轴
     @staticmethod
@@ -3356,6 +3944,10 @@ class KoeSubGUI(tk.Tk):
         self._last_cv_draw = 0.0
         self._audio_wav = None
         self._wave_peaks = []
+        self._spectrum = []
+        self._tl_view_start = 0.0
+        self._tl_view_dur = 0.0
+        self._tl_zoom = 1.0
         self._preview_duration = video_duration(path)
         self._preview_time = 0.0
         self._video_zoom = 1.0
@@ -3437,12 +4029,14 @@ class KoeSubGUI(tk.Tk):
     def _audio_worker(self, gen: int, video: Path):
         wav = extract_audio_wav(video, self._audio_tmp)
         peaks = waveform_peaks(wav) if wav else []
-        self.q.put(("audio_ready", (gen, str(wav) if wav else "", peaks)))
+        spec = audio_spectrum(wav) if wav else []
+        self.q.put(("audio_ready", (gen, str(wav) if wav else "", peaks, spec)))
 
-    def _on_audio_ready(self, gen: int, wav: str, peaks: list):
+    def _on_audio_ready(self, gen: int, wav: str, peaks: list, spectrum: list | None = None):
         if gen != self._frame_gen:
             return
         self._wave_peaks = peaks or []
+        self._spectrum = spectrum or []
         if wav:
             self._audio_wav = Path(wav)
             if self._audio is not None:
@@ -3823,6 +4417,7 @@ class KoeSubGUI(tk.Tk):
         rx, ry, rw, rh = self._canvas_video_rect()
         if rw <= 10 or rh <= 10:
             return
+        k = rh / 1080.0
         ja, zh = split_cue_languages(txt)
         lines = []
         if ja and zh and ja.strip() != zh.strip():
@@ -3840,15 +4435,11 @@ class KoeSubGUI(tk.Tk):
         if not lines:
             return
         pos = cue[3] if len(cue) > 3 else None
-        if pos and pos[0] is not None and pos[1] is not None:
-            px, py = float(pos[0]), float(pos[1])
-        else:
-            has_ja = any(lang == "ja" for _t, lang in lines)
-            px, py = 960.0, (930.0 if has_ja else 1000.0)
-        cx = rx + px / 1920.0 * rw
-        cy = ry + py / 1080.0 * rh
-        sig = (idx, txt, tuple(pos) if pos else None, round(rx, 1), round(ry, 1),
-               round(rw, 1), round(rh, 1), tuple(l[1] for l in lines))
+        if pos and (pos[0] is None or pos[1] is None):
+            pos = None
+        sig = (idx, txt, tuple(pos) if pos else None, round(rx, 1), round(ry, 1), round(rw, 1), round(rh, 1),
+               tuple(l[1] for l in lines),
+               json.dumps({kk: SUB_STYLES.get(kk) for kk in ("ja", "zh", "gap")}, sort_keys=True, ensure_ascii=False))
         try:
             if sig == getattr(self, "_sub_draw_sig", None) and c.find_withtag("subov_text"):
                 return
@@ -3861,53 +4452,214 @@ class KoeSubGUI(tk.Tk):
         self._sub_draw_sig = sig
         self._sub_bbox = None
         self._sub_center_canvas = None
+        try:
+            tk_sc = float(c.tk.call("tk", "scaling")) or 1.0
+        except Exception:
+            tk_sc = 1.0
+
+        def _style(lang):
+            return SUB_STYLES.get(lang) or SUB_STYLES["zh"]
+
+        def _font(s):
+            px_size = float(s.get("size", 48)) * k * max(0.5, float(s.get("scale_y", 100)) / 100.0)
+            pt = max(4, int(round(px_size / max(0.5, tk_sc))))
+            fam = str(s.get("font") or "Microsoft YaHei")
+            stl = []
+            if s.get("bold"):
+                stl.append("bold")
+            if s.get("italic"):
+                stl.append("italic")
+            if s.get("underline"):
+                stl.append("underline")
+            if s.get("strikeout"):
+                stl.append("overstrike")
+            return (fam, pt, " ".join(stl)) if stl else (fam, pt)
+
+        def _h(s):
+            return float(s.get("size", 48)) * 1.15 * k * max(0.5, float(s.get("scale_y", 100)) / 100.0)
+
         wrap = max(120, int(rw * 0.90))
         gap = max(2.0, rh * float(SUB_STYLES.get("gap", 10)) / 1080.0)
+        prim_lang = "zh" if any(l == "zh" for _t, l in lines) else ("ja" if any(l == "ja" for _t, l in lines) else lines[0][1])
+        prim_idx = next((i for i, (_t, l) in enumerate(lines) if l == prim_lang), 0)
+        ps = _style(prim_lang)
+        align = _si(ps.get("align", 2), 2)
+        if align < 1 or align > 9:
+            align = 2
+        arow, acol = (align - 1) // 3, (align - 1) % 3
+        mv_prim = float(ps.get("margin_v", 48)) * k
+        if arow == 0:
+            y_prim = ry + rh - mv_prim - _h(ps) / 2.0
+        elif arow == 1:
+            y_prim = ry + rh / 2.0
+        else:
+            y_prim = ry + mv_prim + _h(ps) / 2.0
+        hs = [_h(_style(l)) for _t, l in lines]
+        ys = [0.0] * len(lines)
+        ys[prim_idx] = y_prim
+        for i in range(prim_idx - 1, -1, -1):
+            ys[i] = ys[i + 1] - hs[i + 1] / 2.0 - gap - hs[i] / 2.0
+        for i in range(prim_idx + 1, len(lines)):
+            ys[i] = ys[i - 1] + hs[i - 1] / 2.0 + gap + hs[i] / 2.0
+        yb = (ys[0] + ys[-1]) / 2.0
+        if pos:
+            px, py = float(pos[0]), float(pos[1])
+            cx = rx + px / 1920.0 * rw
+            dy_shift = (ry + py / 1080.0 * rh) - yb
+            ys = [y + dy_shift for y in ys]
+            yb = ry + py / 1080.0 * rh
+        else:
+            cx = rx + rw / 2.0
+
+
         groups = []
-        heights = []
-        for text, lang in lines:
-            s = SUB_STYLES.get(lang, SUB_STYLES["zh"])
-            fnt = F(int(s.get("canvas_size", 15)), bool(s.get("canvas_bold", True)))
-            main = c.create_text(cx, cy, text=text, font=fnt, fill=s["color"], anchor="center",
-                                 width=wrap, justify="center", tags=("subov", "subov_text"))
-            bb = c.bbox(main)
-            hh = (bb[3] - bb[1]) if bb else 24
-            group = [main]
-            ow = max(1, int(round(S(2) if lang == "zh" else S(1.5))))
-            for ox, oy in ((-ow, 0), (ow, 0), (0, -ow), (0, ow),
-                           (-ow, -ow), (ow, -ow), (-ow, ow), (ow, ow)):
-                it = c.create_text(cx + ox, cy + oy, text=text, font=fnt, fill=s.get("outline", "#000000"),
-                                   anchor="center", width=wrap, justify="center", tags=("subov", "subov_shadow"))
-                c.tag_lower(it, main)
-                group.append(it)
-            sh = c.create_text(cx + S(2), cy + S(3), text=text, font=fnt, fill=s.get("shadow", "#000000"),
-                               anchor="center", width=wrap, justify="center", tags=("subov", "subov_shadow"))
-            c.tag_lower(sh, main)
-            group.append(sh)
-            groups.append((group, main))
-            heights.append(hh)
-        total = sum(heights) + gap * (len(groups) - 1)
-        y0 = cy - total / 2.0
         bbox = [1e9, 1e9, -1e9, -1e9]
-        for (group, main), hh in zip(groups, heights):
-            target_cy = y0 + hh / 2.0
-            dy = target_cy - cy
-            for it in group:
-                c.move(it, 0, dy)
+        for (text, lang), cy_ in zip(lines, ys):
+            s = _style(lang)
+            fnt = _font(s)
+            angle = _sf(s.get("angle", 0))
+            ow_px = max(0.0, _sf(s.get("outline_w", 0))) * k
+            sh_px = max(0.0, _sf(s.get("shadow_w", 0))) * k
+
+            def _ct(text_, fill_, x_, y_, tag_, font_=fnt):
+                kw = dict(text=text_, font=font_, fill=fill_, anchor="center", width=wrap, justify="center",
+                          tags=("subov", tag_))
+                if abs(angle) > 0.01:
+                    try:
+                        return c.create_text(x_, y_, angle=angle, **kw)
+                    except Exception:
+                        pass
+                return c.create_text(x_, y_, **kw)
+
+            main = _ct(text, s.get("color", "#FFFFFF"), cx, cy_, "subov_text")
+            group = [main]
+            if s.get("opaque"):
+                bb = c.bbox(main) or (cx - 40, cy_ - 12, cx + 40, cy_ + 12)
+                pad_box = max(2.0, ow_px)
+                rect = c.create_rectangle(bb[0] - pad_box, bb[1] - pad_box, bb[2] + pad_box, bb[3] + pad_box,
+                                          fill=s.get("outline", "#000000"), outline="", tags=("subov", "subov_shadow"))
+                c.tag_lower(rect, main)
+                group.append(rect)
+            elif ow_px > 0.05:
+                radii = [ow_px] if ow_px <= 1.6 else [ow_px * 0.55, ow_px]
+                for rr in radii:
+                    for ox, oy in ((-rr, 0), (rr, 0), (0, -rr), (0, rr),
+                                   (-rr * 0.7, -rr * 0.7), (rr * 0.7, -rr * 0.7),
+                                   (-rr * 0.7, rr * 0.7), (rr * 0.7, rr * 0.7)):
+                        it = _ct(text, s.get("outline", "#000000"), cx + ox, cy_ + oy, "subov_shadow")
+                        c.tag_lower(it, main)
+                        group.append(it)
+            if sh_px > 0.05:
+                sh = _ct(text, s.get("shadow", "#000000"), cx + sh_px, cy_ + sh_px, "subov_shadow")
+                c.tag_lower(sh, main)
+                group.append(sh)
+            groups.append((group, main, s.get("color", "#FFFFFF")))
             bb = c.bbox(main)
             if bb:
                 bbox[0] = min(bbox[0], bb[0])
                 bbox[1] = min(bbox[1], bb[1])
                 bbox[2] = max(bbox[2], bb[2])
                 bbox[3] = max(bbox[3], bb[3])
-            y0 += hh + gap
+        # 未拖动时按对齐方式处理左/右对齐
+        if not pos and acol in (0, 2) and bbox[0] < 1e8:
+            m_lr = float(ps.get("margin_l" if acol == 0 else "margin_r", 60)) * k
+            target = (rx + m_lr) if acol == 0 else (rx + rw - m_lr)
+            dx = (target - bbox[0]) if acol == 0 else (target - bbox[2])
+            if abs(dx) > 0.5:
+                try:
+                    c.move("subov", dx, 0)
+                except Exception:
+                    pass
+                cx += dx
+                bbox[0] += dx
+                bbox[2] += dx
         # 所有主文字压在描边/阴影之上
-        for _group, main in groups:
+        for _group, main, _col in groups:
             c.tag_raise(main)
         if bbox[0] < 1e8:
             pad = max(8, S(4))
             self._sub_bbox = (bbox[0] - pad, bbox[1] - pad, bbox[2] + pad, bbox[3] + pad)
-            self._sub_center_canvas = (cx, cy)
+            self._sub_center_canvas = (cx, yb)
+
+    def _tl_vis_range(self):
+        """当前时间轴可见时间窗 (start, dur)；未缩放时返回整段 [0, duration]。"""
+        dur = self._preview_duration if self._preview_duration > 0 else self._fallback_duration()
+        if dur <= 0:
+            return 0.0, 0.0
+        vd = float(getattr(self, "_tl_view_dur", 0.0) or 0.0)
+        vs = float(getattr(self, "_tl_view_start", 0.0) or 0.0)
+        if vd <= 0.0 or vd >= dur - 1e-6:
+            return 0.0, dur
+        vd = max(0.5, min(dur, vd))
+        vs = max(0.0, min(dur - vd, vs))
+        return vs, vd
+
+    def _tl_zoom_step(self, factor: float, anchor_x=None, reset: bool = False):
+        """缩放音频时间轴（Aegisub 音频缩放）：factor>1 放大，anchor_x 为鼠标位置（None 以播放头/中点为中心）。"""
+        dur = self._preview_duration if self._preview_duration > 0 else self._fallback_duration()
+        if dur <= 0:
+            return
+        vs, vd = self._tl_vis_range()
+        if reset:
+            self._tl_view_start = 0.0
+            self._tl_view_dur = 0.0
+            self._tl_zoom = 1.0
+            self._draw_timeline()
+            return
+        ratio = 0.5
+        if anchor_x is not None and hasattr(self, "tl_canvas"):
+            try:
+                w = max(S(160), self.tl_canvas.winfo_width())
+                pad = getattr(self, "_tl_pad", 8)
+                ratio = max(0.0, min(1.0, (anchor_x - pad) / float(max(1, w - 2 * pad))))
+            except Exception:
+                ratio = 0.5
+            t_anchor = vs + ratio * vd
+        else:
+            t_anchor = self._preview_time if vs <= self._preview_time <= vs + vd else vs + vd / 2.0
+            ratio = max(0.0, min(1.0, (t_anchor - vs) / vd)) if vd > 0 else 0.5
+        nvd = max(0.5, min(dur, vd / max(0.01, float(factor))))
+        if nvd >= dur - 1e-6:
+            self._tl_view_start = 0.0
+            self._tl_view_dur = 0.0
+            self._tl_zoom = 1.0
+            self._draw_timeline()
+            return
+        nvs = max(0.0, min(dur - nvd, t_anchor - ratio * nvd))
+        self._tl_view_start = nvs
+        self._tl_view_dur = nvd
+        self._tl_zoom = dur / nvd
+        self._draw_timeline()
+
+    def _reset_tl_zoom(self):
+        self._tl_zoom_step(1.0, reset=True)
+
+    def _on_timeline_wheel(self, event):
+        try:
+            ctrl = bool(int(getattr(event, "state", 0)) & 0x0004)
+        except Exception:
+            ctrl = False
+        delta = 1 if getattr(event, "delta", 0) > 0 else -1
+        vs, vd = self._tl_vis_range()
+        dur = self._preview_duration if self._preview_duration > 0 else self._fallback_duration()
+        if ctrl or dur <= 0 or vd >= dur - 1e-6:
+            self._tl_zoom_step(1.35 ** delta, anchor_x=event.x)
+        else:
+            step = vd * 0.15
+            self._tl_view_start = max(0.0, min(dur - vd, vs - delta * step))
+            self._draw_timeline()
+        return "break"
+
+    def _tl_follow(self, t: float):
+        """缩放状态下播放/跳转时保持播放头在可见窗口内。"""
+        vd = float(getattr(self, "_tl_view_dur", 0.0) or 0.0)
+        dur = self._preview_duration if self._preview_duration > 0 else 0.0
+        if vd <= 0 or vd >= dur or dur <= 0:
+            return
+        vs = float(getattr(self, "_tl_view_start", 0.0) or 0.0)
+        if t < vs or t > vs + vd:
+            self._tl_view_start = max(0.0, min(dur - vd, t - vd * 0.5))
+            self._draw_timeline()
 
     def _draw_timeline(self):
         if not hasattr(self, "tl_canvas"):
@@ -3927,52 +4679,115 @@ class KoeSubGUI(tk.Tk):
         span = w - 2 * pad
         dur = self._preview_duration if self._preview_duration > 0 else self._fallback_duration()
         self._preview_duration = dur
+        vs, vd = self._tl_vis_range()
+        try:
+            self.var_tl_zoom.set("适应" if vd >= dur - 1e-6 or dur <= 0 else f"{int(round(dur / vd * 100))}%")
+        except Exception:
+            pass
         ruler_h = max(8, S(13))
-        band_y1 = h - max(10, S(24))
+        band_h = max(10, S(18))
         band_y2 = h - max(3, S(6))
+        band_y1 = band_y2 - band_h
         wave_top = ruler_h + max(1, S(2))
-        wave_mid = (wave_top + band_y1) / 2.0
-        amp = max(float(S(6)), (band_y1 - wave_top) / 2.0 - S(2))
+        wave_bot = band_y1 - max(2, S(2))
+        wave_mid = (wave_top + wave_bot) / 2.0
 
-        # 刻度与网格
-        if dur > 0:
-            for frac in (0.0, 0.25, 0.5, 0.75, 1.0):
-                x = pad + frac * span
-                c.create_line(x, ruler_h, x, band_y1 - 1, fill=C_BORDER, dash=(max(1, S(2)), max(2, S(4))))
-                anchor = "nw" if frac == 0 else ("ne" if frac == 1 else "n")
-                c.create_text(x, max(0, S(1)), anchor=anchor, text=self._fmt_ui_time(dur * frac),
-                              fill=C_MUTED, font=(MONO_FONT, 7))
+        # 刻度与网格（按可见窗口自适应步长）
+        if dur > 0 and vd > 0:
+            steps = [0.1, 0.2, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 1200, 1800, 3600]
+            target = vd / 5.5
+            step = next((s for s in steps if s >= target), steps[-1])
+            t0 = math.floor(vs / step) * step
+            k_t = 0
+            while t0 <= vs + vd + 1e-6 and k_t < 200:
+                k_t += 1
+                if t0 >= vs - 1e-9:
+                    x = pad + (t0 - vs) / vd * span
+                    c.create_line(x, ruler_h, x, band_y1 - 1, fill=C_BORDER, dash=(max(1, S(2)), max(2, S(4))))
+                    anchor = "nw" if x < pad + S(26) else ("ne" if x > w - pad - S(26) else "n")
+                    c.create_text(x, max(0, S(1)), anchor=anchor, text=self._fmt_ui_time(t0),
+                                  fill=C_MUTED, font=(MONO_FONT, 7))
+                t0 += step
+
+        drawn_audio = False
+        # 频谱（Aegisub 风格：蓝紫热力谱，低频在下、高频在上）
+        spec = getattr(self, "_spectrum", None) or []
+        if spec and dur > 0 and vd > 0:
+            ncol = len(spec)
+            nbin = len(spec[0]) if spec else 0
+            cols = max(S(40), int(span))
+            rng = float(wave_bot - wave_top)
+            gain = 1.35
+            for col in range(cols):
+                ci = int((vs + (col + 0.5) / cols * vd) / dur * ncol)
+                if ci < 0 or ci >= ncol:
+                    continue
+                row = spec[ci]
+                run_col = None
+                run_top = run_bot = 0.0
+                for bi in range(nbin):
+                    e = min(1.0, float(row[bi]) * gain)
+                    if e < 0.06:
+                        color = None
+                    elif e < 0.35:
+                        color = "#1d4a8a"
+                    elif e < 0.70:
+                        color = "#2f7fd6"
+                    else:
+                        color = "#9ad2ff"
+                    y1 = wave_bot - (bi + 1) / float(nbin) * rng
+                    y2 = wave_bot - bi / float(nbin) * rng
+                    if color is None:
+                        if run_col:
+                            c.create_line(pad + col, run_top, pad + col, run_bot, fill=run_col)
+                            run_col = None
+                        continue
+                    if run_col == color:
+                        run_top = y1
+                    else:
+                        if run_col:
+                            c.create_line(pad + col, run_top, pad + col, run_bot, fill=run_col)
+                        run_col, run_top, run_bot = color, y1, y2
+                if run_col:
+                    c.create_line(pad + col, run_top, pad + col, run_bot, fill=run_col)
+            drawn_audio = True
 
         # 波形
         peaks = self._wave_peaks
-        if peaks:
+        if peaks and dur > 0 and vd > 0:
             n = len(peaks)
             cols = max(S(40), int(span))
+            amp = max(float(S(4)), (wave_bot - wave_top) / 2.0 - S(1))
             for col in range(cols):
-                i0 = int(col * n / cols)
-                i1 = max(i0 + 1, int((col + 1) * n / cols))
+                ci = int((vs + (col + 0.5) / cols * vd) / dur * n)
+                i0 = max(0, ci - 1)
+                i1 = min(n, ci + 2)
                 try:
                     pk = max(peaks[i0:i1])
                 except Exception:
                     pk = 0
-                x = pad + col
                 y = max(1.0, pk * amp)
-                c.create_line(x, wave_mid - y, x, wave_mid + y, fill=C_ACCENT, width=max(1, S(1)))
-        else:
+                c.create_line(pad + col, wave_mid - y, pad + col, wave_mid + y, fill=C_ACCENT, width=max(1, S(1)))
+            drawn_audio = True
+        elif not drawn_audio:
             c.create_line(pad, wave_mid, w - pad, wave_mid, fill=C_BORDER, width=max(1, S(1)))
             if self.preview_video:
-                tip = "正在提取音频波形…" if not self._audio_wav else "暂无波形（音频可能为空）"
+                tip = "正在提取音频频谱…" if not self._audio_wav else "暂无频谱（音频可能为空）"
                 c.create_text(w / 2.0, wave_mid, text=tip, fill=C_MUTED, font=(UI_FONT, 7))
 
         # 字幕轨道
         c.create_rectangle(pad, band_y1, w - pad, band_y2, fill=C_SOFT, outline="")
-        if dur > 0:
+        if dur > 0 and vd > 0:
             for idx, cue in enumerate(self.preview_cues):
                 a, b = _cue_times(cue[0], cue[1], fallback=0.0)
-                a = max(0.0, min(dur, a))
-                b = max(a, min(dur, b))
-                x1 = pad + a / dur * span
-                x2 = pad + b / dur * span
+                if b < vs or a > vs + vd:
+                    continue
+                a = max(vs, a)
+                b = min(vs + vd, b)
+                if b <= a:
+                    continue
+                x1 = pad + (a - vs) / vd * span
+                x2 = pad + (b - vs) / vd * span
                 if x2 - x1 < max(2.0, S(2)):
                     x2 = x1 + max(2.0, S(2))
                 inset = max(1, S(2))
@@ -3980,7 +4795,8 @@ class KoeSubGUI(tk.Tk):
                                           fill="#4b5563", outline="")
                 self._tl_cue_items.append((idx, item))
         hide_x = -max(4, S(10))
-        self._tl_playhead = c.create_line(hide_x, max(1, S(2)), hide_x, h - max(1, S(2)), fill=C_BAD, width=max(2, S(2)), tags=("playhead",))
+        self._tl_playhead = c.create_line(hide_x, max(1, S(2)), hide_x, h - max(1, S(2)), fill=C_BAD,
+                                          width=max(2, S(2)), tags=("playhead",))
         self._update_playhead()
 
     def _update_playhead(self):
@@ -4016,11 +4832,13 @@ class KoeSubGUI(tk.Tk):
                 except Exception:
                     pass
             hide_x = -max(4, S(10))
-            if self._tl_playhead is None or dur <= 0:
+            vs, vd = self._tl_vis_range()
+            if self._tl_playhead is None or dur <= 0 or vd <= 0 or t < vs - 1e-6 or t > vs + vd + 1e-6:
                 if self._tl_playhead is not None:
                     c.coords(self._tl_playhead, hide_x, max(1, S(2)), hide_x, h - max(1, S(2)))
                 return
-            x = self._tl_pad + t / dur * (w - 2 * self._tl_pad)
+            pad = self._tl_pad
+            x = pad + (t - vs) / vd * (w - 2 * pad)
             c.coords(self._tl_playhead, x, max(1, S(2)), x, h - max(1, S(2)))
             c.tag_raise("playhead")
         except Exception:
@@ -4030,11 +4848,11 @@ class KoeSubGUI(tk.Tk):
         c = self.tl_canvas
         w = max(160, c.winfo_width())
         pad = self._tl_pad
-        dur = self._preview_duration if self._preview_duration > 0 else self._fallback_duration()
-        if dur <= 0:
+        vs, vd = self._tl_vis_range()
+        if vd <= 0:
             return 0.0
         ratio = max(0.0, min(1.0, (x - pad) / float(max(1, w - 2 * pad))))
-        return ratio * dur
+        return vs + ratio * vd
 
     def _on_timeline_click(self, event):
         if not self.preview_video and not self.preview_cues:
@@ -4071,6 +4889,10 @@ class KoeSubGUI(tk.Tk):
         self._preview_time = t
         self._update_time_label()
         self._update_overlay()
+        try:
+            self._tl_follow(t)
+        except Exception:
+            pass
         self._update_playhead()
         if self._preview_playing:
             self._play_wall = time.perf_counter() - t
@@ -4152,6 +4974,10 @@ class KoeSubGUI(tk.Tk):
         self._preview_time = max(0.0, t)
         self._update_time_label()
         self._update_overlay()
+        try:
+            self._tl_follow(self._preview_time)
+        except Exception:
+            pass
         self._update_playhead()
         self._show_frame(self._preview_time)
         self._play_after = self.after(40, self._play_tick)
@@ -4202,6 +5028,16 @@ class KoeSubGUI(tk.Tk):
             self._update_time_label()
             self._update_overlay()
 
+    def _cue_row_values(self, i: int, c) -> tuple:
+        st, en, tx = c[0], c[1], c[2]
+        return (i + 1, st, en, cue_cps(c), cue_style_label(tx), str(tx).replace("\n", " / "))
+
+    def _cue_row_tags(self, text) -> tuple:
+        lang = sub_lang_of_text(text)
+        if lang not in getattr(self, "_row_colors", {}):
+            lang = "zh"
+        return (f"row_{lang}",)
+
     def _render_preview(self):
         if not hasattr(self, "tree"):
             return
@@ -4217,8 +5053,7 @@ class KoeSubGUI(tk.Tk):
                 if q and q not in str(tx).lower() and q not in str(st).lower() and q not in str(en).lower():
                     continue
                 iid = f"cue{i}"
-                self.tree.insert("", "end", iid=iid, values=(i + 1, st, en, str(tx).replace("\n", " / ")),
-                                 tags=("odd" if i % 2 else "even",))
+                self.tree.insert("", "end", iid=iid, values=self._cue_row_values(i, c), tags=self._cue_row_tags(tx))
                 self._tree_map[iid] = i
                 shown += 1
                 if shown >= 5000:
@@ -4469,7 +5304,7 @@ class KoeSubGUI(tk.Tk):
         self.preview_cues[idx] = new_cue
         iid = f"cue{idx}"
         if hasattr(self, "tree") and iid in getattr(self, "_tree_map", {}):
-            self.tree.item(iid, values=(idx + 1, new_cue[0], new_cue[1], text.replace("\n", " / ")))
+            self.tree.item(iid, values=self._cue_row_values(idx, new_cue), tags=self._cue_row_tags(text))
         else:
             self._render_preview()
         if not auto:
@@ -4545,13 +5380,723 @@ class KoeSubGUI(tk.Tk):
         if not sel:
             return
         vals = self.tree.item(sel[0], "values")
-        if len(vals) >= 4:
+        if len(vals) >= 1:
             try:
                 self.clipboard_clear()
-                self.clipboard_append(vals[3])
+                self.clipboard_append(vals[-1])
                 self.var_status.set("已复制字幕文本")
             except Exception:
                 pass
+
+    def _open_style_editor(self, focus: str | None = None):
+        """Aegisub 风格「样式编辑器」：Default（中文主字幕）与 JA（日文副字幕）两条独立字幕轨，
+        字体/字号/粗斜下划线删除线/主色/次色/边框色/阴影色/边框/阴影/水平垂直缩放/旋转/间距/
+        对齐方式/左右垂直边距/不透明背景/编码 全部可调，实时预览并保存到 config.json。"""
+        try:
+            if getattr(self, "_style_win", None) is not None and self._style_win.winfo_exists():
+                self._style_win.lift()
+                self._style_win.focus_force()
+                return
+        except Exception:
+            pass
+        try:
+            from PIL import ImageTk
+        except Exception:
+            ImageTk = None
+        win = tk.Toplevel(self)
+        self._style_win = win
+        win.title("样式编辑器")
+        win.configure(bg=C_BG)
+        try:
+            win.transient(self)
+        except Exception:
+            pass
+        ww = min(S(920), int(self.winfo_screenwidth() * 0.94))
+        wh = min(S(620), int(self.winfo_screenheight() * 0.90))
+        win.geometry(f"{ww}x{wh}")
+        state = {"key": focus if focus in ("zh", "ja") else "zh",
+                 "work": json.loads(json.dumps(SUB_STYLES, ensure_ascii=False)), "photo": None}
+        state["work"].setdefault("gap", 10)
+        vvars: dict = {}
+
+        def _var(name):
+            if name not in vvars:
+                vvars[name] = tk.StringVar(value="")
+            return vvars[name]
+
+        def _bv(name):
+            k = "_" + name
+            if k not in vvars:
+                vvars[k] = tk.BooleanVar(value=False)
+            return vvars[k]
+
+        body = tk.Frame(win, bg=C_BG)
+        body.pack(fill="both", expand=True, padx=12, pady=(10, 8))
+
+        head = tk.Frame(body, bg=C_BG)
+        head.pack(fill="x", pady=(0, 8))
+        track_btns = {}
+        for _k, _label in (("zh", "Default · 中文主字幕"), ("ja", "JA · 日文副字幕")):
+            b = tk.Button(head, text=_label, command=lambda k=_k: _switch(k), bg=C_SOFT, fg=C_TEXT,
+                          relief="flat", bd=0, padx=14, pady=5, font=F(9, True), cursor="hand2")
+            b.pack(side="left", padx=(0, 6))
+            track_btns[_k] = b
+        tk.Label(head, text="双语行距", bg=C_BG, fg=C_MUTED, font=F(9)).pack(side="right", padx=(0, 4))
+        tk.Spinbox(head, from_=0, to=80, increment=1, width=5, textvariable=_var("gap"), font=F(9)).pack(side="right", padx=(0, 10))
+
+        content = tk.Frame(body, bg=C_BG)
+        content.pack(fill="both", expand=True)
+        left = tk.Frame(content, bg=C_CARD, highlightbackground=C_BORDER, highlightthickness=1)
+        left.pack(side="left", fill="y", padx=(0, 10))
+        lf = tk.Frame(left, bg=C_CARD)
+        lf.pack(fill="both", expand=True, padx=12, pady=10)
+        right = tk.Frame(content, bg=C_CARD, highlightbackground=C_BORDER, highlightthickness=1)
+        right.pack(side="left", fill="both", expand=True)
+        rf = tk.Frame(right, bg=C_CARD)
+        rf.pack(fill="both", expand=True, padx=10, pady=10)
+
+        def lab(text, r, c, parent=None):
+            tk.Label(parent or lf, text=text, bg=C_CARD, fg=C_MUTED, font=F(9), anchor="w").grid(
+                row=r, column=c, sticky="w", padx=(0, 4), pady=3)
+
+        def entry(field, r, c, width=7, values=None):
+            if values is not None:
+                w = ttk.Combobox(lf, textvariable=_var(field), values=values, width=width, font=F(9))
+                w.bind("<<ComboboxSelected>>", lambda e: _preview())
+            else:
+                w = tk.Entry(lf, textvariable=_var(field), width=width, font=F(9), relief="solid", bd=1, highlightthickness=0)
+                w.bind("<KeyRelease>", lambda e: _preview())
+            w.grid(row=r, column=c, sticky="w", pady=3, padx=(0, 8))
+            return w
+
+        # 字体
+        lab("字体", 0, 0)
+        try:
+            fams = sorted(set(tkfont.families()))
+        except Exception:
+            fams = ["Microsoft YaHei", "Arial", "SimHei", "Yu Gothic"]
+        cb_font = ttk.Combobox(lf, textvariable=_var("font"), values=fams, width=24, font=F(9))
+        cb_font.grid(row=0, column=1, columnspan=3, sticky="we", pady=3)
+        cb_font.bind("<<ComboboxSelected>>", lambda e: _preview())
+        lf.grid_columnconfigure(3, weight=1)
+
+        cf = tk.Frame(lf, bg=C_CARD)
+        cf.grid(row=1, column=0, columnspan=4, sticky="w", pady=3)
+        for _f, _t in (("bold", "粗体(B)"), ("italic", "斜体(I)"), ("underline", "下划线(U)"), ("strikeout", "删除线(S)")):
+            NiceCheck(cf, text=_t, variable=_bv(_f), bg=C_CARD, fg=C_TEXT, font=F(9), command=lambda: _preview()).pack(side="left", padx=(0, 8))
+
+        # 字号 / 缩放
+        lab("字号", 2, 0)
+        tk.Spinbox(lf, from_=8, to=400, increment=1, width=6, textvariable=_var("size"), font=F(9),
+                   command=lambda: _preview()).grid(row=2, column=1, sticky="w", padx=(0, 8), pady=3)
+        lab("水平缩放 %", 2, 2)
+        entry("scale_x", 2, 3, width=6)
+        lab("垂直缩放 %", 3, 0)
+        entry("scale_y", 3, 1, width=6)
+        lab("旋转 °", 3, 2)
+        entry("angle", 3, 3, width=6)
+        lab("间距", 4, 0)
+        entry("spacing", 4, 1, width=6)
+        lab("编码", 4, 2)
+        entry("encoding", 4, 3, width=8, values=["1", "0", "134", "128", "204", "255"])
+        lf.grid_columnconfigure(1, weight=0)
+        lf.grid_columnconfigure(3, weight=1)
+
+        # 颜色
+        state["swatches"] = {}
+
+        def _color_btn(field, r, c):
+            btn = tk.Button(lf, text="#FFFFFF", width=8, relief="flat", bd=0, cursor="hand2", font=(MONO_FONT, 8),
+                            command=lambda f=field: _pick_color(f))
+            btn.grid(row=r, column=c, sticky="w", pady=3, padx=(0, 8))
+            state["swatches"][field] = btn
+
+        lab("主颜色", 5, 0)
+        _color_btn("color", 5, 1)
+        lab("次颜色", 5, 2)
+        _color_btn("color2", 5, 3)
+        lab("边框颜色", 6, 0)
+        _color_btn("outline", 6, 1)
+        lab("阴影颜色", 6, 2)
+        _color_btn("shadow", 6, 3)
+
+        lab("边框", 7, 0)
+        entry("outline_w", 7, 1, width=6)
+        lab("阴影", 7, 2)
+        entry("shadow_w", 7, 3, width=6)
+
+        lab("左边距", 8, 0)
+        entry("margin_l", 8, 1, width=6)
+        lab("右边距", 8, 2)
+        entry("margin_r", 8, 3, width=6)
+        lab("垂直边距", 9, 0)
+        entry("margin_v", 9, 1, width=6)
+        NiceCheck(lf, text="不透明背景", variable=_bv("opaque"), bg=C_CARD, fg=C_TEXT, font=F(9), command=lambda: _preview()).grid(
+            row=9, column=2, columnspan=2, sticky="w", pady=3)
+
+        # 对齐方式（小键盘 7 8 9 / 4 5 6 / 1 2 3）
+        lab("对齐方式", 10, 0)
+        align_box = tk.Frame(lf, bg=C_CARD)
+        align_box.grid(row=10, column=1, columnspan=3, sticky="w", pady=3)
+        state["align_btns"] = {}
+        for _i, _n in enumerate((7, 8, 9, 4, 5, 6, 1, 2, 3)):
+            b = tk.Button(align_box, text=str(_n), width=3, relief="flat", bd=0, font=F(9), cursor="hand2",
+                          command=lambda n=_n: _set_align(n))
+            b.grid(row=_i // 3, column=_i % 3, padx=2, pady=1)
+            state["align_btns"][_n] = b
+
+        # 预览
+        tk.Label(rf, text="预览", bg=C_CARD, fg=C_TEXT, font=F(10, True), anchor="w").pack(fill="x")
+        pw = max(260, int(380 * min(max(UI_SCALE, 1.0), 1.45)))
+        ph = int(round(pw * 190.0 / 520.0))
+        lbl_preview = tk.Label(rf, bg=C_CARD, bd=0, text="预览加载中…", fg=C_MUTED, font=F(9))
+        lbl_preview.pack(fill="x", pady=(6, 8))
+        tk.Label(rf, text="预览按当前参数实时绘制（字体 / 字号 / 描边 / 阴影 / 间距 / 缩放 / 旋转 / 颜色）；\n导出 ASS 时写入对应 Style 行，SRT 不受影响。",
+                 bg=C_CARD, fg=C_MUTED, font=F(8), justify="left").pack(fill="x", pady=(4, 0))
+
+        def _refresh_swatches():
+            for fld, btn in state["swatches"].items():
+                val = _var(fld).get() or "#000000"
+                r, g, b = _pil_hex(val)[:3]
+                fg = "#111111" if (0.299 * r + 0.587 * g + 0.114 * b) > 150 else "#FFFFFF"
+                try:
+                    btn.configure(text=val, bg=val, fg=fg, activebackground=val, activeforeground=fg)
+                except Exception:
+                    pass
+
+        def _refresh_align():
+            try:
+                cur = int(_var("align").get())
+            except Exception:
+                cur = 2
+            for n, btn in state["align_btns"].items():
+                btn.configure(bg=C_ACCENT if n == cur else C_SOFT, fg=C_ON_ACCENT if n == cur else C_TEXT)
+
+        def _set_align(n):
+            _var("align").set(str(n))
+            _refresh_align()
+            _preview()
+
+        def _pick_color(field):
+            try:
+                from tkinter import colorchooser
+                cur = _var(field).get() or "#FFFFFF"
+                res = colorchooser.askcolor(color=cur, parent=win, title="选择颜色")
+            except Exception:
+                res = None
+            if res and res[1]:
+                _var(field).set(str(res[1]).upper())
+                _refresh_swatches()
+                _preview()
+
+        def _collect(key):
+            d = state["work"].setdefault(key, dict(SUB_STYLE_DEFAULTS[key]))
+            txt = _var("font").get().strip()
+            if txt:
+                d["font"] = txt
+            for fld, lo, hi in (("size", 8, 400), ("outline_w", 0, 40), ("shadow_w", 0, 40),
+                                ("scale_x", 20, 400), ("scale_y", 20, 400), ("angle", -360, 360),
+                                ("spacing", -20, 60)):
+                try:
+                    d[fld] = max(lo, min(hi, float(_var(fld).get())))
+                except Exception:
+                    pass
+            for fld in ("margin_l", "margin_r", "margin_v"):
+                try:
+                    d[fld] = max(0, min(800, int(round(float(_var(fld).get())))))
+                except Exception:
+                    pass
+            for fld in ("bold", "italic", "underline", "strikeout", "opaque"):
+                try:
+                    d[fld] = 1 if _bv(fld).get() else 0
+                except Exception:
+                    pass
+            for fld in ("color", "color2", "outline", "shadow"):
+                val = _var(fld).get().strip().upper()
+                if re.match(r"^#[0-9A-F]{6}$", val):
+                    d[fld] = val
+            try:
+                al = int(_var("align").get())
+                if 1 <= al <= 9:
+                    d["align"] = al
+            except Exception:
+                pass
+            try:
+                d["encoding"] = int(float(_var("encoding").get()))
+            except Exception:
+                pass
+            return d
+
+        def _collect_gap():
+            try:
+                state["work"]["gap"] = max(0.0, min(80.0, float(_var("gap").get())))
+            except Exception:
+                pass
+
+        def _preview(*_):
+            try:
+                _collect(state["key"])
+                _collect_gap()
+            except Exception:
+                pass
+            if ImageTk is None:
+                return
+            try:
+                img = render_style_preview(state["work"], pw, ph)
+                state["photo"] = ImageTk.PhotoImage(img)
+                lbl_preview.configure(image=state["photo"], text="", width=pw, height=ph)
+            except Exception as e:
+                try:
+                    lbl_preview.configure(image="", text=f"预览不可用：{e}")
+                except Exception:
+                    pass
+
+        def _load(key):
+            state["key"] = key
+            d = state["work"][key]
+            for fld in ("font", "size", "color", "color2", "outline", "shadow", "outline_w", "shadow_w",
+                        "scale_x", "scale_y", "angle", "spacing", "margin_l", "margin_r", "margin_v",
+                        "encoding", "align"):
+                val = d.get(fld, SUB_STYLE_DEFAULTS[key].get(fld, ""))
+                if isinstance(val, float) and float(val).is_integer():
+                    val = int(val)
+                _var(fld).set(str(val))
+            for fld in ("bold", "italic", "underline", "strikeout", "opaque"):
+                _bv(fld).set(bool(d.get(fld, 0)))
+            _var("gap").set(str(state["work"].get("gap", 10)))
+            for kk, btn in track_btns.items():
+                btn.configure(bg=C_ACCENT if kk == key else C_SOFT, fg=C_ON_ACCENT if kk == key else C_TEXT)
+            _refresh_swatches()
+            _refresh_align()
+            _preview()
+
+        def _switch(newkey):
+            if newkey == state["key"]:
+                return
+            _collect(state["key"])
+            _collect_gap()
+            _load(newkey)
+
+        def _reset_defaults():
+            key = state["key"]
+            state["work"][key] = dict(SUB_STYLE_DEFAULTS[key])
+            if key == "ja":
+                state["work"]["zh"]["margin_v"] = SUB_STYLE_DEFAULTS["zh"]["margin_v"]
+            _load(key)
+
+        def _apply(close_after=False):
+            try:
+                _collect(state["key"])
+                _collect_gap()
+            except Exception:
+                pass
+            SUB_STYLES.clear()
+            SUB_STYLES.update(json.loads(json.dumps(state["work"], ensure_ascii=False)))
+            save_sub_styles(SUB_STYLES)
+            self._sub_draw_sig = None
+            try:
+                self._draw_sub_overlay()
+                self._draw_timeline()
+            except Exception:
+                pass
+            if close_after:
+                _close()
+                if hasattr(self, "var_status"):
+                    self.var_status.set("字幕样式已保存并应用到预览与 ASS 导出")
+            else:
+                _preview()
+                if hasattr(self, "var_status"):
+                    self.var_status.set("字幕样式已应用并保存")
+
+        def _close():
+            try:
+                win.destroy()
+            except Exception:
+                pass
+            self._style_win = None
+
+        foot = tk.Frame(win, bg=C_BG)
+        foot.pack(fill="x", padx=12, pady=(0, 10))
+        tk.Button(foot, text="恢复默认", command=_reset_defaults, bg=C_SOFT, fg=C_TEXT, activebackground=C_BORDER,
+                  relief="flat", bd=0, padx=12, pady=5, font=F(9), cursor="hand2").pack(side="left")
+        tk.Button(foot, text="确定", command=lambda: _apply(True), bg=C_ACCENT, fg=C_ON_ACCENT,
+                  activebackground=C_ACCENT_DARK, activeforeground=C_ON_ACCENT, relief="flat", bd=0,
+                  padx=16, pady=5, font=F(9, True), cursor="hand2").pack(side="right")
+        tk.Button(foot, text="取消", command=_close, bg=C_SOFT, fg=C_TEXT, activebackground=C_BORDER,
+                  relief="flat", bd=0, padx=12, pady=5, font=F(9), cursor="hand2").pack(side="right", padx=(0, 6))
+        tk.Button(foot, text="应用", command=lambda: _apply(False), bg=C_SOFT, fg=C_TEXT, activebackground=C_BORDER,
+                  relief="flat", bd=0, padx=12, pady=5, font=F(9), cursor="hand2").pack(side="right", padx=(0, 6))
+        win.protocol("WM_DELETE_WINDOW", _close)
+        try:
+            win.bind("<Escape>", lambda e: _close())
+        except Exception:
+            pass
+        self._style_ctrl = {"state": state, "vars": vvars, "apply": _apply, "load": _load, "switch": _switch,
+                            "reset": _reset_defaults, "close": _close, "preview": _preview}
+        _load(state["key"])
+
+    def _after_cue_change(self, idx=None):
+        """字幕增删改/移动/排序后刷新表格、编辑框、时间轴与画面字幕。"""
+        self._render_preview()
+        if idx is not None and 0 <= idx < len(self.preview_cues):
+            self._preview_selected = idx
+            self._select_idx(idx, seek=False)
+        else:
+            self._preview_selected = None
+            self._clear_editor()
+        try:
+            self._draw_timeline()
+            self._update_overlay()
+        except Exception:
+            pass
+
+    def _show_subtitle_menu(self, widget=None):
+        m = tk.Menu(self, tearoff=0, bg=C_CARD, fg=C_TEXT, activebackground=C_ACCENT, activeforeground=C_ON_ACCENT,
+                    relief="flat", bd=1)
+        m.add_command(label="样式编辑器…", command=self._open_style_editor, accelerator="Ctrl+T")
+        m.add_separator()
+        m.add_command(label="设开始 = 当前播放时间", command=lambda: self._set_cue_edge("start"), accelerator="Ctrl+[")
+        m.add_command(label="设结束 = 当前播放时间", command=lambda: self._set_cue_edge("end"), accelerator="Ctrl+]")
+        m.add_separator()
+        m.add_command(label="在光标处拆分为两句", command=self._split_cue_at_playhead, accelerator="Ctrl+K")
+        m.add_command(label="与下一句合并", command=self._join_next_cue, accelerator="Ctrl+J")
+        m.add_separator()
+        m.add_command(label="上移", command=lambda: self._move_cue(-1), accelerator="Alt+Up")
+        m.add_command(label="下移", command=lambda: self._move_cue(1), accelerator="Alt+Down")
+        m.add_command(label="按开始时间排序", command=self._sort_cues)
+        m.add_separator()
+        m.add_command(label="整体平移时间…", command=self._open_shift_times)
+        m.add_command(label="查找与替换…", command=self._open_replace_dialog, accelerator="Ctrl+H")
+        m.add_separator()
+        m.add_command(label="新增字幕", command=self._add_cue, accelerator="Insert")
+        m.add_command(label="删除当前字幕", command=self._delete_cue, accelerator="Delete")
+        try:
+            if widget is not None and widget.winfo_exists():
+                x = widget.winfo_rootx()
+                y = widget.winfo_rooty() + widget.winfo_height()
+            else:
+                x = self.winfo_rootx() + 200
+                y = self.winfo_rooty() + 120
+            m.tk_popup(x, y)
+        finally:
+            try:
+                m.grab_release()
+            except Exception:
+                pass
+
+    def _set_cue_edge(self, which: str):
+        """以当前播放时间设置选中字幕的开始/结束时间（Aegisub 音频定时核心操作）。"""
+        if getattr(self, "_current_page", "preview") != "preview":
+            self.show_page("preview")
+        idx = self._preview_selected
+        if idx is None or idx < 0 or idx >= len(self.preview_cues):
+            self.var_status.set("请先在字幕表中选中一条字幕")
+            return
+        try:
+            self._commit_pending_edit()
+        except Exception:
+            pass
+        idx = min(idx, len(self.preview_cues) - 1)
+        cue = self.preview_cues[idx]
+        t = float(self._preview_time)
+        a, b = _cue_times(cue[0], cue[1], fallback=0.0)
+        if which == "start":
+            na = t
+            nb = b if b > na + 0.02 else na + 0.5
+            label = "开始"
+        else:
+            nb = t
+            na = a if a < nb - 0.02 else max(0.0, nb - 0.5)
+            label = "结束"
+        self._push_undo()
+        self.preview_cues[idx] = [sec_to_srt(na), sec_to_srt(nb), cue[2], cue[3] if len(cue) > 3 else None]
+        self._after_cue_change(idx)
+        self.var_status.set(f"第 {idx + 1} 条字幕{label}时间已设为 {self._fmt_ui_time(t)}")
+
+    def _split_cue_at_playhead(self):
+        """把当前字幕在播放头位置拆成两句；文本按编辑框光标位置切开（光标不在中间则取文本中点）。"""
+        idx = self._preview_selected
+        if idx is None or idx < 0 or idx >= len(self.preview_cues):
+            self.var_status.set("请先选中要拆分的字幕")
+            return
+        try:
+            self._commit_pending_edit()
+        except Exception:
+            pass
+        idx = min(idx, len(self.preview_cues) - 1)
+        cue = self.preview_cues[idx]
+        a, b = _cue_times(cue[0], cue[1], fallback=0.0)
+        t = float(self._preview_time)
+        if not (a + 0.05 < t < b - 0.05):
+            self.var_status.set("播放头不在这句字幕中间：请先把播放头移到要拆分的位置")
+            return
+        txt = str(cue[2])
+        cut = len(txt)
+        try:
+            cut = len(self.txt_edit_text.get("1.0", "insert"))
+        except Exception:
+            cut = len(txt)
+        cut = max(0, min(len(txt), cut))
+        left, right = txt[:cut].strip(), txt[cut:].strip()
+        if not left or not right:
+            mid = max(1, len(txt) // 2)
+            left, right = txt[:mid].strip(), txt[mid:].strip() or txt[mid:].strip()
+        if not right:
+            self.var_status.set("文本太短，无法拆分为两句")
+            return
+        self._push_undo()
+        pos = cue[3] if len(cue) > 3 else None
+        self.preview_cues[idx] = [sec_to_srt(a), sec_to_srt(t), left, pos]
+        self.preview_cues.insert(idx + 1, [sec_to_srt(t), sec_to_srt(b), right, None])
+        self._after_cue_change(idx)
+        self.var_status.set(f"已在 {self._fmt_ui_time(t)} 处拆分为第 {idx + 1}、{idx + 2} 两条")
+
+    def _join_next_cue(self):
+        idx = self._preview_selected
+        if idx is None or idx < 0 or idx >= len(self.preview_cues):
+            self.var_status.set("请先选中要合并的字幕")
+            return
+        try:
+            self._commit_pending_edit()
+        except Exception:
+            pass
+        idx = min(idx, len(self.preview_cues) - 1)
+        if idx + 1 >= len(self.preview_cues):
+            self.var_status.set("已经是最后一句，没有下一句可合并")
+            return
+        cur = self.preview_cues[idx]
+        nxt = self.preview_cues[idx + 1]
+        _a, b1 = _cue_times(cur[0], cur[1], fallback=0.0)
+        _a2, b2 = _cue_times(nxt[0], nxt[1], fallback=0.0)
+        t1 = str(cur[2]).strip()
+        t2 = str(nxt[2]).strip()
+        merged = (t1 + "\n" + t2) if (t1 and t2 and t1 != t2) else (t1 or t2)
+        self._push_undo()
+        self.preview_cues[idx] = [cur[0], sec_to_srt(max(b1, b2)), merged, cur[3] if len(cur) > 3 else None]
+        del self.preview_cues[idx + 1]
+        self._after_cue_change(idx)
+        self.var_status.set(f"已合并第 {idx + 1} 与第 {idx + 2} 条")
+
+    def _move_cue(self, delta: int):
+        idx = self._preview_selected
+        if idx is None or idx < 0 or idx >= len(self.preview_cues):
+            self.var_status.set("请先选中要移动的字幕")
+            return
+        j = idx + int(delta)
+        if j < 0 or j >= len(self.preview_cues):
+            return
+        try:
+            self._commit_pending_edit()
+        except Exception:
+            pass
+        self._push_undo()
+        self.preview_cues[idx], self.preview_cues[j] = self.preview_cues[j], self.preview_cues[idx]
+        self._after_cue_change(j)
+        self.var_status.set(f"已{'上移' if delta < 0 else '下移'}到第 {j + 1} 条")
+
+    def _sort_cues(self):
+        if len(self.preview_cues) < 2:
+            return
+        try:
+            self._commit_pending_edit()
+        except Exception:
+            pass
+
+        def _key(item):
+            i, c = item
+            a, _b = _cue_times(c[0], c[1], fallback=0.0)
+            return (a, i)
+
+        order = [c for _i, c in sorted(enumerate(self.preview_cues), key=_key)]
+        if all(x is y for x, y in zip(order, self.preview_cues)):
+            self.var_status.set("字幕已经按开始时间排序")
+            return
+        sel = self._preview_selected
+        self._push_undo()
+        self.preview_cues[:] = order
+        self._after_cue_change(sel if sel is not None and sel < len(self.preview_cues) else None)
+        self.var_status.set("已按开始时间排序")
+
+    def _open_shift_times(self):
+        """Aegisub「移动时间」对话框：按毫秒偏移开始/结束时间，可选范围。"""
+        dlg = tk.Toplevel(self)
+        dlg.title("整体平移时间")
+        dlg.configure(bg=C_BG)
+        try:
+            dlg.transient(self)
+        except Exception:
+            pass
+        dlg.resizable(False, False)
+        wrap = tk.Frame(dlg, bg=C_BG)
+        wrap.pack(padx=16, pady=14)
+        tk.Label(wrap, text="时间偏移（毫秒，可为负，例如 -250 表示提前 0.25 秒）", bg=C_BG, fg=C_MUTED, font=F(9)).grid(
+            row=0, column=0, columnspan=4, sticky="w", pady=(0, 6))
+        v_ms = tk.StringVar(value="0")
+        ent = tk.Entry(wrap, textvariable=v_ms, width=12, font=F(10), relief="solid", bd=1, highlightthickness=0)
+        ent.grid(row=1, column=0, columnspan=2, sticky="w", pady=(0, 10))
+        ent.focus_set()
+        ent.select_range(0, "end")
+        tk.Label(wrap, text="作用范围", bg=C_BG, fg=C_MUTED, font=F(9)).grid(row=2, column=0, sticky="w")
+        v_scope = tk.StringVar(value="sel" if self._preview_selected is not None else "all")
+        sf = tk.Frame(wrap, bg=C_BG)
+        sf.grid(row=2, column=1, columnspan=3, sticky="w")
+        for _v, _t in (("all", "所有行"), ("sel", "选中行"), ("after", "选中及之后")):
+            NiceCheck(sf, text=_t, variable=v_scope, value=_v, radio=True, bg=C_BG, fg=C_TEXT, font=F(9)).pack(side="left", padx=(0, 10))
+        v_st = tk.BooleanVar(value=True)
+        v_en = tk.BooleanVar(value=True)
+        bf = tk.Frame(wrap, bg=C_BG)
+        bf.grid(row=3, column=0, columnspan=4, sticky="w", pady=(8, 10))
+        NiceCheck(bf, text="调整开始时间", variable=v_st, bg=C_BG, fg=C_TEXT, font=F(9)).pack(side="left", padx=(0, 12))
+        NiceCheck(bf, text="调整结束时间", variable=v_en, bg=C_BG, fg=C_TEXT, font=F(9)).pack(side="left")
+
+        def _ok():
+            try:
+                delta = float(str(v_ms.get()).strip()) / 1000.0
+            except Exception:
+                messagebox.showwarning("KoeSub", "偏移量请输入数字（毫秒），例如 250 或 -250", parent=dlg)
+                return
+            scope = v_scope.get() or "all"
+            idx = self._preview_selected
+            if scope != "all" and (idx is None or idx >= len(self.preview_cues)):
+                messagebox.showinfo("KoeSub", "请先在字幕表中选中一条字幕", parent=dlg)
+                return
+            if abs(delta) < 1e-9:
+                dlg.destroy()
+                return
+            do_st, do_en = bool(v_st.get()), bool(v_en.get())
+            if not do_st and not do_en:
+                messagebox.showinfo("KoeSub", "请至少勾选开始时间或结束时间", parent=dlg)
+                return
+            try:
+                self._commit_pending_edit()
+            except Exception:
+                pass
+            n = self._apply_shift_times(delta, scope, do_st, do_en)
+            dlg.destroy()
+            if n:
+                self.var_status.set(f"已平移 {n} 条字幕 {int(round(delta * 1000)):+d} ms")
+
+        btns = tk.Frame(wrap, bg=C_BG)
+        btns.grid(row=4, column=0, columnspan=4, sticky="e")
+        tk.Button(btns, text="取消", command=dlg.destroy, bg=C_SOFT, fg=C_TEXT, activebackground=C_BORDER,
+                  relief="flat", bd=0, padx=14, pady=4, font=F(9), cursor="hand2").pack(side="right", padx=(6, 0))
+        tk.Button(btns, text="确定", command=_ok, bg=C_ACCENT, fg=C_ON_ACCENT, activebackground=C_ACCENT_DARK,
+                  activeforeground=C_ON_ACCENT, relief="flat", bd=0, padx=16, pady=4, font=F(9, True), cursor="hand2").pack(side="right")
+        ent.bind("<Return>", lambda e: _ok())
+
+    def _apply_shift_times(self, delta: float, scope: str = "all", do_start: bool = True, do_end: bool = True) -> int:
+        """平移字幕时间：delta 秒（可负）；scope=all/sel/after；返回修改条数。"""
+        if not self.preview_cues or (not do_start and not do_end) or abs(float(delta)) < 1e-9:
+            return 0
+        idx = self._preview_selected
+        if scope != "all" and (idx is None or idx < 0 or idx >= len(self.preview_cues)):
+            return 0
+        if scope == "all":
+            targets = list(range(len(self.preview_cues)))
+        elif scope == "sel":
+            targets = [idx]
+        else:
+            targets = list(range(idx, len(self.preview_cues)))
+        if not targets:
+            return 0
+        delta = float(delta)
+        self._push_undo()
+        for i in targets:
+            c = self.preview_cues[i]
+            a, b = _cue_times(c[0], c[1], fallback=0.0)
+            if do_start:
+                a = max(0.0, a + delta)
+            if do_end:
+                b = max(0.0, b + delta)
+            if b <= a:
+                b = a + 0.5
+            self.preview_cues[i] = [sec_to_srt(a), sec_to_srt(b), c[2], c[3] if len(c) > 3 else None]
+        self._after_cue_change(idx if scope != "all" else self._preview_selected)
+        return len(targets)
+
+    def _replace_all_text(self, find: str, repl: str) -> int:
+        """全部替换字幕文本，返回替换处数（0 不修改、不写撤销）；可用 Ctrl+Z 撤销。"""
+        find = str(find or "")
+        if not find or not self.preview_cues:
+            return 0
+        repl = str(repl if repl is not None else "")
+        count = 0
+        new_cues = []
+        for c in self.preview_cues:
+            tx = str(c[2])
+            if find in tx:
+                count += tx.count(find)
+                tx = tx.replace(find, repl)
+            new_cues.append([c[0], c[1], tx, c[3] if len(c) > 3 else None])
+        if count <= 0:
+            return 0
+        self._push_undo()
+        self.preview_cues[:] = new_cues
+        self._after_cue_change(self._preview_selected)
+        return count
+
+    def _open_replace_dialog(self):
+        """查找与替换：对全部字幕文本替换，支持撤销。"""
+        dlg = tk.Toplevel(self)
+        dlg.title("查找与替换")
+        dlg.configure(bg=C_BG)
+        try:
+            dlg.transient(self)
+        except Exception:
+            pass
+        dlg.resizable(False, False)
+        wrap = tk.Frame(dlg, bg=C_BG)
+        wrap.pack(padx=16, pady=14)
+        tk.Label(wrap, text="查找", bg=C_BG, fg=C_MUTED, font=F(9)).grid(row=0, column=0, sticky="w", pady=4)
+        v_find = tk.StringVar()
+        e1 = tk.Entry(wrap, textvariable=v_find, width=34, font=F(10), relief="solid", bd=1, highlightthickness=0)
+        e1.grid(row=0, column=1, sticky="w", pady=4, padx=(8, 0))
+        tk.Label(wrap, text="替换为", bg=C_BG, fg=C_MUTED, font=F(9)).grid(row=1, column=0, sticky="w", pady=4)
+        v_rep = tk.StringVar()
+        e2 = tk.Entry(wrap, textvariable=v_rep, width=34, font=F(10), relief="solid", bd=1, highlightthickness=0)
+        e2.grid(row=1, column=1, sticky="w", pady=4, padx=(8, 0))
+        e1.focus_set()
+
+        def _find_next():
+            q = str(v_find.get()).strip()
+            if not q:
+                return
+            n = len(self.preview_cues)
+            start = (self._preview_selected + 1) if self._preview_selected is not None else 0
+            for k in range(n):
+                i = (start + k) % n
+                if q.lower() in str(self.preview_cues[i][2]).lower():
+                    self.var_search.set("")
+                    self._select_idx(i, seek=True)
+                    break
+
+        def _replace_all():
+            q = str(v_find.get())
+            if not q:
+                messagebox.showinfo("KoeSub", "请输入要查找的内容", parent=dlg)
+                return
+            rep = str(v_rep.get())
+            try:
+                self._commit_pending_edit()
+            except Exception:
+                pass
+            count = self._replace_all_text(q, rep)
+            if count == 0:
+                messagebox.showinfo("KoeSub", "没有找到匹配的字幕文本", parent=dlg)
+                return
+            dlg.destroy()
+            self.var_status.set(f"已替换 {count} 处")
+
+        btns = tk.Frame(wrap, bg=C_BG)
+        btns.grid(row=2, column=0, columnspan=2, sticky="e", pady=(10, 0))
+        tk.Button(btns, text="取消", command=dlg.destroy, bg=C_SOFT, fg=C_TEXT, activebackground=C_BORDER,
+                  relief="flat", bd=0, padx=12, pady=4, font=F(9), cursor="hand2").pack(side="right", padx=(6, 0))
+        tk.Button(btns, text="全部替换", command=_replace_all, bg=C_ACCENT, fg=C_ON_ACCENT, activebackground=C_ACCENT_DARK,
+                  activeforeground=C_ON_ACCENT, relief="flat", bd=0, padx=14, pady=4, font=F(9, True), cursor="hand2").pack(side="right", padx=(6, 0))
+        tk.Button(btns, text="查找下一个", command=_find_next, bg=C_SOFT, fg=C_TEXT, activebackground=C_BORDER,
+                  relief="flat", bd=0, padx=12, pady=4, font=F(9), cursor="hand2").pack(side="right")
+        e1.bind("<Return>", lambda e: _find_next())
+        e2.bind("<Return>", lambda e: _replace_all())
 
     def _save_export_prefs(self):
         try:
