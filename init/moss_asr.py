@@ -34,6 +34,17 @@ MID_JA = ("正文照常加上标点符号（如「、」「。」「？」），
           "うん、最初の頃はまだ全然慣れてなくて、毎回緊張してました。")
 
 
+def _live_ts(x):
+    ms = int(round(max(0.0, float(x)) * 1000.0))
+    h = ms // 3600000
+    ms %= 3600000
+    m = ms // 60000
+    ms %= 60000
+    s = ms // 1000
+    ms %= 1000
+    return "%02d:%02d:%02d,%03d" % (h, m, s, ms)
+
+
 def prompt_for(lang):
     lang = (lang or "ja").lower()
     if lang.startswith("en"):
@@ -1598,6 +1609,14 @@ def transcribe_wav(path, model, proc, lang="ja", target=240.0, maxlen=290.0, log
             except Exception as _swe:
                 log("      [短窗兜底] 失败（忽略）：%s" % _swe)
         all_segs.extend(segs)
+        try:
+            for _sg in segs:
+                _tx = str(_sg.get("text", "")).strip().replace("\n", " ")
+                if _tx:
+                    log("[LIVE] %s --> %s | %s" % (
+                        _live_ts(_sg.get("start", 0.0)), _live_ts(_sg.get("end", 0.0)), _tx))
+        except Exception:
+            pass
     all_segs.sort(key=lambda s: (s["start"], s["end"]))
     merged = []
     for s in all_segs:
