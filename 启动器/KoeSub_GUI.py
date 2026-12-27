@@ -8471,11 +8471,6 @@ class KoeSubGUI(tk.Tk):
         self.var_font_size = tk.StringVar(value=str(GUI_PREFS.get("font_size", 10)))
         self.cb_font_size = ttk.Combobox(row, textvariable=self.var_font_size, values=[str(x) for x in range(8, 17)], state="readonly", width=5)
         self.cb_font_size.pack(side="left", padx=(10, 0))
-        self.var_font_preview = tk.StringVar(value="预览：你好，KoeSub 0123")
-        self.lbl_font_preview = tk.Label(c1, textvariable=self.var_font_preview, bg=C_SOFT, fg=C_TEXT, font=F(10), anchor="w", padx=12, pady=10)
-        self.lbl_font_preview.pack(fill="x", pady=(10, 0))
-        self.cb_font_family.bind("<<ComboboxSelected>>", lambda e: self._update_font_preview())
-        self.cb_font_size.bind("<<ComboboxSelected>>", lambda e: self._update_font_preview())
 
         c2 = self._card(page, "看板娘、桌面萌宠与鼠标光标", "")
         self.var_show_mascot = tk.BooleanVar(value=bool(GUI_PREFS.get("show_mascot", True)))
@@ -8608,17 +8603,8 @@ class KoeSubGUI(tk.Tk):
         self._update_font_preview()
 
     def _update_font_preview(self):
-        if not hasattr(self, "var_font_family") or not hasattr(self, "var_font_size"):
-            return
-        fam = self.var_font_family.get() or UI_FONT
-        try:
-            size = int(self.var_font_size.get())
-        except Exception:
-            size = 10
-        try:
-            self.lbl_font_preview.configure(font=(fam, size))
-        except Exception:
-            pass
+        # 字体预览条已移除；保留空方法供主题切换回调兼容调用
+        return
 
     def _apply_pet_controls_now(self):
         """外观页里的桌宠开关/大小即时生效（无需重启）。"""
