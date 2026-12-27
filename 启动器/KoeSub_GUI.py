@@ -94,6 +94,12 @@ _DEFAULT_UI_FONT = "Microsoft YaHei UI" if IS_WIN else ("PingFang SC" if IS_MAC 
 UI_FONT = _DEFAULT_UI_FONT
 FONT_DELTA = 0
 MONO_FONT = "Consolas" if IS_WIN else "Monospace"
+# 视频缩放档位（仿 Aegisub：12.5% 步进，100% = 完整显示整帧，>100% 放大裁切可拖动，最高 800%）
+VIDEO_ZOOM_STEPS = (1.0, 1.125, 1.25, 1.375, 1.5, 1.625, 1.75, 1.875, 2.0, 2.25, 2.5, 2.75, 3.0, 3.5, 4.0, 4.5, 5.0, 6.0, 7.0, 8.0)
+
+
+PROGRESS_TRACK = "#4a4f58"   # 视频进度条轨道（深灰）
+PROGRESS_FILL = "#ff8a1e"    # 视频进度条已播放部分（亮橙，深色界面里很显眼）
 VERSION = "v0.6.7"
 GUI_PREFS = {
     "font_family": UI_FONT,
@@ -1523,12 +1529,12 @@ THEMES = {
                   button="#e6ebf2", button_hover="#d8e0ea", table_head="#eef1f6", selection="#d5e4fb",
                   accent_soft="#e2ecfc", danger_bg="#fde8e8", sidebar_fg="#c9d1dc", sidebar_muted="#7b8798",
                   on_accent="#ffffff"),
-    "dark": dict(sidebar="#0c1017", hover="#1b2330", accent="#4b93ff", accent_dark="#3377e0", bg="#11151c",
+    "dark": dict(sidebar="#0c1017", hover="#1b2330", accent="#4b93ff", accent_dark="#3f86ee", bg="#11151c",
                  card="#191f29", border="#2b3442", text="#edf1f7", muted="#8e9aab", ok="#56c27d", bad="#ee6b73",
                  subtitle_bg="#05070a", subtitle_fg="#ffffff", soft="#212936", toolbar="#0f131a", status="#0b0f15",
                  button="#252e3c", button_hover="#323d4e", table_head="#202836", selection="#274a78",
                  accent_soft="#1b3254", danger_bg="#3b2227", sidebar_fg="#c4cddb", sidebar_muted="#687487",
-                 on_accent="#ffffff"),
+                 on_accent="#08101c"),
     "sakura": dict(sidebar="#3b1f2b", hover="#5b2c3e", accent="#c92a6d", accent_dark="#a91f59", bg="#fbf4f7",
                    card="#ffffff", border="#eccbd9", text="#32101f", muted="#8a6173", ok="#157f4b", bad="#c92a2a",
                    subtitle_bg="#3b0a1f", subtitle_fg="#fff1f6", soft="#f9edf3", toolbar="#fff9fb", status="#f2e4eb",
@@ -1541,13 +1547,13 @@ THEMES = {
                    button="#e8e3f7", button_hover="#dcd5f1", table_head="#eeeaf9", selection="#d8cdf7",
                    accent_soft="#e8e0fb", danger_bg="#fde8e8", sidebar_fg="#d6d0eb", sidebar_muted="#938bb2",
                    on_accent="#ffffff"),
-    "forest": dict(sidebar="#123128", hover="#1e4639", accent="#0f8a5f", accent_dark="#0a6f4b", bg="#f2f8f5",
+    "forest": dict(sidebar="#123128", hover="#1e4639", accent="#0b7752", accent_dark="#086342", bg="#f2f8f5",
                    card="#ffffff", border="#cfe4d9", text="#0f2b21", muted="#587568", ok="#157f4b", bad="#c92a2a",
                    subtitle_bg="#0f2e22", subtitle_fg="#ecfdf5", soft="#ebf5f0", toolbar="#fbfefc", status="#e2efe8",
                    button="#dfeee6", button_hover="#cfe4d8", table_head="#e8f3ed", selection="#c3e5d4",
                    accent_soft="#d9f0e4", danger_bg="#fde8e8", sidebar_fg="#cfe2d9", sidebar_muted="#7e9e90",
                    on_accent="#ffffff"),
-    "amber": dict(sidebar="#2d1d10", hover="#452d19", accent="#c46a0a", accent_dark="#a15506", bg="#fbf7ee",
+    "amber": dict(sidebar="#2d1d10", hover="#452d19", accent="#a85608", accent_dark="#8a4505", bg="#fbf7ee",
                   card="#ffffff", border="#e8dcc2", text="#2b1b0d", muted="#82694f", ok="#157f4b", bad="#c92a2a",
                   subtitle_bg="#2d1b0e", subtitle_fg="#fffbeb", soft="#f8f1e2", toolbar="#fffdf8", status="#f2e9d7",
                   button="#f1e4cb", button_hover="#e7d5b4", table_head="#f6edda", selection="#edd3a5",
@@ -2261,6 +2267,40 @@ class KoeSubGUI(tk.Tk):
         style.configure("Treeview.Heading", font=F(9, True), background=C_TABLE_HEAD, foreground=C_MUTED,
                         relief="flat", padding=(6, 5), bordercolor=C_BORDER)
         style.map("Treeview.Heading", background=[("active", C_BUTTON_HOVER)])
+        # 字幕校对表：暗色主题用与当前主题协调的中性灰底 + 强调色选中行（不做纯黑白，太刺眼），
+        # 浅色（白色）主题才用白底黑字 + 选中浅绿（Aegisub 风格）
+        try:
+            _c = str(C_CARD).strip().lstrip("#")
+            if len(_c) == 3:
+                _c = "".join(ch * 2 for ch in _c)
+            _r, _g, _b = (int(_c[i:i + 2], 16) for i in (0, 2, 4))
+            _dark = (0.299 * _r + 0.587 * _g + 0.114 * _b) < 128
+        except Exception:
+            _dark = True
+
+        def _blend_c(c1, c2, t):
+            def _p(c):
+                c = str(c).strip().lstrip("#")
+                if len(c) == 3:
+                    c = "".join(ch * 2 for ch in c)
+                return tuple(int(c[i:i + 2], 16) for i in (0, 2, 4))
+            a_, b_ = _p(c1), _p(c2)
+            return "#%02x%02x%02x" % tuple(int(round(a_[i] * (1 - t) + b_[i] * t)) for i in range(3))
+
+        if _dark:
+            # 暗色主题：黑灰底 #333333 + 白字；选中行稍亮 #666666 白字；正在播放行用强调色文字
+            cue = {"bg": "#333333", "fg": "#f5f5f5", "sel_bg": "#666666", "sel_fg": "#ffffff",
+                   "head_bg": "#222222", "head_fg": "#e0e0e0", "head_act": "#444444", "border": "#1c1c1c"}
+        else:
+            cue = {"bg": "#ffffff", "fg": "#141414", "sel_bg": "#c3f6cc", "sel_fg": "#0b2b12",
+                   "head_bg": "#cfe4f7", "head_fg": "#12314d", "head_act": "#b9d7f2", "border": "#b8c4cf"}
+        self._cue_palette = cue
+        style.configure("Cue.Treeview", font=F(9), rowheight=S(28), background=cue["bg"], fieldbackground=cue["bg"],
+                        foreground=cue["fg"], bordercolor=cue["border"], lightcolor=cue["bg"], darkcolor=cue["bg"], borderwidth=0)
+        style.map("Cue.Treeview", background=[("selected", cue["sel_bg"])], foreground=[("selected", cue["sel_fg"])])
+        style.configure("Cue.Treeview.Heading", font=F(9, True), background=cue["head_bg"], foreground=cue["head_fg"],
+                        relief="flat", padding=(6, 5), bordercolor=cue["border"])
+        style.map("Cue.Treeview.Heading", background=[("active", cue["head_act"])])
         style.configure("Horizontal.TProgressbar", troughcolor=C_SOFT, background=C_ACCENT, thickness=S(6),
                         bordercolor=C_BORDER, lightcolor=C_ACCENT, darkcolor=C_ACCENT)
         style.configure("Vertical.TScrollbar", background=C_BUTTON, troughcolor=C_BG, bordercolor=C_BG,
@@ -2460,7 +2500,7 @@ class KoeSubGUI(tk.Tk):
             cmd("下移", lambda: self._move_cue(1), "Alt+↓"),
             cmd("按开始时间排序", self._sort_cues),
             None,
-            cmd("整体平移时间…", self._open_shift_times),
+            cmd("平移时间（调轴）…", self._open_shift_times, "Ctrl+I"),
             cmd("查找与替换…", self._open_replace_dialog, "Ctrl+H"),
             None,
             cmd("新增字幕", self._menu_add_cue, "Insert"),
@@ -2537,9 +2577,11 @@ class KoeSubGUI(tk.Tk):
         key(lambda: (self.show_page("preview"), self._pick_subtitle()), "<Control-Shift-S>")
         key(lambda: (self.show_page("preview"), self._export_subtitle("srt")), "<Control-e>")
         key(lambda: (self.show_page("preview"), self._export_subtitle("ass")), "<Control-Shift-E>")
+        key(self._save_preview_overwrite, "<Control-s>", page="preview")
         key(self._open_out, "<Control-Shift-D>")
-        key(self._undo, "<Control-z>", guard_typing=True)
-        key(self._redo, "<Control-y>", guard_typing=True)
+        key(self._undo, "<Control-z>", page="preview")
+        key(self._redo, "<Control-y>", page="preview")
+        key(self._undo, "<Control-Z>", page="preview")
         key(self._focus_search, "<Control-f>", page="preview")
         key(self._toggle_sidebar, "<Control-b>")
         key(lambda: self._zoom_video(1), "<Control-plus>", page="preview")
@@ -2558,6 +2600,7 @@ class KoeSubGUI(tk.Tk):
         key(self._split_cue_at_playhead, "<Control-k>", page="preview")
         key(self._join_next_cue, "<Control-j>", page="preview")
         key(self._open_replace_dialog, "<Control-h>", page="preview")
+        key(self._open_shift_times, "<Control-i>", page="preview")
         key(lambda: self._move_cue(-1), "<Alt-Up>", page="preview")
         key(lambda: self._move_cue(1), "<Alt-Down>", page="preview")
         for i, k in enumerate(["generate", "preview", "models", "log", "appearance", "about"], 1):
@@ -2731,6 +2774,10 @@ class KoeSubGUI(tk.Tk):
             pass
         self._menubar = None
         apply_theme(key)
+        try:
+            self._build_style()
+        except Exception:
+            pass
         self._cursor_active = False
         self._current_page = "generate"
         self._build_all_ui(start_page="generate")
@@ -2970,19 +3017,121 @@ class KoeSubGUI(tk.Tk):
         self._save_layout_prefs()
 
     def _set_shortcut_card(self, visible: bool):
+        """兼容布局预设接口：快捷键不再占视频下方空间（改为右上角「快捷键」按钮弹出独立浮窗）。"""
         try:
-            mapped = bool(self.shortcut_card.winfo_manager())
-            if visible and not mapped:
-                self.shortcut_card.pack(side="bottom", fill="x", pady=(8, 0), before=self._video_holder_wrap)
-            elif not visible and mapped:
-                self.shortcut_card.pack_forget()
+            if not visible:
+                self._close_shortcut_popup()
+        except Exception:
+            pass
+
+    def _close_shortcut_popup(self):
+        win = getattr(self, "_shortcut_popup", None)
+        if win is not None:
+            try:
+                if win.winfo_exists():
+                    win.destroy()
+            except Exception:
+                pass
+        self._shortcut_popup = None
+
+    def _shortcut_items(self):
+        return [("Space", "播放 / 暂停"), ("← / →", "快退 / 快进 1s"),
+                ("↑ / ↓", "上一句 / 下一句"), ("Ctrl+回车", "铺满 / 还原视频页"),
+                ("Ctrl+滚轮", "放大 / 缩小所在区域（画面自动铺满）"),
+                ("Ctrl+I", "调轴（平移时间，Ctrl/Shift 可多选行）"),
+                ("Ctrl+[ / ]", "设开始 / 结束时间"), ("Ctrl+K / J", "拆分 / 合并"),
+                ("Insert / Delete", "新增 / 删除"), ("Alt+↑ / ↓", "上移 / 下移"),
+                ("Ctrl+Z / Y", "撤销 / 重做"), ("Ctrl+I", "调轴（平移时间）"),
+                ("Ctrl+S", "保存并覆盖原字幕（已勾选自动保存到视频目录）"), ("Ctrl+E", "导出字幕")]
+
+    def _maybe_close_shortcut_popup(self, event=None):
+        win = getattr(self, "_shortcut_popup", None)
+        if win is None or not win.winfo_exists():
+            return
+        try:
+            w = getattr(event, "widget", None)
+            if w is getattr(self, "btn_shortcut", None):
+                return
+            cur = w
+            depth = 0
+            while cur is not None and depth < 10:
+                if str(cur) == str(win):
+                    return
+                cur = getattr(cur, "master", None)
+                depth += 1
+            self._close_shortcut_popup()
         except Exception:
             pass
 
     def _toggle_shortcut_card(self):
-        GUI_PREFS["show_shortcut_card"] = not bool(GUI_PREFS.get("show_shortcut_card", True))
-        self._set_shortcut_card(GUI_PREFS["show_shortcut_card"])
-        self._save_layout_prefs()
+        """右上角「快捷键」按钮：点一下弹出独立快捷键浮窗，再点 / Esc / 点别处关闭。"""
+        win = getattr(self, "_shortcut_popup", None)
+        if win is not None and win.winfo_exists():
+            self._close_shortcut_popup()
+        else:
+            self._open_shortcut_popup()
+
+    def _open_shortcut_popup(self):
+        try:
+            self._close_shortcut_popup()
+            win = tk.Toplevel(self)
+            win.configure(bg=C_CARD)
+            win.title("快捷键一览")
+            try:
+                win.transient(self)
+                win.attributes("-topmost", True)
+                win.resizable(False, False)
+                win.protocol("WM_DELETE_WINDOW", self._close_shortcut_popup)
+            except Exception:
+                pass
+            box = tk.Frame(win, bg=C_CARD, highlightbackground=C_ACCENT, highlightthickness=1, padx=12, pady=10)
+            box.pack(fill="both", expand=True)
+            lbl = tk.Label(box, text="快捷键一览", bg=C_CARD, fg=C_TEXT, font=F(10, True))
+            lbl.grid(row=0, column=0, columnspan=4, sticky="w", pady=(0, 6))
+            items = self._shortcut_items()
+            for i, (k, d) in enumerate(items):
+                r = 1 + i // 2
+                c = (i % 2) * 2
+                tk.Label(box, text=k, bg=C_SOFT, fg=C_TEXT, font=(MONO_FONT, 8), padx=5, pady=1).grid(
+                    row=r, column=c, sticky="w", padx=(0, 8), pady=2)
+                tk.Label(box, text=d, bg=C_CARD, fg=C_MUTED, font=F(8), anchor="w").grid(
+                    row=r, column=c + 1, sticky="w", padx=(0, 18), pady=2)
+            # 点浮窗外的任意位置（主界面）也关闭；点浮窗内部不关，方便对着看
+            try:
+                self.bind_all("<Button-1>", self._maybe_close_shortcut_popup, add="+")
+            except Exception:
+                pass
+            win.bind("<Escape>", lambda e: self._close_shortcut_popup())
+            self._shortcut_popup = win
+
+            def _fit_popup():
+                if not win.winfo_exists():
+                    return
+                try:
+                    win.update_idletasks()
+                    bw = max(win.winfo_reqwidth(), box.winfo_reqwidth())
+                    bh = max(win.winfo_reqheight(), box.winfo_reqheight() + 4)
+                    btn = getattr(self, "btn_shortcut", None)
+                    if btn is not None and btn.winfo_exists():
+                        bww = btn.winfo_width()
+                        by = btn.winfo_rooty() + btn.winfo_height() + 6
+                        x = btn.winfo_rootx() + bww // 2 - bw // 2
+                        x = min(self.winfo_screenwidth() - bw - 10, max(10, x))
+                    else:
+                        x = max(10, self.winfo_rootx() + 120)
+                        by = self.winfo_rooty() + 80
+                    win.geometry(f"{int(bw)}x{int(bh)}+{int(x)}+{int(by)}")
+                    win.lift()
+                except Exception:
+                    pass
+
+            _fit_popup()
+            try:
+                win.after(60, _fit_popup)
+            except Exception:
+                pass
+        except Exception:
+            self._shortcut_popup = None
 
     def _set_pane_mins(self, right_min=None, lower_min=None):
         """调整右栏/下方字幕表的最小尺寸（PanedWindow 的 minsize 会把分隔条卡住，放大视频区时要放开）。"""
@@ -3817,20 +3966,19 @@ class KoeSubGUI(tk.Tk):
         self.btn_video_big = tk.Button(head, text="放大视频", command=self._toggle_video_big, bg=C_SOFT, fg=C_TEXT,
                                        activebackground=C_BORDER, relief="flat", bd=0, padx=8, pady=3, font=F(8), cursor="hand2")
         self.btn_video_big.pack(side="right", padx=(0, 6))
+        self.btn_shortcut = tk.Button(head, text="快捷键", command=self._toggle_shortcut_card, bg=C_SOFT,
+                                      fg=C_TEXT, activebackground=C_BORDER, relief="flat", bd=0,
+                                      padx=8, pady=3, font=F(8), cursor="hand2")
+        self.btn_shortcut.pack(side="right", padx=(0, 6))
         tk.Button(head, text="选择视频…", command=self._pick_preview_video, bg=C_SOFT, fg=C_TEXT,
                   activebackground=C_BORDER, relief="flat", bd=0, padx=8, pady=3, font=F(8), cursor="hand2").pack(side="right", padx=(0, 6))
 
-        holder_wrap = tk.Frame(lw, bg=C_CARD, height=160)
-        self._video_holder_wrap = holder_wrap
-        # 视频区占满上半区剩余空间；里面放一个「正方形」黑底视频区（边长 = 可用宽高的较小者，居中）。
-        # 之前高度被锁死在 252px、宽度拉满 → 又宽又扁的长条，4:3 视频只会缩成中间一小块。
-        holder_wrap.pack(fill="both", expand=True)
-        holder = tk.Frame(holder_wrap, bg="#000000")
+        holder = tk.Frame(lw, bg="#000000", height=160)
         self._video_holder = holder
-        holder.place(x=0, y=0, width=200, height=200)
+        # 视频画面占满上半区全部剩余空间（宽、高都跟着区域走，不再是固定尺寸/被下方控件挡住的条）
+        holder.pack(fill="both", expand=True)
         self.video_canvas = tk.Canvas(holder, bg="#000000", highlightthickness=0, bd=0, cursor="hand2")
         self.video_canvas.pack(fill="both", expand=True)
-        holder_wrap.bind("<Configure>", self._sync_video_canvas_square)
         self._video_item = self.video_canvas.create_text(
             220, 143, text="尚未加载视频\n在「生成字幕」选择视频，或点右上角「选择视频…」",
             fill="#a9a69f", font=F(9), justify="center", anchor="center", width=380)
@@ -3858,8 +4006,9 @@ class KoeSubGUI(tk.Tk):
         self._split_before_big = None
 
         ctrl = tk.Frame(lw, bg=C_CARD)
-        # 播放控制条放到视频下方（Aegisub 式：上方视频，下方进度条 + 控制条）
-        ctrl.pack(side="bottom", fill="x", pady=(0, 4), before=holder_wrap)
+        self._video_ctrl = ctrl
+        # 播放控制条放到视频下方（Aegisub 式：上方视频，下方进度条 + 控制条 + 快捷卡片）
+        ctrl.pack(side="bottom", fill="x", pady=(0, 4), before=holder)
         self.btn_play = tk.Button(ctrl, text="▶ 播放", command=self._toggle_play, bg=C_ACCENT, fg=C_ON_ACCENT,
                                   activebackground=C_ACCENT_DARK, activeforeground=C_ON_ACCENT, relief="flat", bd=0,
                                   padx=12, pady=5, font=F(9, True), cursor="hand2")
@@ -3881,37 +4030,31 @@ class KoeSubGUI(tk.Tk):
                   activebackground=C_BUTTON_HOVER, relief="flat", bd=0, padx=4, pady=5, font=F(7), cursor="hand2").pack(side="right", padx=(2, 0))
         tk.Button(ctrl, text="+", command=lambda: self._zoom_video(1), bg=C_SOFT, fg=C_TEXT,
                   activebackground=C_BUTTON_HOVER, relief="flat", bd=0, padx=5, pady=5, font=F(8), cursor="hand2").pack(side="right", padx=(2, 0))
-        tk.Label(ctrl, textvariable=self.var_video_zoom, bg=C_CARD, fg=C_MUTED, font=(MONO_FONT, 7), width=4).pack(side="right", padx=(1, 1))
+        self.lbl_video_zoom = tk.Label(ctrl, textvariable=self.var_video_zoom, bg=C_CARD, fg=C_TEXT,
+                                       font=(MONO_FONT, 8), width=6, cursor="hand2")
+        self.lbl_video_zoom.pack(side="right", padx=(1, 1))
+        self.lbl_video_zoom.bind("<Button-1>", lambda e: self._reset_video_view())
         tk.Button(ctrl, text="−", command=lambda: self._zoom_video(-1), bg=C_SOFT, fg=C_TEXT,
                   activebackground=C_BUTTON_HOVER, relief="flat", bd=0, padx=5, pady=5, font=F(8), cursor="hand2").pack(side="right")
 
-        self.play_pb = ttk.Progressbar(lw, maximum=1000, mode="determinate", style="Horizontal.TProgressbar",
-                                       cursor="hand2")
-        self.play_pb.pack(side="bottom", fill="x", pady=(2, 4), before=holder_wrap)
-        # 进度条支持点击 / 拖动直接跳转（拖动时 60ms 节流刷新帧，松手立即显示目标帧，播放中松手继续播放）
+        # 进度条：自绘粗条（紧贴视频正下方），亮橙色 + 白色圆点，比系统灰细条显眼得多；支持点击 / 拖动直接跳转
+        self._play_frac = 0.0
+        pb_holder = tk.Frame(lw, bg=C_CARD, height=S(22))
+        self._pb_holder = pb_holder
+        pb_holder.pack(side="bottom", fill="x", pady=(2, 2), before=holder)
+        pb_holder.pack_propagate(False)
+        self.play_pb = tk.Canvas(pb_holder, bg=C_CARD, height=S(22), highlightthickness=0, bd=0, cursor="hand2")
+        self.play_pb.pack(fill="both", expand=True)
+        self._pb_track = self.play_pb.create_rectangle(0, 0, 1, 1, fill=PROGRESS_TRACK, outline="")
+        self._pb_fill = self.play_pb.create_rectangle(0, 0, 1, 1, fill=PROGRESS_FILL, outline="")
+        self._pb_dot = self.play_pb.create_oval(0, 0, 1, 1, fill="#ffffff", outline=PROGRESS_FILL, width=2)
+        self.play_pb.bind("<Configure>", lambda e: self._draw_play_progress())
         self.play_pb.bind("<Button-1>", self._on_progress_click)
         self.play_pb.bind("<B1-Motion>", self._on_progress_drag)
         self.play_pb.bind("<ButtonRelease-1>", self._on_progress_release)
 
-        keys = tk.Frame(lw, bg=C_SOFT, highlightbackground=C_BORDER, highlightthickness=1)
-        self.shortcut_card = keys
-        if GUI_PREFS.get("show_shortcut_card", True):
-            keys.pack(side="bottom", fill="x", pady=(6, 0), before=holder_wrap)
-        tk.Label(keys, text="快捷操作", bg=C_SOFT, fg=C_MUTED, font=F(7, True), anchor="w").grid(
-            row=0, column=0, columnspan=2, sticky="w", padx=8, pady=(4, 1))
-        for _i, (_k, _d) in enumerate([("Space", "播放 / 暂停"), ("← / →", "快退 / 快进 1s"),
-                                       ("↑ / ↓", "上一句 / 下一句"), ("Ctrl+回车", "铺满 / 还原视频页"),
-                                       ("Ctrl+滚轮", "放大 / 缩小所在区域（画面自动铺满）"),
-                                       ("Ctrl+[ / ]", "设开始 / 结束时间"), ("Ctrl+K / J", "拆分 / 合并"),
-                                       ("Insert / Delete", "新增 / 删除"), ("Alt+↑ / ↓", "上移 / 下移"),
-                                       ("Ctrl+Z / Y", "撤销 / 重做"), ("Ctrl+E", "导出字幕")]):
-            _r, _c = 1 + _i // 2, _i % 2
-            tk.Label(keys, text=_k, bg=C_SOFT, fg=C_TEXT, font=(MONO_FONT, 8), anchor="w").grid(
-                row=_r, column=_c * 2, sticky="w", padx=(8, 4), pady=0)
-            tk.Label(keys, text=_d, bg=C_SOFT, fg=C_MUTED, font=F(8), anchor="w").grid(
-                row=_r, column=_c * 2 + 1, sticky="w", padx=(0, 8), pady=0)
-        keys.grid_columnconfigure(1, weight=1)
-        keys.grid_columnconfigure(3, weight=1)
+        # 快捷键不再占视频下方一长条：全部空间让给视频画面，右上角「快捷键」按钮弹出独立浮窗查看
+        self.shortcut_card = None
 
         # ---------------- 右上：音频频谱 + 手动校对 ----------------
         right = tk.Frame(body, bg=C_BG, width=1, height=1)
@@ -3991,7 +4134,7 @@ class KoeSubGUI(tk.Tk):
                          ("设结束", lambda: self._set_cue_edge("end")),
                          ("在光标处拆分", self._split_cue_at_playhead),
                          ("合并下一句", self._join_next_cue),
-                         ("平移时间…", self._open_shift_times)]:
+                         ("调轴…", self._open_shift_times)]:
             tk.Button(btns2, text=_t, command=_cmd, bg=C_SOFT, fg=C_TEXT, activebackground=C_BORDER,
                       relief="flat", bd=0, padx=7, pady=2, font=F(8), cursor="hand2").pack(side="left", padx=(0, 4))
 
@@ -4031,11 +4174,14 @@ class KoeSubGUI(tk.Tk):
         self.var_cue_count = tk.StringVar(value="共 0 条")
         tk.Label(search, textvariable=self.var_cue_count, bg=C_BG, fg=C_MUTED, font=F(8)).pack(side="right", padx=(0, 6))
 
-        tbl = tk.Frame(lower, bg=C_CARD, highlightbackground=C_BORDER, highlightthickness=1)
-        inner = tk.Frame(tbl, bg=C_CARD)
+        _cue = getattr(self, "_cue_palette", None) or {"bg": C_CARD, "fg": C_TEXT, "border": C_BORDER}
+        self._cue_active_fg = C_ACCENT if _cue["bg"] != "#ffffff" else "#d81e1e"
+        tbl = tk.Frame(lower, bg=_cue["bg"], highlightbackground=_cue["border"], highlightthickness=1)
+        inner = tk.Frame(tbl, bg=_cue["bg"])
         inner.pack(fill="both", expand=True, padx=6, pady=6)
         cols = ("idx", "start", "end", "cps", "style", "text")
-        self.tree = ttk.Treeview(inner, columns=cols, show="headings", height=6, selectmode="browse")
+        self.tree = ttk.Treeview(inner, columns=cols, show="headings", height=6, style="Cue.Treeview",
+                                 selectmode="extended")
         for c, title, w, anchor in [("idx", "#", 36, "center"), ("start", "开始时间", 104, "center"),
                                     ("end", "结束时间", 104, "center"), ("cps", "字/秒", 58, "center"),
                                     ("style", "样式", 88, "center"), ("text", "文本", 300, "w")]:
@@ -4045,18 +4191,12 @@ class KoeSubGUI(tk.Tk):
         self.tree.configure(yscrollcommand=ysb.set)
         self.tree.pack(side="left", fill="both", expand=True)
         ysb.pack(side="right", fill="y")
-        # 行配色对齐 Aegisub：中文主轨浅黄 / 日文副轨浅绿 / 双语淡蓝（深色主题用低饱和暗色）
-        dark_ui = False
-        try:
-            dark_ui = _color_luma(C_CARD) < 0.5
-        except Exception:
-            pass
-        if dark_ui:
-            self._row_colors = {"zh": ("#2c2a20", C_TEXT), "ja": ("#1f2d25", C_TEXT), "bi": ("#1f2836", C_TEXT)}
-        else:
-            self._row_colors = {"zh": ("#fff9dc", "#2a1f05"), "ja": ("#e9ffe9", "#0d3b0d"), "bi": ("#eaf2ff", "#15356b")}
+        # 行配色：暗色主题 = 主题中性灰底 + 浅字（选中暖琥珀底）；白色主题白底黑字、选中浅绿
+        self._row_colors = {"zh": (_cue["bg"], _cue["fg"]), "ja": (_cue["bg"], _cue["fg"]), "bi": (_cue["bg"], _cue["fg"])}
         for _lang, (_bg, _fg) in self._row_colors.items():
             self.tree.tag_configure(f"row_{_lang}", background=_bg, foreground=_fg)
+        self.tree.tag_configure("active", background=_cue["bg"], foreground=self._cue_active_fg)
+        self._tree_active_idx = None
         self.tree.bind("<<TreeviewSelect>>", self._on_tree_select)
         self.tree.bind("<Double-1>", lambda e: self.txt_edit_text.focus_set())
         self.tree.bind("<Button-3>", self._on_tree_context)
@@ -4075,7 +4215,7 @@ class KoeSubGUI(tk.Tk):
         self._tree_menu.add_command(label="上移", command=lambda: self._move_cue(-1))
         self._tree_menu.add_command(label="下移", command=lambda: self._move_cue(1))
         self._tree_menu.add_separator()
-        self._tree_menu.add_command(label="整体平移时间…", command=self._open_shift_times)
+        self._tree_menu.add_command(label="平移时间（调轴，所选行）…", command=self._open_shift_times)
         self._tree_menu.add_command(label="按开始时间排序", command=self._sort_cues)
         self._tree_menu.add_command(label="删除此句", command=self._delete_cue)
         self._tree_menu.add_separator()
@@ -4462,28 +4602,6 @@ class KoeSubGUI(tk.Tk):
             if force or now - self._last_frame_req >= 0.30:
                 self._request_frame(t, force=force)
 
-    def _sync_video_canvas_square(self, event=None):
-        """视频区（黑底 holder）永远是正方形：边长 = 上半区可用宽/高的较小值，居中摆放；画布铺满这个正方形。"""
-        try:
-            wrap = getattr(self, "_video_holder_wrap", None)
-            h = getattr(self, "_video_holder", None)
-            if wrap is None or h is None or not wrap.winfo_exists():
-                return
-            w_px, h_px = wrap.winfo_width(), wrap.winfo_height()
-            if event is not None:
-                try:
-                    if int(getattr(event, "width", 0)) > 1 and int(getattr(event, "height", 0)) > 1:
-                        w_px, h_px = int(event.width), int(event.height)
-                except Exception:
-                    pass
-            s = max(40, min(int(w_px), int(h_px)))
-            x = max(0, (int(w_px) - s) // 2)
-            y = max(0, (int(h_px) - s) // 2)
-            self._video_sq_size = s
-            h.place_configure(x=x, y=y, width=s, height=s)
-        except Exception:
-            pass
-
     def _video_view_size(self):
         w = self.video_canvas.winfo_width() if hasattr(self, "video_canvas") else 440
         h = self.video_canvas.winfo_height() if hasattr(self, "video_canvas") else 280
@@ -4491,9 +4609,9 @@ class KoeSubGUI(tk.Tk):
 
     def _video_target_size(self, w: int, h: int):
         cw, ch = self._video_view_size()
-        # 「完整铺满」：整幅画面等比缩放（小分辨率视频也放大），宽或高恰好贴满视频区、整帧完整可见。
-        # _video_zoom=1.0 即此状态，且缩放下限锁在 1.0 —— 无论怎么缩放，画面都不会再缩成中间一小块；
-        # 想更大用 −/+/适应 或 Ctrl+回车铺满（>100% 时超出部分可拖动看）。
+        # 100% = 完整显示整帧（contain）：取较小的缩放比，等比放大到视频区能容纳的最大尺寸，
+        # 画面一帧不裁、全部看得见（4:3 / 16:9 都不切头切尾，也不会缩成中间一小块）。
+        # >100% 才是继续放大，超出部分按住画面拖动查看（此时 cover 裁切）。
         fit = min(cw / float(max(1, w)), ch / float(max(1, h)))
         scale = max(0.02, fit * self._video_zoom)
         return max(2, int(round(w * scale))), max(2, int(round(h * scale)))
@@ -4527,7 +4645,7 @@ class KoeSubGUI(tk.Tk):
                 self.video_canvas.coords(self._video_photo_item, cw / 2.0, ch / 2.0)
             else:
                 self.video_canvas.coords(self._video_photo_item, cw / 2.0 + self._video_pan_x, ch / 2.0 + self._video_pan_y)
-            self.var_video_zoom.set(f"{int(round(self._video_zoom * 100))}%")
+            self.var_video_zoom.set(self._fmt_zoom(self._video_zoom))
             if hasattr(self, "_draw_sub_overlay"):
                 self._draw_sub_overlay()
         except Exception:
@@ -4557,10 +4675,22 @@ class KoeSubGUI(tk.Tk):
         except Exception:
             pass
 
+    @staticmethod
+    def _fmt_zoom(z: float) -> str:
+        pct = float(z) * 100.0
+        if abs(pct - round(pct)) < 0.05:
+            return f"{int(round(pct))}%"
+        return f"{pct:.1f}%"
+
     def _zoom_video(self, delta: int, around=None):
         old = self._video_zoom
-        nz = old * (1.15 if delta > 0 else 1.0 / 1.15)
-        nz = max(1.0, min(6.0, nz))  # 100% = 完整画面最大等比铺满；不能缩到 100% 以下
+        nz = old
+        if delta > 0:
+            nz = next((s_ for s_ in VIDEO_ZOOM_STEPS if s_ > old + 1e-6), VIDEO_ZOOM_STEPS[-1])
+        else:
+            nz = next((s_ for s_ in reversed(VIDEO_ZOOM_STEPS) if s_ < old - 1e-6), VIDEO_ZOOM_STEPS[0])
+        if abs(nz - old) < 1e-4:
+            return
         if abs(nz - old) < 1e-4:
             return
         if nz <= 1.0 + 1e-6:
@@ -4573,7 +4703,7 @@ class KoeSubGUI(tk.Tk):
             self._video_pan_y = (self._video_pan_y - (around[1] - ch / 2.0)) * k + (around[1] - ch / 2.0)
         self._video_zoom = nz
         try:
-            self.var_video_zoom.set(f"{int(round(nz * 100))}%")
+            self.var_video_zoom.set(self._fmt_zoom(nz))
         except Exception:
             pass
         self._refresh_video_view(False)
@@ -4794,7 +4924,36 @@ class KoeSubGUI(tk.Tk):
         dur = self._preview_duration if self._preview_duration > 0 else self._fallback_duration()
         self.var_video_time.set(f"{self._fmt_ui_time(self._preview_time)} / {self._fmt_ui_time(dur)}")
         try:
-            self.play_pb["value"] = (max(0.0, min(1.0, self._preview_time / dur)) * 1000.0) if dur > 0 else 0
+            self._set_play_progress((max(0.0, min(1.0, self._preview_time / dur)) if dur > 0 else 0.0))
+        except Exception:
+            pass
+
+    def _set_play_progress(self, frac: float):
+        try:
+            self._play_frac = max(0.0, min(1.0, float(frac or 0.0)))
+        except Exception:
+            self._play_frac = 0.0
+        self._draw_play_progress()
+
+    def _draw_play_progress(self):
+        """自绘进度条：深色轨道 + 亮橙进度 + 白色圆点。"""
+        try:
+            cv = self.play_pb
+            w = cv.winfo_width()
+            h = cv.winfo_height()
+            if w < 10 or h < 4:
+                return
+            frac = float(getattr(self, "_play_frac", 0.0) or 0.0)
+            # 粗细按画布高度等比（高分屏不会变细线）：轨道高约 1/5，圆点直径约 3/4
+            r = max(4.0, h * 0.22)
+            m = r + 2.0
+            x0, x1 = m, max(m + 2.0, w - m)
+            cy = h / 2.0
+            bh = max(3.0, h * 0.17)
+            cv.coords(self._pb_track, x0, cy - bh, x1, cy + bh)
+            fx = x0 + (x1 - x0) * frac
+            cv.coords(self._pb_fill, x0, cy - bh, max(x0 + 1.0, fx), cy + bh)
+            cv.coords(self._pb_dot, fx - r, cy - r, fx + r, cy + r)
         except Exception:
             pass
 
@@ -4815,6 +4974,10 @@ class KoeSubGUI(tk.Tk):
         self._overlay_cue_idx = idx
         self.var_sub_overlay.set(txt if txt else " ")
         self._draw_sub_overlay()
+        try:
+            self._apply_tree_active(idx)
+        except Exception:
+            pass
 
     def _canvas_video_rect(self):
         cw, ch = self._video_view_size()
@@ -5737,8 +5900,33 @@ class KoeSubGUI(tk.Tk):
                     self.tree.selection_set(iid)
                     self.tree.focus(iid)
             self.var_cue_count.set(f"共 {len(self.preview_cues)} 条" + (f" / 显示 {shown} 条" if q else ""))
+            self._tree_active_idx = None
         finally:
             self._quiet_select = False
+        try:
+            self._apply_tree_active(getattr(self, "_overlay_cue_idx", None))
+        except Exception:
+            pass
+
+    def _apply_tree_active(self, idx):
+        """Aegisub 式：正在播放/定位的那一行用红字（白底），不抢占网格选中色。"""
+        if not hasattr(self, "tree"):
+            return
+        prev = getattr(self, "_tree_active_idx", None)
+        if prev == idx:
+            return
+        self._tree_active_idx = idx
+        for i in (prev, idx):
+            if i is None or i < 0 or i >= len(self.preview_cues):
+                continue
+            iid = f"cue{i}"
+            if iid not in self._tree_map:
+                continue
+            try:
+                tags = ("active",) if i == idx else self._cue_row_tags(self.preview_cues[i][2])
+                self.tree.item(iid, tags=tags)
+            except Exception:
+                pass
 
     def _load_preview(self, auto: bool = True):
         if not self.last_subtitle or not self.last_subtitle.exists():
@@ -5781,19 +5969,44 @@ class KoeSubGUI(tk.Tk):
         self.txt_edit_text.delete("1.0", "end")
         self.txt_edit_text.insert("1.0", str(tx))
 
+    def _selected_cue_indices(self) -> list:
+        """字幕表当前选中的行号（升序）：支持 Ctrl 点选多行 / Shift 连选。"""
+        out = []
+        try:
+            sel = self.tree.selection()
+        except Exception:
+            sel = ()
+        for iid in sel:
+            i = self._tree_map.get(iid)
+            if i is not None and i not in out:
+                out.append(i)
+        out.sort()
+        if not out and self._preview_selected is not None:
+            out = [self._preview_selected]
+        return out
+
     def _on_tree_select(self, _event=None):
         if self._quiet_select:
             return
         sel = self.tree.selection()
         if not sel:
             return
-        idx = self._tree_map.get(sel[0])
+        focus = self.tree.focus()
+        primary = focus if focus in sel else sel[0]
+        idx = self._tree_map.get(primary)
         if idx is None:
             return
         if self._preview_selected != idx:
             self._commit_pending_edit()
         self._preview_selected = idx
         self._load_cue_into_editor(idx)
+        if len(sel) > 1:
+            # Ctrl/Shift 多选：只换编辑内容，不抢播点
+            try:
+                self.var_edit_idx.set(f"已选 {len(sel)} 行"); self.var_status.set("已选 %d 行：Ctrl+I 调轴 / Delete 删除" % len(sel))
+            except Exception:
+                pass
+            return
         self._draw_timeline()
         a, _b = self._cue_span(idx)
         self._seek_to(a)
@@ -5831,10 +6044,20 @@ class KoeSubGUI(tk.Tk):
             return
         self._quiet_select = True
         try:
-            self.tree.selection_set(row)
+            if row not in self.tree.selection():
+                self.tree.selection_set(row)
             self.tree.focus(row)
         finally:
             self._quiet_select = False
+        if len(self.tree.selection()) > 1:
+            try:
+                self._tree_menu.tk_popup(event.x_root, event.y_root)
+            finally:
+                try:
+                    self._tree_menu.grab_release()
+                except Exception:
+                    pass
+            return
         self._preview_selected = idx
         self._load_cue_into_editor(idx)
         self._draw_timeline()
@@ -6438,7 +6661,7 @@ class KoeSubGUI(tk.Tk):
         m.add_command(label="下移", command=lambda: self._move_cue(1), accelerator="Alt+Down")
         m.add_command(label="按开始时间排序", command=self._sort_cues)
         m.add_separator()
-        m.add_command(label="整体平移时间…", command=self._open_shift_times)
+        m.add_command(label="平移时间（调轴）…", command=self._open_shift_times, accelerator="Ctrl+I")
         m.add_command(label="查找与替换…", command=self._open_replace_dialog, accelerator="Ctrl+H")
         m.add_separator()
         m.add_command(label="新增字幕", command=self._add_cue, accelerator="Insert")
@@ -6590,10 +6813,48 @@ class KoeSubGUI(tk.Tk):
         self._after_cue_change(sel if sel is not None and sel < len(self.preview_cues) else None)
         self.var_status.set("已按开始时间排序")
 
-    def _open_shift_times(self):
-        """Aegisub「移动时间」对话框：按毫秒偏移开始/结束时间，可选范围。"""
+    def _parse_shift_time(self, text):
+        """解析 Aegisub 风格时间：H:MM:SS.cc / MM:SS.cc / 纯秒数；返回秒或 None。"""
+        s = str(text or "").strip().replace("：", ":").replace("　", " ")
+        if not s:
+            return None
+        sign = 1.0
+        if s.startswith("-"):
+            sign = -1.0
+            s = s[1:].strip()
+        elif s.startswith("+"):
+            s = s[1:].strip()
+        try:
+            if ":" in s:
+                parts = s.split(":")
+                if len(parts) == 2:
+                    h, m, sec = 0.0, float(parts[0]), float(parts[1])
+                elif len(parts) == 3:
+                    h, m, sec = float(parts[0]), float(parts[1]), float(parts[2])
+                else:
+                    return None
+                val = h * 3600.0 + m * 60.0 + sec
+            else:
+                val = float(s)
+        except Exception:
+            return None
+        if val != val or val < 0:
+            return None
+        return sign * val
+
+    @staticmethod
+    def _fmt_shift_time(sec: float) -> str:
+        neg = sec < 0
+        cs = int(round(abs(sec) * 100.0))
+        h, rem = divmod(cs, 360000)
+        m, rem = divmod(rem, 6000)
+        s_, c_ = divmod(rem, 100)
+        return f"{'-' if neg else ''}{h}:{m:02d}:{s_:02d}.{c_:02d}"
+
+    def _open_shift_times(self, preset_delta=None):
+        """Aegisub「平移时间」(调轴) 对话框：Ctrl+I 打开；作用于所有行 / 所选行（Ctrl、Shift 多选）/ 所选行及其后续。"""
         dlg = tk.Toplevel(self)
-        dlg.title("整体平移时间")
+        dlg.title("平移时间（调轴）")
         dlg.configure(bg=C_BG)
         try:
             dlg.transient(self)
@@ -6601,45 +6862,128 @@ class KoeSubGUI(tk.Tk):
             pass
         dlg.resizable(False, False)
         wrap = tk.Frame(dlg, bg=C_BG)
-        wrap.pack(padx=16, pady=14)
-        tk.Label(wrap, text="时间偏移（毫秒，可为负，例如 -250 表示提前 0.25 秒）", bg=C_BG, fg=C_MUTED, font=F(9)).grid(
-            row=0, column=0, columnspan=4, sticky="w", pady=(0, 6))
-        v_ms = tk.StringVar(value="0")
-        ent = tk.Entry(wrap, textvariable=v_ms, width=12, font=F(10), relief="solid", bd=1, highlightthickness=0)
-        ent.grid(row=1, column=0, columnspan=2, sticky="w", pady=(0, 10))
-        ent.focus_set()
-        ent.select_range(0, "end")
-        tk.Label(wrap, text="作用范围", bg=C_BG, fg=C_MUTED, font=F(9)).grid(row=2, column=0, sticky="w")
-        v_scope = tk.StringVar(value="sel" if self._preview_selected is not None else "all")
-        sf = tk.Frame(wrap, bg=C_BG)
-        sf.grid(row=2, column=1, columnspan=3, sticky="w")
-        for _v, _t in (("all", "所有行"), ("sel", "选中行"), ("after", "选中及之后")):
-            NiceCheck(sf, text=_t, variable=v_scope, value=_v, radio=True, bg=C_BG, fg=C_TEXT, font=F(9)).pack(side="left", padx=(0, 10))
-        v_st = tk.BooleanVar(value=True)
-        v_en = tk.BooleanVar(value=True)
-        bf = tk.Frame(wrap, bg=C_BG)
-        bf.grid(row=3, column=0, columnspan=4, sticky="w", pady=(8, 10))
-        NiceCheck(bf, text="调整开始时间", variable=v_st, bg=C_BG, fg=C_TEXT, font=F(9)).pack(side="left", padx=(0, 12))
-        NiceCheck(bf, text="调整结束时间", variable=v_en, bg=C_BG, fg=C_TEXT, font=F(9)).pack(side="left")
+        wrap.pack(padx=16, pady=12)
 
-        def _ok():
-            try:
-                delta = float(str(v_ms.get()).strip()) / 1000.0
-            except Exception:
-                messagebox.showwarning("KoeSub", "偏移量请输入数字（毫秒），例如 250 或 -250", parent=dlg)
+        def radio(parent, text, var, value, command=None):
+            # 用自绘单选（NiceCheck）：选中 = 金色块 + 深色勾，暗/亮主题都一眼可辨
+            return NiceCheck(parent, text=text, variable=var, value=value, radio=True, bg=C_BG, fg=C_TEXT,
+                             font=F(10), command=command)
+
+        tk.Label(wrap, text="平移方式", bg=C_BG, fg=C_ACCENT, font=F(10, True)).grid(row=0, column=0, sticky="w")
+        v_unit = tk.StringVar(value="time")
+        v_time = tk.StringVar(value=self._fmt_shift_time(preset_delta) if preset_delta else "0:00:00.00")
+        v_frames = tk.StringVar(value="0")
+        v_dir = tk.StringVar(value="later")
+
+        left = tk.Frame(wrap, bg=C_BG)
+        left.grid(row=1, column=0, sticky="w", padx=(8, 0), pady=(2, 8))
+        ent_time = tk.Entry(left, textvariable=v_time, width=12, font=F(10), relief="solid", bd=1, highlightthickness=0,
+                            bg=C_CARD, fg=C_TEXT, insertbackground=C_TEXT)
+        ent_frames = tk.Entry(left, textvariable=v_frames, width=8, font=F(10), relief="solid", bd=1, highlightthickness=0,
+                              bg=C_SOFT, fg=C_MUTED, insertbackground=C_TEXT, state="disabled")
+
+        def _sync_unit(*_a):
+            is_time = v_unit.get() == "time"
+            ent_time.configure(state="normal" if is_time else "disabled",
+                               bg=C_CARD if is_time else C_SOFT, fg=C_TEXT if is_time else C_MUTED)
+            ent_frames.configure(state="disabled" if is_time else "normal",
+                                 bg=C_SOFT if is_time else C_CARD, fg=C_MUTED if is_time else C_TEXT)
+
+        radio(left, "时间(T)：", v_unit, "time", _sync_unit).grid(row=0, column=0, sticky="w")
+        ent_time.grid(row=0, column=1, sticky="w", padx=(4, 0), pady=2)
+        radio(left, "帧数(F)：", v_unit, "frames", _sync_unit).grid(row=1, column=0, sticky="w")
+        ent_frames.grid(row=1, column=1, sticky="w", padx=(4, 0), pady=2)
+        radio(left, "延后(W)", v_dir, "later").grid(row=2, column=0, sticky="w", pady=(4, 0))
+        radio(left, "提前(B)", v_dir, "earlier").grid(row=2, column=1, sticky="w", padx=(8, 0), pady=(4, 0))
+
+        tk.Label(wrap, text="应用于", bg=C_BG, fg=C_ACCENT, font=F(10, True)).grid(row=2, column=0, sticky="w", pady=(4, 0))
+        sel_idx = self._selected_cue_indices() if self.preview_cues else []
+        v_scope = tk.StringVar(value="sel" if sel_idx and self._preview_selected is not None else "all")
+        sc = tk.Frame(wrap, bg=C_BG)
+        sc.grid(row=3, column=0, sticky="w", padx=(8, 0), pady=(2, 8))
+        radio(sc, "所有行(A)", v_scope, "all").pack(anchor="w")
+        radio(sc, "所选行(R)" + (f"（当前 {len(sel_idx)} 行）" if sel_idx else ""), v_scope, "sel").pack(anchor="w")
+        radio(sc, "所选行及其后续(O)", v_scope, "after").pack(anchor="w")
+
+        tk.Label(wrap, text="时间", bg=C_BG, fg=C_ACCENT, font=F(10, True)).grid(row=4, column=0, sticky="w")
+        v_part = tk.StringVar(value="both")
+        pt = tk.Frame(wrap, bg=C_BG)
+        pt.grid(row=5, column=0, sticky="w", padx=(8, 0), pady=(2, 8))
+        radio(pt, "开始和结束时间(N)", v_part, "both").pack(anchor="w")
+        radio(pt, "仅开始时间(S)", v_part, "start").pack(anchor="w")
+        radio(pt, "仅结束时间(E)", v_part, "end").pack(anchor="w")
+
+        # 历史记录（最近用过的偏移，点选即回填）
+        hist_box = tk.Frame(wrap, bg=C_BG)
+        hist_box.grid(row=0, column=1, rowspan=6, sticky="ns", padx=(18, 0))
+        tk.Label(hist_box, text="从历史加载", bg=C_BG, fg=C_ACCENT, font=F(10, True)).pack(anchor="w")
+        lb = tk.Listbox(hist_box, height=6, width=16, font=(MONO_FONT, 10), bg=C_CARD, fg=C_TEXT,
+                        selectbackground="#c3f6cc", selectforeground="#0b2b12", relief="solid", bd=1,
+                        highlightthickness=0, activestyle="none")
+        lb.pack(fill="both", expand=True)
+        hist = getattr(self, "_shift_history", None)
+        if hist is None:
+            hist = []
+            self._shift_history = hist
+
+        def _fill_hist():
+            lb.delete(0, "end")
+            for h in hist:
+                lb.insert("end", self._fmt_shift_time(h))
+
+        _fill_hist()
+
+        def _load_hist(_e=None):
+            sel = lb.curselection()
+            if not sel:
                 return
+            h = hist[int(sel[0])]
+            v_unit.set("time")
+            _sync_unit()
+            v_time.set(self._fmt_shift_time(abs(h)))
+            v_dir.set("later" if h >= 0 else "earlier")
+
+        lb.bind("<<ListboxSelect>>", _load_hist)
+
+        def _clear_hist():
+            del hist[:]
+            _fill_hist()
+
+        tk.Button(hist_box, text="清除(C)", command=_clear_hist, bg=C_SOFT, fg=C_TEXT, activebackground=C_BORDER,
+                  relief="flat", bd=0, padx=10, pady=3, font=F(9), cursor="hand2").pack(fill="x", pady=(4, 0))
+
+        tk.Label(wrap, text="时间格式 时:分:秒.百分秒，例如 0:00:00.80 = 0.8 秒（80 毫秒写作 0:00:00.08）",
+                 bg=C_BG, fg=C_TEXT, font=F(9)).grid(row=6, column=0, columnspan=2, sticky="w", pady=(2, 8))
+
+        def _ok(_e=None):
+            try:
+                if v_unit.get() == "frames":
+                    fps = float(getattr(self, "_cv_fps", 25.0) or 25.0)
+                    try:
+                        frames = float(str(v_frames.get()).strip() or "0")
+                    except Exception:
+                        messagebox.showwarning("KoeSub", "帧数请输入数字，例如 24 或 -24", parent=dlg)
+                        return
+                    delta = frames / max(1.0, fps)
+                else:
+                    delta = self._parse_shift_time(v_time.get())
+                    if delta is None:
+                        messagebox.showwarning("KoeSub", "时间格式不对，请输入 时:分:秒.百分秒，例如 0:00:00.80", parent=dlg)
+                        return
+            except Exception:
+                messagebox.showwarning("KoeSub", "偏移量格式不对", parent=dlg)
+                return
+            delta = abs(delta) if v_dir.get() != "earlier" else -abs(delta)
             scope = v_scope.get() or "all"
-            idx = self._preview_selected
-            if scope != "all" and (idx is None or idx >= len(self.preview_cues)):
-                messagebox.showinfo("KoeSub", "请先在字幕表中选中一条字幕", parent=dlg)
+            if scope != "all" and not (self._selected_cue_indices() if self.preview_cues else []):
+                messagebox.showinfo("KoeSub", "请先在字幕表中选中至少一行字幕", parent=dlg)
                 return
             if abs(delta) < 1e-9:
                 dlg.destroy()
                 return
-            do_st, do_en = bool(v_st.get()), bool(v_en.get())
-            if not do_st and not do_en:
-                messagebox.showinfo("KoeSub", "请至少勾选开始时间或结束时间", parent=dlg)
-                return
+            part = v_part.get() or "both"
+            do_st = part in ("both", "start")
+            do_en = part in ("both", "end")
             try:
                 self._commit_pending_edit()
             except Exception:
@@ -6647,29 +6991,52 @@ class KoeSubGUI(tk.Tk):
             n = self._apply_shift_times(delta, scope, do_st, do_en)
             dlg.destroy()
             if n:
+                if delta not in hist:
+                    hist.insert(0, delta)
+                    del hist[12:]
                 self.var_status.set(f"已平移 {n} 条字幕 {int(round(delta * 1000)):+d} ms")
 
         btns = tk.Frame(wrap, bg=C_BG)
-        btns.grid(row=4, column=0, columnspan=4, sticky="e")
+        btns.grid(row=7, column=0, columnspan=2, sticky="e", pady=(2, 0))
         tk.Button(btns, text="取消", command=dlg.destroy, bg=C_SOFT, fg=C_TEXT, activebackground=C_BORDER,
                   relief="flat", bd=0, padx=14, pady=4, font=F(9), cursor="hand2").pack(side="right", padx=(6, 0))
         tk.Button(btns, text="确定", command=_ok, bg=C_ACCENT, fg=C_ON_ACCENT, activebackground=C_ACCENT_DARK,
                   activeforeground=C_ON_ACCENT, relief="flat", bd=0, padx=16, pady=4, font=F(9, True), cursor="hand2").pack(side="right")
-        ent.bind("<Return>", lambda e: _ok())
+        dlg.bind("<Return>", _ok)
+        dlg.bind("<Escape>", lambda e: dlg.destroy())
+        _sync_unit()
+        try:
+            dlg.update_idletasks()
+            w_, h_ = dlg.winfo_reqwidth(), dlg.winfo_reqheight()
+            x_ = self.winfo_rootx() + max(0, (self.winfo_width() - w_) // 2)
+            y_ = self.winfo_rooty() + max(0, (self.winfo_height() - h_) // 3)
+            dlg.geometry(f"+{int(x_)}+{int(y_)}")
+        except Exception:
+            pass
+        ent_time.focus_set()
+        ent_time.select_range(0, "end")
+        try:
+            dlg.grab_set()
+        except Exception:
+            pass
+        return dlg
 
     def _apply_shift_times(self, delta: float, scope: str = "all", do_start: bool = True, do_end: bool = True) -> int:
-        """平移字幕时间：delta 秒（可负）；scope=all/sel/after；返回修改条数。"""
+        """平移时间（调轴）：delta 秒（可负）；scope=all/sel/after；sel/after 支持 Ctrl、Shift 多选行；返回修改条数。"""
         if not self.preview_cues or (not do_start and not do_end) or abs(float(delta)) < 1e-9:
             return 0
-        idx = self._preview_selected
-        if scope != "all" and (idx is None or idx < 0 or idx >= len(self.preview_cues)):
+        picked = self._selected_cue_indices()
+        if scope != "all" and not picked:
             return 0
         if scope == "all":
             targets = list(range(len(self.preview_cues)))
         elif scope == "sel":
-            targets = [idx]
+            targets = [i for i in picked if 0 <= i < len(self.preview_cues)]
         else:
-            targets = list(range(idx, len(self.preview_cues)))
+            start = min(picked) if picked else self._preview_selected
+            if start is None or start < 0 or start >= len(self.preview_cues):
+                return 0
+            targets = list(range(start, len(self.preview_cues)))
         if not targets:
             return 0
         delta = float(delta)
@@ -6684,7 +7051,7 @@ class KoeSubGUI(tk.Tk):
             if b <= a:
                 b = a + 0.5
             self.preview_cues[i] = [sec_to_srt(a), sec_to_srt(b), c[2], c[3] if len(c) > 3 else None]
-        self._after_cue_change(idx if scope != "all" else self._preview_selected)
+        self._after_cue_change(self._preview_selected)
         return len(targets)
 
     def _replace_all_text(self, find: str, repl: str) -> int:
@@ -6828,6 +7195,119 @@ class KoeSubGUI(tk.Tk):
             if not cand.exists():
                 return cand
             i += 1
+
+    @staticmethod
+    def _ass_overwrite_text(orig: str, cues) -> str:
+        """只重写 [Events] 里的 Dialogue 行，保留原文件头部、[V4+ Styles] 与其他事件不动。
+        原文件是双行（JA 一条 + 中文一条）就沿用原来的样式名；只是单行就沿用第一条样式。"""
+        lines = orig.splitlines()
+        groups = []
+        styles_in_file = []
+        for ln in lines:
+            s_ln = ln.strip()
+            if s_ln.startswith("Style:"):
+                try:
+                    styles_in_file.append(s_ln.split(":", 1)[1].split(",")[0].strip())
+                except Exception:
+                    pass
+            if ln.startswith("Dialogue:"):
+                parts = ln.split(",", 9)
+                if len(parts) < 10:
+                    continue
+                key = (_ass_time(parts[1]), _ass_time(parts[2]))
+                if groups and groups[-1][0] == key:
+                    groups[-1][1].append(parts[3].strip())
+                else:
+                    groups.append((key, [parts[3].strip()]))
+        ja_style = next((s_ for s_ in styles_in_file if s_.lower() in ("ja", "jp") or "ja" in s_.lower() or "jp" in s_.lower()), None)
+        zh_style = next((s_ for s_ in styles_in_file if s_ != ja_style), None)
+        new_dialogues = []
+        for i, c in enumerate(cues):
+            st, en, tx = c[0], c[1], c[2]
+            pos = c[3] if len(c) > 3 and c[3] else None
+            a, b = _cue_times(st, en, fallback=float(i))
+            t0, t1 = sec_to_ass(a), sec_to_ass(b)
+            raw = str(tx).replace("\r\n", "\n").replace("\r", "\n").strip()
+            parts_txt = [p_.strip() for p_ in raw.split("\n") if p_.strip()] or [raw]
+            orig_styles = groups[i][1] if i < len(groups) else []
+            if len(parts_txt) >= 2:
+                ja_t = parts_txt[0].replace("\n", r"\N")
+                zh_t = r"\N".join(parts_txt[1:])
+                s_ja = orig_styles[0] if orig_styles else (ja_style or "Default")
+                s_zh = orig_styles[1] if len(orig_styles) >= 2 else (zh_style or s_ja)
+                if pos:
+                    ov_ja = "{\\an5\\pos(%d,%d)}" % (int(pos[0]), int(pos[1]) - 26)
+                    ov_zh = "{\\an5\\pos(%d,%d)}" % (int(pos[0]), int(pos[1]) + 26)
+                else:
+                    ov_ja = ov_zh = ""
+                new_dialogues.append("Dialogue: 1,%s,%s,%s,,0,0,0,,%s%s" % (t0, t1, s_ja, ov_ja, ja_t))
+                new_dialogues.append("Dialogue: 0,%s,%s,%s,,0,0,0,,%s%s" % (t0, t1, s_zh, ov_zh, zh_t))
+            else:
+                s0 = orig_styles[0] if orig_styles else (zh_style or ja_style or "Default")
+                ov = "{\\an5\\pos(%d,%d)}" % (int(pos[0]), int(pos[1])) if pos else ""
+                new_dialogues.append("Dialogue: 0,%s,%s,%s,,0,0,0,,%s%s" % (t0, t1, s0, ov, raw.replace("\n", r"\N")))
+        out = []
+        insert_at = None
+        for ln in lines:
+            if ln.startswith("Dialogue:"):
+                if insert_at is None:
+                    insert_at = len(out)
+                continue
+            out.append(ln)
+        if insert_at is None:
+            insert_at = len(out)
+            for j, l_ in enumerate(out):
+                if l_.strip().lower() == "[events]":
+                    insert_at = len(out)
+                    for k_ in range(j + 1, len(out)):
+                        if out[k_].strip().startswith("[") and out[k_].strip().endswith("]"):
+                            insert_at = k_
+                            break
+                    break
+        out[insert_at:insert_at] = new_dialogues
+        return "\n".join(out) + "\n"
+
+    def _save_preview_overwrite(self):
+        """Ctrl+S：把当前校对结果直接覆盖保存回正在编辑的字幕文件（需勾选「自动保存到视频目录」）。"""
+        if getattr(self, "_current_page", "") != "preview":
+            return
+        if not getattr(self, "preview_cues", None):
+            self.var_status.set("没有可保存的字幕")
+            return
+        auto_dir = bool(GUI_PREFS.get("export_auto_dir", True))
+        if hasattr(self, "var_export_auto"):
+            auto_dir = bool(self.var_export_auto.get())
+        if not auto_dir:
+            self.var_status.set("未勾选「自动保存到视频目录」：请先勾选，或用 导出 SRT/ASS 选择保存位置")
+            return
+        try:
+            self._commit_pending_edit()
+        except Exception:
+            pass
+        src = getattr(self, "_preview_loaded_path", None) or self.last_subtitle
+        if not src or not Path(src).is_file():
+            self.var_status.set("没有已打开的字幕文件，无法覆盖保存；请先打开字幕文件")
+            return
+        src = Path(src)
+        ext = src.suffix.lower()
+        try:
+            if ext == ".srt":
+                data = cues_to_srt(self.preview_cues)
+            elif ext == ".ass":
+                orig = src.read_text(encoding="utf-8-sig", errors="replace")
+                data = self._ass_overwrite_text(orig, self.preview_cues)
+            else:
+                self.var_status.set(f"不支持覆盖保存 .{ext.lstrip('.')} 文件")
+                return
+            if data is not None:
+                src.write_text(data, encoding="utf-8-sig")
+        except Exception as e:
+            messagebox.showerror("KoeSub", f"保存失败：{e}", parent=self)
+            return
+        self._dirty = False
+        self._update_dirty_marker()
+        self.var_status.set(f"已保存（覆盖原文件）：{src.name}")
+        self._pet_notify("export_done")
 
     def _export_subtitle(self, fmt: str):
         """导出字幕：支持双语 / 简体 / 繁体 / 仅日语 / 都要，并可自动保存到视频所在目录。"""
