@@ -123,7 +123,37 @@ class TitleIndex:
             e["_matched_alias"] = matched[0] if matched else ""
             cands.append(e)
         cands.sort(key=lambda x: (bool(x.get("extra")), x.get("year") is None, -(x.get("episodes") or 0), x.get("year") or 0))
-        return cands[:limit]
+        if cands or len(n) < 4:
+            return cands[:limit]
+        # 用户只输入了长别名/长标题的前半段（如 Nidome no Yuusha）：
+        # 允许「查询串是某个长别名/标题的前缀」，按别名由短到长排序减少误配。
+        pref = []
+        pbest = 0
+        for a in self.index:
+            if a in _GENERIC_ALIASES or len(a) <= len(n) or not a.startswith(n):
+                continue
+            if len(a) > len(n) * 3 + 12:
+                continue
+            if pbest and len(a) > pbest:
+                continue
+            pbest = len(a)
+            for sid in self.index[a]:
+                e = self.by_id.get(sid)
+                if not e:
+                    continue
+                e = dict(e)
+                e["_match_len"] = len(n)
+                e["_matched_alias"] = a
+                pref.append(e)
+        seen = set()
+        out = []
+        for e in pref:
+            if e["id"] in seen:
+                continue
+            seen.add(e["id"])
+            out.append(e)
+        out.sort(key=lambda x: (bool(x.get("extra")), x.get("year") is None, -(x.get("episodes") or 0), x.get("year") or 0))
+        return out[:limit]
 
     def best(self, filename):
         c = self.lookup(filename, 1)
