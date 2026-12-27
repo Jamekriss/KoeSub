@@ -101,11 +101,12 @@ VIDEO_ZOOM_STEPS = (1.0, 1.125, 1.25, 1.375, 1.5, 1.625, 1.75, 1.875, 2.0, 2.25,
 # 上方区域 ≈62% 高，下方字幕表 ≈38%。全部按比例存，不按固定像素，任何窗口尺寸/最大化都三区同屏）
 PREVIEW_SPLIT_RATIO_DEFAULT = 0.57
 PREVIEW_VSASH_RATIO_DEFAULT = 0.67
+PREVIEW_GRID_ROWS_DEFAULT = 5      # 下方字幕表默认固定露出 5 行（同 Aegisub 字幕网格默认高度，不再每次手动拖）
 
 
 PROGRESS_TRACK = "#4a4f58"   # 视频进度条轨道（深灰）
 PROGRESS_FILL = "#ff8a1e"    # 视频进度条已播放部分（亮橙，深色界面里很显眼）
-VERSION = "v0.7.1"
+VERSION = "v0.7.2"
 GUI_PREFS = {
     "font_family": UI_FONT,
     "font_size": 10,
@@ -3237,7 +3238,142 @@ class KoeSubGUI(tk.Tk):
             if w < 200 or abs(w - last) < max(24, int(last * 0.03)):
                 return
             self._body_last_w = w
-            self._place_hsplit_ratio(self._split_ratio())
+            if float(getattr(self, "_video_aspect", 0) or 0) > 0.05 and getattr(self, "preview_video", None) and not getattr(self, "_pane_user_split", False):
+                self._schedule_fit_video_pane(40)
+            else:
+                self._place_hsplit_ratio(self._split_ratio())
+        except Exception:
+            pass
+
+    def _lower_target_logical(self) -> int:
+        """下方字幕表（搜索框 + 表头 + 5 行字幕 + 导出条）默认高度（逻辑像素），窗口多高都保持这么多行可见。"""
+        try:
+            fdelta = int(getattr(self, "FONT_DELTA", 0) or 0)
+        except Exception:
+            fdelta = 0
+        return int(round(300 + max(0, fdelta) * 6))
+
+    def _place_vsplit_default(self):
+        """Aegisub 式默认上下布局：下方字幕表固定为「表头 + 5 行字幕 + 搜索/导出」的高度，其余全部给上方视频 + 右栏。"""
+        try:
+            main = getattr(self, "_preview_main", None)
+            if main is None or not main.winfo_exists():
+                return
+            h = main.winfo_height()
+            if h < 200 or getattr(self, "_video_fill_mode", False):
+                return
+            hl = h / max(0.5, UI_SCALE)
+            y = int(round(hl - self._lower_target_logical()))
+            y = max(160, min(int(round(hl * 0.86)), y))
+            self._vsash_ratio = max(0.05, min(0.90, y / max(1.0, hl)))
+            self._vsash_h = h
+            main.sash_place(0, 0, S(y))
+            self._vsash_inited = True
+            self._schedule_vsplit_reassert(90)
+            self._schedule_fit_video_pane(30)
+        except Exception:
+            pass
+
+    def _schedule_vsplit_reassert(self, delay: int = 90):
+        try:
+            job = getattr(self, "_vs_reassert_job", None)
+            if job is not None:
+                try:
+                    self.after_cancel(job)
+                except Exception:
+                    pass
+            self._vs_reassert_job = self.after(delay, self._reassert_vsplit_default)
+        except Exception:
+            self._vs_reassert_job = None
+
+    def _reassert_vsplit_default(self):
+        """Tk 首次映射 PanedWindow 时会按 stretch/minsize 重排（把下方字幕表压回 minsize 150），这里在布局稳定后再校准一次。"""
+        self._vs_reassert_job = None
+        try:
+            if getattr(self, "_current_page", "") != "preview":
+                return
+            if getattr(self, "_video_fill_mode", False) or getattr(self, "_vsash_user", False):
+                return
+            main = self._preview_main
+            if not main.winfo_exists():
+                return
+            h = main.winfo_height()
+            if h < 200:
+                self._schedule_vsplit_reassert(120)
+                return
+            hl = h / max(0.5, UI_SCALE)
+            want_log = int(round(hl - self._lower_target_logical()))
+            want_log = max(160, min(int(round(hl * 0.86)), want_log))
+            cur_log = main.sash_coord(0)[1] / max(0.5, UI_SCALE)
+            cnt = int(getattr(self, "_vs_reassert_cnt", 0) or 0)
+            if abs(cur_log - want_log) > 8 and cnt < 8:
+                self._vs_reassert_cnt = cnt + 1
+                self._place_vsplit_default()
+            else:
+                self._vs_reassert_cnt = 0
+        except Exception:
+            pass
+
+    def _schedule_fit_video_pane(self, delay: int = 60):
+        try:
+            job = getattr(self, "_fit_pane_job", None)
+            if job is not None:
+                try:
+                    self.after_cancel(job)
+                except Exception:
+                    pass
+            self._fit_pane_job = self.after(delay, self._fit_video_pane_now)
+        except Exception:
+            self._fit_pane_job = None
+
+    def _fit_video_pane_now(self):
+        """Aegisub 式视频框：视频区的宽度跟着画面宽高比走（= 画布高度 × 视频宽高比），视频恰好铺满画布，
+        左右不再出现多余的黑框；窗口 / 分隔条尺寸变化时自动重算，用户手动拖过左右分隔条后不再覆盖。"""
+        self._fit_pane_job = None
+        try:
+            if getattr(self, "_current_page", "") != "preview":
+                return
+            if getattr(self, "_video_fill_mode", False) or getattr(self, "_video_big_on", False):
+                return
+            if getattr(self, "_pane_user_split", False):
+                return
+            asp = float(getattr(self, "_video_aspect", 0) or 0)
+            body = getattr(self, "_preview_body", None)
+            cv = getattr(self, "video_canvas", None)
+            if asp <= 0.05 or body is None or cv is None or not cv.winfo_exists():
+                return
+            ch = cv.winfo_height()
+            cw = cv.winfo_width()
+            if ch < 40 or cw < 40:
+                return
+            want_canvas_w = int(round(ch * asp))
+            body_w = body.winfo_width()
+            if body_w < 400:
+                return
+            # 画布左右各有 lw padx=10（逻辑像素，按 tk scaling 缩放）+ 2px 边框
+            pad_phys = 2 * S(10) + 2
+            want_left_logical = (want_canvas_w + pad_phys) / max(0.5, UI_SCALE)
+            right_min_logical = 260.0
+            lo = 180.0
+            hi = max(lo + 1, body_w / max(0.5, UI_SCALE) - right_min_logical)
+            x_logical = max(lo, min(hi, want_left_logical))
+            cur_x_phys = body.sash_coord(0)[0] if body.panes() else 0
+            want_phys = S(int(round(x_logical)))
+            if abs(want_phys - cur_x_phys) <= 6 and abs(cw - want_canvas_w) <= 8:
+                self._fit_retry_cnt = 0
+                return
+            cnt = int(getattr(self, "_fit_retry_cnt", 0) or 0)
+            if cnt >= 8:
+                self._fit_retry_cnt = 0
+                return
+            self._fit_retry_cnt = cnt + 1
+            self._split_placing = True
+            try:
+                body.sash_place(0, want_phys, 0)
+            finally:
+                self._split_placing = False
+            # 首次映射 / 窗口缩放瞬间 Tk 可能还没完成内部重排，稍后再校准一次
+            self._schedule_fit_video_pane(110)
         except Exception:
             pass
 
@@ -3292,20 +3428,20 @@ class KoeSubGUI(tk.Tk):
             cur = int(round(self._preview_body.sash_coord(0)[0] / max(0.5, UI_SCALE)))
             big = max(620, int(body_logical * 0.92))
             if getattr(self, "_video_big_on", False) or cur >= big - 40:
-                prev = self._split_before_big
-                px, pr = prev if isinstance(prev, (tuple, list)) and len(prev) == 2 else (480, None)
-                self._set_preview_split(int(px))
-                if pr is not None:
-                    self._place_vsplit(float(pr), remember=True)
-                elif getattr(self, "_vsash_base_ratio", None):
-                    self._place_vsplit(float(self._vsash_base_ratio), remember=True)
                 self._split_before_big = None
                 self._video_big_on = False
+                self._pane_user_split = False
+                self._place_vsplit_default()
+                if float(getattr(self, "_video_aspect", 0) or 0) > 0.05 and getattr(self, "preview_video", None):
+                    self._schedule_fit_video_pane(50)
+                else:
+                    self._set_preview_split(480)
                 if hasattr(self, "btn_video_big"):
                     self.btn_video_big.config(text="放大视频")
             else:
                 cur_r = float(getattr(self, "_vsash_ratio", 0) or 0) or float(GUI_PREFS.get("vsash_ratio", PREVIEW_VSASH_RATIO_DEFAULT) or PREVIEW_VSASH_RATIO_DEFAULT)
                 self._split_before_big = (cur, cur_r)
+                self._pane_user_split = True
                 self._set_preview_split(big)
                 self._place_vsplit(0.88, remember=False)
                 self._video_big_on = True
@@ -3374,8 +3510,13 @@ class KoeSubGUI(tk.Tk):
             self._set_sidebar_visible(bool(sv.get("side", False)))
             self._preview_body.update_idletasks()
             self._preview_main.update_idletasks()
-            self._place_hsplit_ratio(float(sv.get("ratio", self._split_ratio())), remember=False)
-            self._place_vsplit(float(sv.get("ratio_v", GUI_PREFS.get("vsash_ratio", PREVIEW_VSASH_RATIO_DEFAULT))), remember=False)
+            self._pane_user_split = False
+            self._vsash_user = False
+            self._place_vsplit_default()
+            if float(getattr(self, "_video_aspect", 0) or 0) > 0.05 and getattr(self, "preview_video", None):
+                self._schedule_fit_video_pane(80)
+            else:
+                self._place_hsplit_ratio(float(sv.get("ratio", self._split_ratio())), remember=False)
             for _ms in (60, 140):
                 self.after(_ms, lambda: self._refresh_video_view(False))
         except Exception:
@@ -3428,6 +3569,8 @@ class KoeSubGUI(tk.Tk):
                 self._set_pane_mins(right_min=260, lower_min=150)
         except Exception:
             pass
+        if zone is not None:
+            self._pane_user_split = True
         if zone == "video":
             # 视频区：宽、高同时放大（右侧校对列收窄 + 下方字幕表压低），z 越大越接近铺满整页
             frac = min(0.92, 0.48 + 0.28 * z)
@@ -3443,8 +3586,13 @@ class KoeSubGUI(tk.Tk):
             self._place_hsplit(int(body_logical * frac), remember=False)
             self._place_vsplit(min(0.80, 0.50 + 0.16 * z), remember=False)
         else:
-            self._place_hsplit(base_x, remember=False)
-            self._place_vsplit(base_r, remember=False)
+            # 复位：回到默认布局（下方 5 行字幕表 + 视频控件按视频宽高比自动定宽）
+            self._pane_user_split = False
+            self._place_vsplit_default()
+            if float(getattr(self, "_video_aspect", 0) or 0) > 0.05 and getattr(self, "preview_video", None):
+                self._schedule_fit_video_pane(40)
+            else:
+                self._place_hsplit(base_x, remember=False)
 
     def _on_zone_wheel(self, event, zone):
         """Ctrl+滚轮：在当前区域继续放大 / 缩小（0.8x ~ 1.8x）。"""
@@ -3516,6 +3664,8 @@ class KoeSubGUI(tk.Tk):
         try:
             if getattr(self, "_video_fill_mode", False):
                 return
+            if not getattr(self, "_split_placing", False):
+                self._pane_user_split = True
             x = int(round(int(self._preview_body.sash_coord(0)[0]) / max(0.5, UI_SCALE)))
             body_logical = self._preview_body.winfo_width() / max(0.5, UI_SCALE)
             if 300 <= x <= max(940, int(body_logical * 0.85)):
@@ -3543,7 +3693,15 @@ class KoeSubGUI(tk.Tk):
         self._set_sidebar_visible(side)
         self._set_shortcut_card(shortcuts)
         if self._current_page == "preview":
-            self.after(60, lambda: self._place_hsplit_ratio(ratio))
+            self._vsash_user = False
+            self._pane_user_split = False
+            def _apply_preset_layout():
+                self._place_vsplit_default()
+                if float(getattr(self, "_video_aspect", 0) or 0) > 0.05 and getattr(self, "preview_video", None):
+                    self._schedule_fit_video_pane(30)
+                else:
+                    self._place_hsplit_ratio(ratio)
+            self.after(60, _apply_preset_layout)
         if persist:
             self._save_layout_prefs()
         if hasattr(self, "var_status"):
@@ -3999,8 +4157,8 @@ class KoeSubGUI(tk.Tk):
 
     # -------------------------------------------------------------- 预览页
     def _init_preview_vsash(self, force: bool = False):
-        """Aegisub 式上下布局：上方视频 + 音频/编辑区，下方全宽字幕表。
-        首次显示和窗口高度变化时把横向分隔条放到 62%，用户手动拖动后不再自动覆盖。"""
+        """Aegisub 式上下布局：上方视频 + 音频/编辑区，下方全宽字幕表（默认固定露出 5 行）。
+        首次显示、窗口高度变化、或 Tk 重排把分隔条挪走时自动放回默认位置；用户手动拖动后不再自动覆盖。"""
         try:
             main = self._preview_main
             if not main.winfo_exists():
@@ -4010,14 +4168,17 @@ class KoeSubGUI(tk.Tk):
                 return
             if getattr(self, "_vsash_user", False):
                 return
-            last = getattr(self, "_vsash_h", 0)
-            if not force and abs(h - last) < 30 and getattr(self, "_vsash_inited", False):
+            hl = h / max(0.5, UI_SCALE)
+            want_log = int(round(hl - self._lower_target_logical()))
+            want_log = max(160, min(int(round(hl * 0.86)), want_log))
+            try:
+                cur_log = main.sash_coord(0)[1] / max(0.5, UI_SCALE)
+            except Exception:
+                cur_log = -999
+            if (not force) and abs(cur_log - want_log) <= 8 and getattr(self, "_vsash_inited", False):
+                self._vsash_h = h
                 return
-            self._vsash_h = h
-            # sash_place 的坐标按 UI 逻辑单位（tk scaling）解释，需要 S() 换算成物理像素
-            target_logical = max(120, int(round((h / max(0.5, UI_SCALE)) * float(getattr(self, "_vsash_base_ratio", PREVIEW_VSASH_RATIO_DEFAULT) or PREVIEW_VSASH_RATIO_DEFAULT))))
-            main.sash_place(0, 0, S(target_logical))
-            self._vsash_inited = True
+            self._place_vsplit_default()
         except Exception:
             pass
 
@@ -4114,7 +4275,7 @@ class KoeSubGUI(tk.Tk):
         self.video_canvas.bind("<MouseWheel>", self._on_video_wheel)
         self.video_canvas.bind("<Control-MouseWheel>", self._on_video_wheel)
         self.video_canvas.bind("<Double-Button-1>", lambda e: self._reset_video_view())
-        self.video_canvas.bind("<Configure>", lambda e: self._refresh_video_view(False))
+        self.video_canvas.bind("<Configure>", lambda e: self._on_video_canvas_configure(e))
 
         self.var_sub_overlay = tk.StringVar(value=" ")
         self.lbl_overlay = tk.Label(lw, textvariable=self.var_sub_overlay, bg=C_SUB_BG, fg=C_SUB_FG,
@@ -4126,6 +4287,8 @@ class KoeSubGUI(tk.Tk):
         self._sub_draw_sig = None
         self._sub_center_canvas = None
         self._overlay_cue_idx = None
+        self._overlay_cues = []
+        self._sub_hit_boxes = []
         self._split_before_big = None
 
         ctrl = tk.Frame(lw, bg=C_CARD)
@@ -4162,11 +4325,11 @@ class KoeSubGUI(tk.Tk):
 
         # 进度条：自绘粗条（紧贴视频正下方），亮橙色 + 白色圆点，比系统灰细条显眼得多；支持点击 / 拖动直接跳转
         self._play_frac = 0.0
-        pb_holder = tk.Frame(lw, bg=C_CARD, height=S(22))
+        pb_holder = tk.Frame(lw, bg=C_CARD, height=24)
         self._pb_holder = pb_holder
         pb_holder.pack(side="bottom", fill="x", pady=(2, 2), before=holder)
         pb_holder.pack_propagate(False)
-        self.play_pb = tk.Canvas(pb_holder, bg=C_CARD, height=S(22), highlightthickness=0, bd=0, cursor="hand2")
+        self.play_pb = tk.Canvas(pb_holder, bg=C_CARD, height=24, highlightthickness=0, bd=0, cursor="hand2")
         self.play_pb.pack(fill="both", expand=True)
         self._pb_track = self.play_pb.create_rectangle(0, 0, 1, 1, fill=PROGRESS_TRACK, outline="")
         self._pb_fill = self.play_pb.create_rectangle(0, 0, 1, 1, fill=PROGRESS_FILL, outline="")
@@ -4185,7 +4348,7 @@ class KoeSubGUI(tk.Tk):
             right.pack_propagate(False)  # 允许视频放大时右侧面板跟随缩小
         except Exception:
             pass
-        body.add(left, minsize=320, width=_split, stretch="never")
+        body.add(left, minsize=200, width=_split, stretch="never")
         body.add(right, minsize=260, stretch="always")
         self._preview_right = right
 
@@ -4387,6 +4550,8 @@ class KoeSubGUI(tk.Tk):
             except Exception:
                 pass
         main.bind("<Configure>", lambda e: self._init_preview_vsash())
+        main.bind("<Map>", lambda e: self._schedule_vsplit_reassert(120), add="+")
+        body.bind("<Map>", lambda e: self._schedule_vsplit_reassert(150), add="+")
         main.bind("<ButtonRelease-1>", self._on_vsash_user, add="+")
         try:
             self.after(120, lambda: self._init_preview_vsash(True))
@@ -4553,6 +4718,20 @@ class KoeSubGUI(tk.Tk):
         self._video_zoom = 1.0
         self._video_pan_x = 0.0
         self._video_pan_y = 0.0
+        self._pane_user_split = False
+        self._fit_retry_cnt = 0
+        self._video_aspect = 0.0
+        try:
+            import cv2 as _cv2p
+            _c = _cv2p.VideoCapture(str(path))
+            if _c.isOpened():
+                _vw = float(_c.get(_cv2p.CAP_PROP_FRAME_WIDTH) or 0)
+                _vh = float(_c.get(_cv2p.CAP_PROP_FRAME_HEIGHT) or 0)
+                if _vw > 0 and _vh > 0:
+                    self._video_aspect = _vw / _vh
+            _c.release()
+        except Exception:
+            pass
         try:
             self.var_video_zoom.set("100%")
         except Exception:
@@ -4622,6 +4801,8 @@ class KoeSubGUI(tk.Tk):
         self._update_time_label()
         self._update_overlay()
         self._draw_timeline()
+        for _ms in (60, 180, 420):
+            self.after(_ms, lambda: self._schedule_fit_video_pane(10))
         # 后台抽取音频（用于同步播放 + 波形显示）
         gen = self._frame_gen
         threading.Thread(target=self._audio_worker, args=(gen, path), daemon=True).start()
@@ -4724,6 +4905,17 @@ class KoeSubGUI(tk.Tk):
             now = time.time()
             if force or now - self._last_frame_req >= 0.30:
                 self._request_frame(t, force=force)
+
+    def _on_video_canvas_configure(self, event=None):
+        try:
+            self._refresh_video_view(False)
+        except Exception:
+            pass
+        try:
+            if not getattr(self, "_split_placing", False) and not getattr(self, "_video_fill_mode", False):
+                self._schedule_fit_video_pane(50)
+        except Exception:
+            pass
 
     def _video_view_size(self):
         w = self.video_canvas.winfo_width() if hasattr(self, "video_canvas") else 440
@@ -4835,11 +5027,13 @@ class KoeSubGUI(tk.Tk):
         self._video_zoom = 1.0
         self._video_pan_x = 0.0
         self._video_pan_y = 0.0
+        self._pane_user_split = False
         try:
             self.var_video_zoom.set("100%")
         except Exception:
             pass
         self._refresh_video_view(False)
+        self._schedule_fit_video_pane(20)
 
     def _on_video_wheel(self, event):
         """滚轮：缩放视频画面（100% = 完整显示整帧，往上放大后按住画面拖动查看；双击画面 / 点「适应」回 100%）。
@@ -4856,11 +5050,11 @@ class KoeSubGUI(tk.Tk):
         return "break"
 
     def _on_video_press(self, event):
-        bb = getattr(self, "_sub_bbox", None)
-        if bb and self._overlay_cue_idx is not None and bb[0] <= event.x <= bb[2] and bb[1] <= event.y <= bb[3]:
-            cc = getattr(self, "_sub_center_canvas", None) or ((bb[0] + bb[2]) / 2.0, (bb[1] + bb[3]) / 2.0)
+        hit = self._hit_sub_at(event.x, event.y)
+        if hit:
+            hidx, cc = hit
             self._sub_drag = {
-                "idx": self._overlay_cue_idx,
+                "idx": hidx,
                 "offx": event.x - cc[0],
                 "offy": event.y - cc[1],
                 "moved": False,
@@ -4914,11 +5108,10 @@ class KoeSubGUI(tk.Tk):
                 self._place_video_photo(self._video_photo, *self._video_item_size)
 
     def _on_video_motion(self, event):
-        bb = getattr(self, "_sub_bbox", None)
         try:
             cw, ch = self._video_view_size()
             tw, th = getattr(self, "_video_item_size", (0, 0)) or (0, 0)
-            if bb and bb[0] <= event.x <= bb[2] and bb[1] <= event.y <= bb[3]:
+            if self._hit_sub_at(event.x, event.y) is not None:
                 self.video_canvas.config(cursor="fleur")
             elif tw > cw + 1 or th > ch + 1:
                 self.video_canvas.config(cursor="fleur")
@@ -4961,6 +5154,8 @@ class KoeSubGUI(tk.Tk):
         h, w = fr.shape[:2]
         if w <= 0 or h <= 0:
             return
+        if abs(float(getattr(self, "_video_aspect", 0) or 0) - (w / float(h))) > 0.01:
+            self._video_aspect = w / float(h)
         cw, ch = self._video_view_size()
         tw, th = self._video_target_size(w, h)
         Image, ImageTk = self._pil
@@ -5085,19 +5280,19 @@ class KoeSubGUI(tk.Tk):
             pass
 
     def _update_overlay(self):
+        """显示当前时刻所有生效的字幕（双语硬字幕拆成的日文条 + 中文条同一时间段内同时生效，必须一起画，不能只看第一条）。"""
         if not hasattr(self, "var_sub_overlay"):
             return
-        t = self._preview_time
-        idx = None
-        txt = ""
         cues = self.preview_cues
         spans = self._cue_spans()
+        active = []
         for i in range(min(len(cues), len(spans))):
             a, b = spans[i]
-            if a <= t <= b:
-                idx = i
-                txt = str(cues[i][2]).strip()
-                break
+            if a <= self._preview_time <= b:
+                active.append(i)
+        self._overlay_cues = active
+        idx = active[0] if active else None
+        txt = str(cues[idx][2]).strip() if (idx is not None and idx < len(cues)) else ""
         self._overlay_cue_idx = idx
         self.var_sub_overlay.set(txt if txt else " ")
         self._draw_sub_overlay()
@@ -5139,44 +5334,10 @@ class KoeSubGUI(tk.Tk):
             return rx, ry, rw, rh
         return x0, y0, x1 - x0, y1 - y0
 
-    def _draw_sub_overlay(self):
-        c = getattr(self, "video_canvas", None)
-        if c is None:
-            return
-        try:
-            if not c.winfo_exists():
-                return
-        except Exception:
-            return
-        idx = getattr(self, "_overlay_cue_idx", None)
-        if idx is None or idx >= len(self.preview_cues) or getattr(self, "_video_photo", None) is None:
-            if getattr(self, "_sub_draw_sig", None) is not None:
-                try:
-                    c.delete("subov")
-                except Exception:
-                    pass
-                self._sub_draw_sig = None
-            self._sub_bbox = None
-            self._sub_center_canvas = None
-            return
-        cue = self.preview_cues[idx]
-        txt = str(cue[2]).strip()
-        if not txt:
-            try:
-                c.delete("subov")
-            except Exception:
-                pass
-            self._sub_draw_sig = None
-            self._sub_bbox = None
-            self._sub_center_canvas = None
-            return
-        rx, ry, rw, rh = self._canvas_video_rect()
-        if rw <= 10 or rh <= 10:
-            return
-        vx, vy, vw, vh = self._visible_video_rect()
-        k = rh / 1080.0
-        ja, zh = split_cue_languages(txt)
+    def _sub_cue_lines(self, txt: str):
+        """把一条字幕文本拆成要画的 (文本, 语言) 行列表。"""
         lines = []
+        ja, zh = split_cue_languages(txt)
         if ja and zh and ja.strip() != zh.strip():
             lines.append((ja, "ja"))
             lines.append((zh, "zh"))
@@ -5189,13 +5350,71 @@ class KoeSubGUI(tk.Tk):
                 ln = ln.strip()
                 if ln:
                     lines.append((ln, "ja" if _KANA_RE.search(ln) else "zh"))
-        if not lines:
+        return lines
+
+    def _hit_sub_at(self, x, y):
+        """命中测试：返回 (cue_idx, 字幕块中心) 或 None。"""
+        for idx, bb, cc in (getattr(self, "_sub_hit_boxes", None) or []):
+            if bb[0] <= x <= bb[2] and bb[1] <= y <= bb[3]:
+                return idx, cc
+        bb = getattr(self, "_sub_bbox", None)
+        if bb and getattr(self, "_overlay_cue_idx", None) is not None and bb[0] <= x <= bb[2] and bb[1] <= y <= bb[3]:
+            return self._overlay_cue_idx, (getattr(self, "_sub_center_canvas", None) or ((bb[0] + bb[2]) / 2.0, (bb[1] + bb[3]) / 2.0))
+        return None
+
+    def _draw_sub_overlay(self):
+        c = getattr(self, "video_canvas", None)
+        if c is None:
             return
-        pos = cue[3] if len(cue) > 3 else None
-        if pos and (pos[0] is None or pos[1] is None):
-            pos = None
-        sig = (idx, txt, tuple(pos) if pos else None, round(rx, 1), round(ry, 1), round(rw, 1), round(rh, 1),
-               tuple(l[1] for l in lines),
+        try:
+            if not c.winfo_exists():
+                return
+        except Exception:
+            return
+        active = getattr(self, "_overlay_cues", None)
+        if active is None:
+            _i0 = getattr(self, "_overlay_cue_idx", None)
+            active = [_i0] if _i0 is not None else []
+        active = [i for i in active if isinstance(i, int) and 0 <= i < len(self.preview_cues)]
+
+        def _clear():
+            if getattr(self, "_sub_draw_sig", None) is not None:
+                try:
+                    c.delete("subov")
+                except Exception:
+                    pass
+                self._sub_draw_sig = None
+            self._sub_bbox = None
+            self._sub_center_canvas = None
+            self._sub_hit_boxes = []
+
+        if not active or getattr(self, "_video_photo", None) is None:
+            _clear()
+            return
+        rx, ry, rw, rh = self._canvas_video_rect()
+        if rw <= 10 or rh <= 10:
+            return
+        vx, vy, vw, vh = self._visible_video_rect()
+        k = rh / 1080.0
+        items = []
+        sig_items = []
+        for i in active:
+            cue = self.preview_cues[i]
+            txt = str(cue[2]).strip()
+            if not txt:
+                continue
+            lines = self._sub_cue_lines(txt)
+            if not lines:
+                continue
+            pos = cue[3] if len(cue) > 3 else None
+            if pos and (pos[0] is None or pos[1] is None):
+                pos = None
+            items.append((i, lines, pos))
+            sig_items.append((i, txt, tuple(pos) if pos else None, tuple(l[1] for l in lines)))
+        if not items:
+            _clear()
+            return
+        sig = (round(rx, 1), round(ry, 1), round(rw, 1), round(rh, 1), tuple(sig_items),
                json.dumps({kk: SUB_STYLES.get(kk) for kk in ("ja", "zh", "gap")}, sort_keys=True, ensure_ascii=False))
         try:
             if sig == getattr(self, "_sub_draw_sig", None) and c.find_withtag("subov_text"):
@@ -5209,6 +5428,7 @@ class KoeSubGUI(tk.Tk):
         self._sub_draw_sig = sig
         self._sub_bbox = None
         self._sub_center_canvas = None
+        self._sub_hit_boxes = []
         try:
             tk_sc = float(c.tk.call("tk", "scaling")) or 1.0
         except Exception:
@@ -5237,122 +5457,126 @@ class KoeSubGUI(tk.Tk):
 
         wrap = max(120, int(rw * 0.90))
         gap = max(2.0, rh * float(SUB_STYLES.get("gap", 10)) / 1080.0)
-        prim_lang = "zh" if any(l == "zh" for _t, l in lines) else ("ja" if any(l == "ja" for _t, l in lines) else lines[0][1])
-        prim_idx = next((i for i, (_t, l) in enumerate(lines) if l == prim_lang), 0)
-        gap = max(2.0, rh * float(SUB_STYLES.get("gap", 10)) / 1080.0)
-        hs = [_h(_style(l)) for _t, l in lines]
-        ys = []
-        x_cols = []
-        if pos:
-            # 用户拖动过：整块（各语言行相对间距不变）堆叠在 \pos 处
-            px, py = float(pos[0]), float(pos[1])
-            cx = rx + px / 1920.0 * rw
-            yb_target = ry + py / 1080.0 * rh
-            ys = [0.0] * len(lines)
-            ys[prim_idx] = 0.0
-            for i in range(prim_idx - 1, -1, -1):
-                ys[i] = ys[i + 1] - hs[i + 1] / 2.0 - gap - hs[i] / 2.0
-            for i in range(prim_idx + 1, len(lines)):
-                ys[i] = ys[i - 1] + hs[i - 1] / 2.0 + gap + hs[i] / 2.0
-            yb0 = (ys[0] + ys[-1]) / 2.0
-            ys = [yb_target + (y - yb0) for y in ys]
-            yb = yb_target
-            x_cols = [1] * len(lines)
-        else:
-            # 未拖动：每一行独立按自己样式的 Alignment(小键盘 1~9) + MarginV 定位（日文默认 8 顶部、中文默认 2 底部）
-            # 参考的是画面「可见区域」(vx,vy,vw,vh)，铺满裁切时字幕不会跑到视口外
-            for (_t, lang) in lines:
-                s = _style(lang)
-                al = _si(s.get("align", 2), 2)
-                if al < 1 or al > 9:
-                    al = 2
-                arow_i, acol_i = (al - 1) // 3, (al - 1) % 3
-                mv_i = float(s.get("margin_v", 48)) * k
-                hh = _h(s)
-                if arow_i == 0:
-                    ys.append(vy + vh - mv_i - hh / 2.0)
-                elif arow_i == 1:
-                    ys.append(vy + vh / 2.0)
-                else:
-                    ys.append(vy + mv_i + hh / 2.0)
-                x_cols.append(acol_i)
-            cx = vx + vw / 2.0
-            yb = sum(ys) / len(ys)
+        for idx, lines, pos in items:
+            prim_lang = "zh" if any(l == "zh" for _t, l in lines) else ("ja" if any(l == "ja" for _t, l in lines) else lines[0][1])
+            prim_idx = next((ii for ii, (_t, l) in enumerate(lines) if l == prim_lang), 0)
+            hs = [_h(_style(l)) for _t, l in lines]
+            ys = []
+            x_cols = []
+            if pos:
+                # 用户拖动过：整块（各语言行相对间距不变）堆叠在 \pos 处
+                px, py = float(pos[0]), float(pos[1])
+                cx = rx + px / 1920.0 * rw
+                yb_target = ry + py / 1080.0 * rh
+                ys = [0.0] * len(lines)
+                ys[prim_idx] = 0.0
+                for ii in range(prim_idx - 1, -1, -1):
+                    ys[ii] = ys[ii + 1] - hs[ii + 1] / 2.0 - gap - hs[ii] / 2.0
+                for ii in range(prim_idx + 1, len(lines)):
+                    ys[ii] = ys[ii - 1] + hs[ii - 1] / 2.0 + gap + hs[ii] / 2.0
+                yb0 = (ys[0] + ys[-1]) / 2.0
+                ys = [yb_target + (y - yb0) for y in ys]
+                yb = yb_target
+                x_cols = [1] * len(lines)
+            else:
+                # 未拖动：每一行独立按自己样式的 Alignment(小键盘 1~9) + MarginV 定位（日文默认 8 顶部、中文默认 2 底部）
+                for (_t, lang) in lines:
+                    s_ = _style(lang)
+                    al = _si(s_.get("align", 2), 2)
+                    if al < 1 or al > 9:
+                        al = 2
+                    arow_i, acol_i = (al - 1) // 3, (al - 1) % 3
+                    mv_i = float(s_.get("margin_v", 48)) * k
+                    hh = _h(s_)
+                    if arow_i == 0:
+                        ys.append(vy + vh - mv_i - hh / 2.0)
+                    elif arow_i == 1:
+                        ys.append(vy + vh / 2.0)
+                    else:
+                        ys.append(vy + mv_i + hh / 2.0)
+                    x_cols.append(acol_i)
+                cx = vx + vw / 2.0
+                yb = sum(ys) / len(ys)
 
-        groups = []
-        for (text, lang), cy_ in zip(lines, ys):
-            s = _style(lang)
-            fnt = _font(s)
-            angle = _sf(s.get("angle", 0))
-            ow_px = max(0.0, _sf(s.get("outline_w", 0))) * k
-            sh_px = max(0.0, _sf(s.get("shadow_w", 0))) * k
+            groups = []
+            for (text, lang), cy_ in zip(lines, ys):
+                s_ = _style(lang)
+                fnt = _font(s_)
+                angle = _sf(s_.get("angle", 0))
+                ow_px = max(0.0, _sf(s_.get("outline_w", 0))) * k
+                sh_px = max(0.0, _sf(s_.get("shadow_w", 0))) * k
 
-            def _ct(text_, fill_, x_, y_, tag_, font_=fnt):
-                kw = dict(text=text_, font=font_, fill=fill_, anchor="center", width=wrap, justify="center",
-                          tags=("subov", tag_))
-                if abs(angle) > 0.01:
-                    try:
-                        return c.create_text(x_, y_, angle=angle, **kw)
-                    except Exception:
-                        pass
-                return c.create_text(x_, y_, **kw)
-
-            main = _ct(text, s.get("color", "#FFFFFF"), cx, cy_, "subov_text")
-            group = [main]
-            if s.get("opaque"):
-                bb = c.bbox(main) or (cx - 40, cy_ - 12, cx + 40, cy_ + 12)
-                pad_box = max(2.0, ow_px)
-                rect = c.create_rectangle(bb[0] - pad_box, bb[1] - pad_box, bb[2] + pad_box, bb[3] + pad_box,
-                                          fill=s.get("outline", "#000000"), outline="", tags=("subov", "subov_shadow"))
-                c.tag_lower(rect, main)
-                group.append(rect)
-            elif ow_px > 0.05:
-                radii = [ow_px] if ow_px <= 1.6 else [ow_px * 0.55, ow_px]
-                for rr in radii:
-                    for ox, oy in ((-rr, 0), (rr, 0), (0, -rr), (0, rr),
-                                   (-rr * 0.7, -rr * 0.7), (rr * 0.7, -rr * 0.7),
-                                   (-rr * 0.7, rr * 0.7), (rr * 0.7, rr * 0.7)):
-                        it = _ct(text, s.get("outline", "#000000"), cx + ox, cy_ + oy, "subov_shadow")
-                        c.tag_lower(it, main)
-                        group.append(it)
-            if sh_px > 0.05:
-                sh = _ct(text, s.get("shadow", "#000000"), cx + sh_px, cy_ + sh_px, "subov_shadow")
-                c.tag_lower(sh, main)
-                group.append(sh)
-            groups.append((group, main, s.get("color", "#FFFFFF"), lang))
-        # 未拖动时：左对齐(1/4/7) / 右对齐(3/6/9) 按各自 MarginL/MarginR 贴边（每行独立处理，整块平移）
-        if not pos:
-            for (text, lang), _cy, col, (group, main, _col, _lang) in zip(lines, ys, x_cols, groups):
-                if col not in (0, 2):
-                    continue
-                s = _style(lang)
-                m_lr = float(s.get("margin_l" if col == 0 else "margin_r", 60)) * k
-                bb = c.bbox(main)
-                if not bb:
-                    continue
-                target = (vx + m_lr) if col == 0 else (vx + vw - m_lr)
-                dx = (target - bb[0]) if col == 0 else (target - bb[2])
-                if abs(dx) > 0.5:
-                    for it in group:
+                def _ct(text_, fill_, x_, y_, tag_, font_=fnt):
+                    kw = dict(text=text_, font=font_, fill=fill_, anchor="center", width=wrap, justify="center",
+                              tags=("subov", tag_))
+                    if abs(angle) > 0.01:
                         try:
-                            c.move(it, dx, 0)
+                            return c.create_text(x_, y_, angle=angle, **kw)
                         except Exception:
                             pass
-        # 所有主文字压在描边/阴影之上
-        for _group, main, _col, _lang in groups:
-            c.tag_raise(main)
-        bbox = [1e9, 1e9, -1e9, -1e9]
-        for _group, main, _col, _lang in groups:
-            bb = c.bbox(main)
-            if bb:
-                bbox[0] = min(bbox[0], bb[0])
-                bbox[1] = min(bbox[1], bb[1])
-                bbox[2] = max(bbox[2], bb[2])
-                bbox[3] = max(bbox[3], bb[3])
-        if bbox[0] < 1e8:
-            pad = max(8, S(4))
-            self._sub_bbox = (bbox[0] - pad, bbox[1] - pad, bbox[2] + pad, bbox[3] + pad)
-            self._sub_center_canvas = (cx, yb)
+                    return c.create_text(x_, y_, **kw)
+
+                main = _ct(text, s_.get("color", "#FFFFFF"), cx, cy_, "subov_text")
+                group = [main]
+                if s_.get("opaque"):
+                    bb = c.bbox(main) or (cx - 40, cy_ - 12, cx + 40, cy_ + 12)
+                    pad_box = max(2.0, ow_px)
+                    rect = c.create_rectangle(bb[0] - pad_box, bb[1] - pad_box, bb[2] + pad_box, bb[3] + pad_box,
+                                              fill=s_.get("outline", "#000000"), outline="", tags=("subov", "subov_shadow"))
+                    c.tag_lower(rect, main)
+                    group.append(rect)
+                elif ow_px > 0.05:
+                    radii = [ow_px] if ow_px <= 1.6 else [ow_px * 0.55, ow_px]
+                    for rr in radii:
+                        for ox, oy in ((-rr, 0), (rr, 0), (0, -rr), (0, rr),
+                                       (-rr * 0.7, -rr * 0.7), (rr * 0.7, -rr * 0.7),
+                                       (-rr * 0.7, rr * 0.7), (rr * 0.7, rr * 0.7)):
+                            it = _ct(text, s_.get("outline", "#000000"), cx + ox, cy_ + oy, "subov_shadow")
+                            c.tag_lower(it, main)
+                            group.append(it)
+                if sh_px > 0.05:
+                    sh = _ct(text, s_.get("shadow", "#000000"), cx + sh_px, cy_ + sh_px, "subov_shadow")
+                    c.tag_lower(sh, main)
+                    group.append(sh)
+                groups.append((group, main, s_.get("color", "#FFFFFF"), lang))
+            if not pos:
+                for (text, lang), _cy, col, (group, gmain, _col, _lang) in zip(lines, ys, x_cols, groups):
+                    if col not in (0, 2):
+                        continue
+                    s_ = _style(lang)
+                    m_lr = float(s_.get("margin_l" if col == 0 else "margin_r", 60)) * k
+                    bb = c.bbox(gmain)
+                    if not bb:
+                        continue
+                    target = (vx + m_lr) if col == 0 else (vx + vw - m_lr)
+                    dx = (target - bb[0]) if col == 0 else (target - bb[2])
+                    if abs(dx) > 0.5:
+                        for it in group:
+                            try:
+                                c.move(it, dx, 0)
+                            except Exception:
+                                pass
+            for _group, gmain, _col, _lang in groups:
+                c.tag_raise(gmain)
+            bbox = [1e9, 1e9, -1e9, -1e9]
+            for _group, gmain, _col, _lang in groups:
+                bb = c.bbox(gmain)
+                if bb:
+                    bbox[0] = min(bbox[0], bb[0])
+                    bbox[1] = min(bbox[1], bb[1])
+                    bbox[2] = max(bbox[2], bb[2])
+                    bbox[3] = max(bbox[3], bb[3])
+            if bbox[0] < 1e8:
+                pad = max(8, S(4))
+                bb2 = (bbox[0] - pad, bbox[1] - pad, bbox[2] + pad, bbox[3] + pad)
+                self._sub_hit_boxes.append((idx, bb2, (cx, yb)))
+                if self._sub_bbox is None:
+                    self._sub_bbox = bb2
+                    self._sub_center_canvas = (cx, yb)
+        # 命中框统一成全部字幕块的并集，便于点击/拖动判断
+        if self._sub_hit_boxes:
+            bxs = [b[1] for b in self._sub_hit_boxes]
+            self._sub_bbox = (min(b[0] for b in bxs), min(b[1] for b in bxs), max(b[2] for b in bxs), max(b[3] for b in bxs))
 
     def _tl_vis_range(self):
         """当前时间轴可见时间窗 (start, dur)；未缩放时返回整段 [0, duration]。"""
