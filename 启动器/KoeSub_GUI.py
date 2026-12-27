@@ -94,7 +94,7 @@ _DEFAULT_UI_FONT = "Microsoft YaHei UI" if IS_WIN else ("PingFang SC" if IS_MAC 
 UI_FONT = _DEFAULT_UI_FONT
 FONT_DELTA = 0
 MONO_FONT = "Consolas" if IS_WIN else "Monospace"
-VERSION = "v0.6.4"
+VERSION = "v0.6.5"
 GUI_PREFS = {
     "font_family": UI_FONT,
     "font_size": 10,
@@ -589,6 +589,21 @@ def _cue_times(st: str, en: str, fallback: float = 0.0):
     if b is None or b <= a:
         b = a + 1.0
     return a, b
+
+
+def _hex_rgb(color, default=(59, 130, 246)):
+    """把 #rrggbb / #rgb 颜色转成 (r, g, b)，识别失败返回 default（用于 numpy 位图着色）。"""
+    try:
+        s = str(color or "").strip()
+        if s.startswith("#"):
+            h = s[1:]
+            if len(h) == 3:
+                h = "".join(ch * 2 for ch in h)
+            if len(h) >= 6:
+                return int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
+    except Exception:
+        pass
+    return default
 
 
 def cues_to_srt(cues) -> str:
@@ -1705,6 +1720,9 @@ class KoeSubGUI(tk.Tk):
         self._cv_next_t = 0.0
         self._pil = None
         self._last_cv_draw = 0.0
+        self._cv_last_frame = None
+        self._audio_rev = 0
+        self._tl_audio_cache = None
         self._audio_wav: Path | None = None
         self._audio = MciAudio() if IS_WIN else None
         self._muted = False
@@ -3022,7 +3040,8 @@ class KoeSubGUI(tk.Tk):
         except Exception:
             pass
         try:
-            if self.winfo_exists():
+            # 悬停自动放大默认关闭：关闭时不排任何定时器（原来每 240ms 空转一次，纯属浪费）
+            if bool(GUI_PREFS.get("zone_auto_zoom", False)) and self.winfo_exists():
                 self.after(240, self._zone_hover_poll)
         except Exception:
             pass
@@ -3667,7 +3686,7 @@ class KoeSubGUI(tk.Tk):
         self.tl_canvas.bind("<MouseWheel>", self._on_timeline_wheel)
         self.tl_canvas.bind("<Control-MouseWheel>", self._on_timeline_wheel)
         self.tl_canvas.bind("<Double-Button-1>", lambda e: self._reset_tl_zoom())
-        self.tl_canvas.bind("<Configure>", lambda e: self._draw_timeline())
+        self.tl_canvas.bind("<Configure>", lambda e: self._schedule_timeline_draw())
         self._tl_cue_items = []
         self._tl_playhead = None
         self._tl_pad = 8
@@ -3868,17 +3887,38 @@ class KoeSubGUI(tk.Tk):
         s = t % 60
         return f"{h}:{m:02d}:{s:05.2f}" if h else f"{m:02d}:{s:05.2f}"
 
+    def _cue_spans(self):
+        """全部字幕的 (起, 止) 秒数缓存：时间字符串只在真正改动时重新解析（播放/拖动时每 tick 调用）。"""
+        cues = self.preview_cues
+        try:
+            sig = tuple((c[0], c[1]) for c in cues)
+        except Exception:
+            sig = None
+        cache = getattr(self, "_cue_spans_cache", None)
+        if cache is not None and sig is not None and cache[0] == sig:
+            return cache[1]
+        spans = []
+        for c in cues:
+            try:
+                spans.append(_cue_times(c[0], c[1], fallback=0.0))
+            except Exception:
+                spans.append((0.0, 0.0))
+        if sig is not None:
+            self._cue_spans_cache = (sig, spans)
+        return spans
+
     def _cue_span(self, idx: int):
+        spans = self._cue_spans()
+        if 0 <= idx < len(spans) and len(spans) == len(self.preview_cues):
+            return spans[idx]
         c = self.preview_cues[idx]
         return _cue_times(c[0], c[1], fallback=0.0)
 
     def _fallback_duration(self) -> float:
         mx = 0.0
-        for i in range(len(self.preview_cues)):
-            try:
-                mx = max(mx, self._cue_span(i)[1])
-            except Exception:
-                pass
+        for _a, b in self._cue_spans():
+            if b > mx:
+                mx = b
         return mx
 
     def _pick_preview_video(self):
@@ -3958,6 +3998,7 @@ class KoeSubGUI(tk.Tk):
             if self._cv_cap is not None:
                 self._cv_cap.release()
                 self._cv_cap = None
+            self._cv_last_frame = None
         except Exception:
             pass
 
@@ -3975,9 +4016,12 @@ class KoeSubGUI(tk.Tk):
         self._frame_pending = None
         self._last_frame_req = -10.0
         self._last_cv_draw = 0.0
+        self._cv_last_frame = None
         self._audio_wav = None
         self._wave_peaks = []
         self._spectrum = []
+        self._audio_rev = int(getattr(self, "_audio_rev", 0)) + 1
+        self._tl_audio_cache = None
         self._tl_view_start = 0.0
         self._tl_view_dur = 0.0
         self._tl_zoom = 1.0
@@ -4070,6 +4114,8 @@ class KoeSubGUI(tk.Tk):
             return
         self._wave_peaks = peaks or []
         self._spectrum = spectrum or []
+        self._audio_rev = int(getattr(self, "_audio_rev", 0)) + 1
+        self._tl_audio_cache = None
         if wav:
             self._audio_wav = Path(wav)
             if self._audio is not None:
@@ -4124,11 +4170,9 @@ class KoeSubGUI(tk.Tk):
     def _fallback_duration(self):
         if self._preview_duration <= 0:
             mx = 0.0
-            for i in range(len(self.preview_cues)):
-                try:
-                    mx = max(mx, self._cue_span(i)[1])
-                except Exception:
-                    pass
+            for _a, b in self._cue_spans():
+                if b > mx:
+                    mx = b
             self._preview_duration = mx
         return self._preview_duration
 
@@ -4211,9 +4255,13 @@ class KoeSubGUI(tk.Tk):
         self._place_video_photo(ImageTk.PhotoImage(im), tw, th)
 
     def _refresh_video_view(self, force: bool = True):
+        """刷新画面：缩放 / 分隔条变化时只需把「上一帧」按新尺寸重新贴一次，不必重新 seek 解码（seek 一次 80~130ms）。"""
         if not getattr(self, "preview_video", None):
             return
         try:
+            if (not force) and self._cv_cap is not None and getattr(self, "_cv_last_frame", None) is not None:
+                self._cv_present(None)
+                return
             self._show_frame(self._preview_time, force=True)
             if self._cv_cap is None:
                 self._request_frame(self._preview_time, force=True)
@@ -4236,7 +4284,7 @@ class KoeSubGUI(tk.Tk):
             self.var_video_zoom.set(f"{int(round(nz * 100))}%")
         except Exception:
             pass
-        self._refresh_video_view()
+        self._refresh_video_view(False)
 
     def _reset_video_view(self):
         self._video_zoom = 1.0
@@ -4246,7 +4294,7 @@ class KoeSubGUI(tk.Tk):
             self.var_video_zoom.set("100%")
         except Exception:
             pass
-        self._refresh_video_view()
+        self._refresh_video_view(False)
 
     def _on_video_wheel(self, event):
         try:
@@ -4333,7 +4381,32 @@ class KoeSubGUI(tk.Tk):
             self._toggle_play()
         self._video_drag = None
 
+    def _cv_present(self, fr=None):
+        """把一帧 BGR 画面按当前视频缩放比例缩放并贴到画布；fr=None 表示按新尺寸重贴上一帧。"""
+        cv2 = self._cv2
+        if fr is not None:
+            self._cv_last_frame = fr
+        fr = getattr(self, "_cv_last_frame", None)
+        if fr is None or cv2 is None:
+            return
+        h, w = fr.shape[:2]
+        if w <= 0 or h <= 0:
+            return
+        tw, th = self._video_target_size(w, h)
+        interp = cv2.INTER_AREA if tw <= w else cv2.INTER_CUBIC
+        resized = cv2.resize(fr, (max(2, tw), max(2, th)), interpolation=interp)
+        rgb = cv2.cvtColor(resized, cv2.COLOR_BGR2RGB)
+        Image, ImageTk = self._pil
+        photo = ImageTk.PhotoImage(Image.fromarray(rgb))
+        self._place_video_photo(photo, tw, th)
+
     def _show_cv_frame(self, t: float, force: bool = False):
+        """OpenCV 取帧。
+
+        force=True ：用户 seek / 点时间轴 —— 必要时 cap.set 定位后读帧（单次 70~130ms，只在跳转时发生）。
+        播放中     ：顺序解码 + 只读需要的帧；只有漂移超过 ±0.5s 才 seek，
+                     避免旧逻辑「每 tick 都 cap.set → 每帧 100ms → 越卡越追不上」的雪崩。
+        """
         cap = self._cv_cap
         cv2 = self._cv2
         if cap is None or cv2 is None:
@@ -4341,39 +4414,45 @@ class KoeSubGUI(tk.Tk):
         now = time.perf_counter()
         if not force and now - self._last_cv_draw < 0.040:
             return
+        t = max(0.0, float(t))
         fps = max(1.0, float(self._cv_fps or 25.0))
+        dt = 1.0 / fps
         try:
-            if force or t < self._cv_next_t - 0.35 or t > self._cv_next_t + 0.10:
-                cap.set(cv2.CAP_PROP_POS_MSEC, max(0.0, float(t)) * 1000.0)
-                ok, fr = cap.read()
-                self._cv_next_t = float(t) + 1.0 / fps
-                if not ok or fr is None:
-                    return
-                frame = fr
-            else:
-                if self._cv_next_t > t + 0.006:
-                    return
-                n = int(round((t - self._cv_next_t) * fps)) + 1
-                n = max(1, min(2, n))
+            if force:
+                if t < self._cv_next_t - dt * 1.5 or t > self._cv_next_t + dt * 1.5:
+                    cap.set(cv2.CAP_PROP_POS_MSEC, t * 1000.0)
+                    self._cv_next_t = t
                 frame = None
-                for _ in range(n):
+                for _ in range(3):
                     ok, fr = cap.read()
                     if not ok or fr is None:
                         break
                     frame = fr
-                    self._cv_next_t += 1.0 / fps
+                    self._cv_next_t += dt
+                    if self._cv_next_t > t:
+                        break
                 if frame is None:
                     return
-            h, w = frame.shape[:2]
-            if w <= 0 or h <= 0:
+                self._cv_present(frame)
+                self._last_cv_draw = time.perf_counter()
                 return
-            tw, th = self._video_target_size(w, h)
-            interp = cv2.INTER_AREA if tw <= w else cv2.INTER_CUBIC
-            frame = cv2.resize(frame, (max(2, tw), max(2, th)), interpolation=interp)
-            rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-            Image, ImageTk = self._pil
-            photo = ImageTk.PhotoImage(Image.fromarray(rgb))
-            self._place_video_photo(photo, tw, th)
+            if t < self._cv_next_t - 0.50 or t > self._cv_next_t + 0.60:
+                cap.set(cv2.CAP_PROP_POS_MSEC, t * 1000.0)
+                self._cv_next_t = t
+            frame = None
+            reads = 0
+            while self._cv_next_t <= t + 0.004 and reads < 3:
+                ok, fr = cap.read()
+                reads += 1
+                if not ok or fr is None:
+                    break
+                frame = fr
+                self._cv_next_t += dt
+            if reads >= 3 and self._cv_next_t < t - 0.04:
+                self._cv_next_t = t  # 解码跟不上实时：丢帧对齐时钟，不强行追帧
+            if frame is None:
+                return
+            self._cv_present(frame)
             self._last_cv_draw = now
         except Exception:
             pass
@@ -4394,11 +4473,13 @@ class KoeSubGUI(tk.Tk):
         t = self._preview_time
         idx = None
         txt = ""
-        for i, c in enumerate(self.preview_cues):
-            a, b = _cue_times(c[0], c[1], fallback=0.0)
+        cues = self.preview_cues
+        spans = self._cue_spans()
+        for i in range(min(len(cues), len(spans))):
+            a, b = spans[i]
             if a <= t <= b:
                 idx = i
-                txt = str(c[2]).strip()
+                txt = str(cues[i][2]).strip()
                 break
         self._overlay_cue_idx = idx
         self.var_sub_overlay.set(txt if txt else " ")
@@ -4699,9 +4780,90 @@ class KoeSubGUI(tk.Tk):
             self._tl_view_start = max(0.0, min(dur - vd, t - vd * 0.5))
             self._draw_timeline()
 
+    def _schedule_timeline_draw(self, delay: int = 60):
+        """合并多次 <Configure> 重绘请求，避免拖动分隔条/窗口缩放时每个事件都全量重绘。"""
+        try:
+            if getattr(self, "_tl_draw_job", None) is not None:
+                return
+            self._tl_draw_job = self.after(delay, self._flush_timeline_draw)
+        except Exception:
+            self._tl_draw_job = None
+
+    def _flush_timeline_draw(self):
+        self._tl_draw_job = None
+        self._draw_timeline()
+
+    def _tl_audio_layers(self, span: int, rng: int, vs: float, vd: float, dur: float):
+        """把频谱热力谱 + 波形渲染成两张 RGBA 位图（每张只占 1 个 canvas item）。
+
+        旧实现每列 × 每频段各建一条 line item（1080p 窗口约 3000+ 个，4K 225% 下 6000+），
+        每次滚动 / 缩放 / 播放头跟随 / 拖分隔条都要 delete all 再重建，单次 80~250ms 造成明显卡顿。
+        """
+        key = (int(span), int(rng), round(vs, 4), round(vd, 4), round(dur, 3),
+               id(self._spectrum), id(self._wave_peaks), getattr(self, "_audio_rev", 0))
+        cache = getattr(self, "_tl_audio_cache", None)
+        if cache is not None and cache[0] == key:
+            return cache[1], cache[2]
+        spec_ph = None
+        wave_ph = None
+        W = max(8, int(span))
+        H = max(8, int(rng))
+        spec = getattr(self, "_spectrum", None) or []
+        peaks = getattr(self, "_wave_peaks", None) or []
+        if dur <= 0 or vd <= 0 or (not spec and not peaks):
+            return None, None
+        try:
+            import numpy as np
+            from PIL import Image, ImageTk
+        except Exception:
+            return None, None
+        cols_t = vs + (np.arange(W, dtype=np.float64) + 0.5) / W * vd
+        try:
+            if spec:
+                arr = np.asarray(spec, dtype=np.float32)
+                if arr.ndim == 2 and arr.shape[0] > 0 and arr.shape[1] > 0:
+                    ncol, nbin = arr.shape
+                    ci = np.clip((cols_t / dur * ncol).astype(np.int64), 0, ncol - 1)
+                    e = np.clip(arr[ci] * 1.35, 0.0, 1.0).T  # (nbin, W)，低频在下
+                    rgba = np.zeros((nbin, W, 4), dtype=np.uint8)
+                    for lo, hi, colr in ((0.06, 0.35, (0x1d, 0x4a, 0x8a)),
+                                         (0.35, 0.70, (0x2f, 0x7f, 0xd6)),
+                                         (0.70, 1.01, (0x9a, 0xd2, 0xff))):
+                        m = (e >= lo) & (e < hi)
+                        rgba[m] = (colr[0], colr[1], colr[2], 255)
+                    rgba = np.ascontiguousarray(rgba[::-1])
+                    im = Image.fromarray(rgba, "RGBA").resize((W, H), Image.NEAREST)
+                    spec_ph = ImageTk.PhotoImage(im)
+            if peaks:
+                pk = np.asarray(peaks, dtype=np.float32)
+                if pk.ndim == 1 and pk.size > 0:
+                    n = pk.size
+                    ci = np.clip((cols_t / dur * n).astype(np.int64), 0, n - 1)
+                    i0 = np.clip(ci - 1, 0, n - 1)
+                    i1 = np.minimum(ci + 1, n - 1)
+                    pkv = np.maximum(np.maximum(pk[i0], pk[ci]), pk[i1])
+                    amp = max(float(S(4)), rng / 2.0 - S(1))
+                    y = np.maximum(1.0, pkv * amp)
+                    yy = np.abs(np.arange(H, dtype=np.float32)[:, None] - (H - 1) / 2.0)
+                    mask = yy <= y[None, :]
+                    r, g, b = _hex_rgb(C_ACCENT)
+                    wv = np.zeros((H, W, 4), dtype=np.uint8)
+                    wv[mask] = (r, g, b, 255)
+                    wave_ph = ImageTk.PhotoImage(Image.fromarray(wv, "RGBA"))
+        except Exception:
+            spec_ph = wave_ph = None
+        self._tl_audio_cache = (key, spec_ph, wave_ph)
+        return spec_ph, wave_ph
+
     def _draw_timeline(self):
         if not hasattr(self, "tl_canvas"):
             return
+        if getattr(self, "_tl_draw_job", None) is not None:
+            try:
+                self.after_cancel(self._tl_draw_job)
+            except Exception:
+                pass
+            self._tl_draw_job = None
         c = self.tl_canvas
         try:
             if not c.winfo_exists():
@@ -4710,6 +4872,7 @@ class KoeSubGUI(tk.Tk):
             return
         c.delete("all")
         self._tl_cue_items = []
+        self._tl_marks_drawn = None
         w = max(S(160), c.winfo_width())
         h = max(S(76), c.winfo_height())
         pad = max(4, S(10))
@@ -4748,94 +4911,96 @@ class KoeSubGUI(tk.Tk):
                 t0 += step
 
         drawn_audio = False
-        # 频谱（Aegisub 风格：蓝紫热力谱，低频在下、高频在上）
+        # 频谱 + 波形：一次性渲染成 RGBA 图片（各 1 个 canvas item），不再生成数千条 line（修复滚动/缩放/重绘卡顿）
         spec = getattr(self, "_spectrum", None) or []
-        if spec and dur > 0 and vd > 0:
-            ncol = len(spec)
-            nbin = len(spec[0]) if spec else 0
-            cols = max(S(40), int(span))
-            rng = float(wave_bot - wave_top)
-            gain = 1.35
-            for col in range(cols):
-                ci = int((vs + (col + 0.5) / cols * vd) / dur * ncol)
-                if ci < 0 or ci >= ncol:
-                    continue
-                row = spec[ci]
-                run_col = None
-                run_top = run_bot = 0.0
-                for bi in range(nbin):
-                    e = min(1.0, float(row[bi]) * gain)
-                    if e < 0.06:
-                        color = None
-                    elif e < 0.35:
-                        color = "#1d4a8a"
-                    elif e < 0.70:
-                        color = "#2f7fd6"
-                    else:
-                        color = "#9ad2ff"
-                    y1 = wave_bot - (bi + 1) / float(nbin) * rng
-                    y2 = wave_bot - bi / float(nbin) * rng
-                    if color is None:
-                        if run_col:
-                            c.create_line(pad + col, run_top, pad + col, run_bot, fill=run_col)
-                            run_col = None
-                        continue
-                    if run_col == color:
-                        run_top = y1
-                    else:
-                        if run_col:
-                            c.create_line(pad + col, run_top, pad + col, run_bot, fill=run_col)
-                        run_col, run_top, run_bot = color, y1, y2
-                if run_col:
-                    c.create_line(pad + col, run_top, pad + col, run_bot, fill=run_col)
-            drawn_audio = True
-
-        # 波形
         peaks = self._wave_peaks
-        if peaks and dur > 0 and vd > 0:
-            n = len(peaks)
-            cols = max(S(40), int(span))
-            amp = max(float(S(4)), (wave_bot - wave_top) / 2.0 - S(1))
-            for col in range(cols):
-                ci = int((vs + (col + 0.5) / cols * vd) / dur * n)
-                i0 = max(0, ci - 1)
-                i1 = min(n, ci + 2)
-                try:
-                    pk = max(peaks[i0:i1])
-                except Exception:
-                    pk = 0
-                y = max(1.0, pk * amp)
-                c.create_line(pad + col, wave_mid - y, pad + col, wave_mid + y, fill=C_ACCENT, width=max(1, S(1)))
-            drawn_audio = True
-        elif not drawn_audio:
+        rng_px = int(round(wave_bot - wave_top))
+        if (spec or peaks) and dur > 0 and vd > 0 and rng_px >= 4:
+            spec_ph, wave_ph = self._tl_audio_layers(span, rng_px, vs, vd, dur)
+            if spec_ph is not None:
+                self._tl_spec_photo = spec_ph
+                c.create_image(pad, wave_top, anchor="nw", image=spec_ph, tags=("tl_audio",))
+                drawn_audio = True
+            if wave_ph is not None:
+                self._tl_wave_photo = wave_ph
+                c.create_image(pad, wave_top, anchor="nw", image=wave_ph, tags=("tl_audio",))
+                drawn_audio = True
+        if not drawn_audio:
             c.create_line(pad, wave_mid, w - pad, wave_mid, fill=C_BORDER, width=max(1, S(1)))
             if self.preview_video:
                 tip = "正在提取音频频谱…" if not self._audio_wav else "暂无频谱（音频可能为空）"
                 c.create_text(w / 2.0, wave_mid, text=tip, fill=C_MUTED, font=(UI_FONT, 7))
 
-        # 字幕轨道
-        c.create_rectangle(pad, band_y1, w - pad, band_y2, fill=C_SOFT, outline="")
-        if dur > 0 and vd > 0:
-            for idx, cue in enumerate(self.preview_cues):
-                a, b = _cue_times(cue[0], cue[1], fallback=0.0)
-                if b < vs or a > vs + vd:
+        # 字幕轨道：所有字幕条合成 1 张位图（Tk canvas 每个矩形 item 渲染约 0.1ms，400 条就 40ms+），
+        # 「当前播放句 / 选中句」用 2 个独立高亮矩形按需移动。
+        inset = max(1, S(2))
+        self._tl_band_geo = (pad, span, band_y1 + inset, band_y2 - inset, vs, vd, dur)
+        spans = self._cue_spans() if (dur > 0 and vd > 0) else []
+        cue_ph = None
+        try:
+            if spans and span > 4 and (band_y2 - band_y1 - 2 * inset) >= 2:
+                import numpy as np
+                from PIL import Image, ImageTk
+                W = max(4, int(span))
+                H = max(2, int(band_y2 - band_y1 - 2 * inset))
+                arr = np.zeros((H, W, 4), dtype=np.uint8)
+                minw = max(2, int(round(max(2.0, S(2)))))
+                arr[:, :, 0] = 0x4b; arr[:, :, 1] = 0x55; arr[:, :, 2] = 0x63
+                mask = np.zeros(W, dtype=bool)
+                for idx in range(min(len(spans), len(self.preview_cues))):
+                    a, b = spans[idx]
+                    if b < vs or a > vs + vd:
+                        continue
+                    x1 = int(round((max(vs, a) - vs) / vd * W))
+                    x2 = int(round((min(vs + vd, b) - vs) / vd * W))
+                    x1 = max(0, min(W - 1, x1))
+                    x2 = max(x1 + minw, min(W, x2 if x2 > x1 else x1 + minw))
+                    mask[x1:x2] = True
+                arr[:, :, 3] = np.where(mask, 255, 0).astype(np.uint8)[None, :]
+                cue_ph = ImageTk.PhotoImage(Image.fromarray(arr, "RGBA"))
+                self._tl_cue_photo = cue_ph
+                c.create_image(pad, band_y1 + inset, anchor="nw", image=cue_ph, tags=("tl_cues",))
+        except Exception:
+            cue_ph = None
+        if cue_ph is None and spans:
+            for idx in range(min(len(spans), len(self.preview_cues))):
+                rect = self._tl_cue_rect(idx, spans=spans)
+                if rect is None:
                     continue
-                a = max(vs, a)
-                b = min(vs + vd, b)
-                if b <= a:
-                    continue
-                x1 = pad + (a - vs) / vd * span
-                x2 = pad + (b - vs) / vd * span
-                if x2 - x1 < max(2.0, S(2)):
-                    x2 = x1 + max(2.0, S(2))
-                inset = max(1, S(2))
-                item = c.create_rectangle(x1, band_y1 + inset, x2, band_y2 - inset,
+                item = c.create_rectangle(rect[0], band_y1 + inset, rect[1], band_y2 - inset,
                                           fill="#4b5563", outline="")
                 self._tl_cue_items.append((idx, item))
+        self._tl_sel_item = c.create_rectangle(0, 0, 0, 0, fill="#94a3b8", outline="", state="hidden")
+        self._tl_active_item = c.create_rectangle(0, 0, 0, 0, fill=C_ACCENT, outline="", state="hidden")
         hide_x = -max(4, S(10))
         self._tl_playhead = c.create_line(hide_x, max(1, S(2)), hide_x, h - max(1, S(2)), fill=C_BAD,
                                           width=max(2, S(2)), tags=("playhead",))
         self._update_playhead()
+
+    def _tl_cue_rect(self, idx: int, spans=None):
+        """第 idx 条字幕在当前时间轴窗口内的矩形 x 范围 (x1, x2)；不可见返回 None。"""
+        geo = getattr(self, "_tl_band_geo", None)
+        if not geo:
+            return None
+        pad, span, _by1, _by2, vs, vd, dur = geo
+        if dur <= 0 or vd <= 0 or span <= 0:
+            return None
+        if spans is None:
+            spans = self._cue_spans()
+        if idx < 0 or idx >= len(spans) or idx >= len(self.preview_cues):
+            return None
+        a, b = spans[idx]
+        if b < vs or a > vs + vd:
+            return None
+        a = max(vs, a)
+        b = min(vs + vd, b)
+        if b <= a:
+            return None
+        x1 = pad + (a - vs) / vd * span
+        x2 = pad + (b - vs) / vd * span
+        if x2 - x1 < max(2.0, S(2)):
+            x2 = x1 + max(2.0, S(2))
+        return x1, x2
 
     def _update_playhead(self):
         if not hasattr(self, "tl_canvas"):
@@ -4850,25 +5015,45 @@ class KoeSubGUI(tk.Tk):
             t = max(0.0, min(dur, self._preview_time)) if dur > 0 else 0.0
             active_idx = None
             if dur > 0:
-                for idx in range(len(self.preview_cues)):
-                    try:
-                        a, b = self._cue_span(idx)
-                    except Exception:
-                        continue
+                spans = self._cue_spans()
+                for idx in range(min(len(spans), len(self.preview_cues))):
+                    a, b = spans[idx]
                     if a <= t <= b:
                         active_idx = idx
                         break
-            for idx, item in getattr(self, "_tl_cue_items", []):
-                try:
-                    if idx == active_idx:
-                        fill = C_ACCENT
-                    elif idx == self._preview_selected:
-                        fill = "#94a3b8"
-                    else:
-                        fill = "#4b5563"
-                    c.itemconfigure(item, fill=fill)
-                except Exception:
-                    pass
+            # 只有「当前句 / 选中句」变化时才去动高亮矩形；播放头坐标每 tick 平滑更新
+            marks = (active_idx, self._preview_selected)
+            if marks != getattr(self, "_tl_marks_drawn", None):
+                self._tl_marks_drawn = marks
+                geo = getattr(self, "_tl_band_geo", None)
+                by1 = geo[2] if geo else 0
+                by2 = geo[3] if geo else 0
+                for attr, idx in (("_tl_sel_item", self._preview_selected), ("_tl_active_item", active_idx)):
+                    item = getattr(self, attr, None)
+                    if item is None:
+                        continue
+                    rect = self._tl_cue_rect(idx) if idx is not None else None
+                    try:
+                        if rect is None:
+                            c.itemconfigure(item, state="hidden")
+                        else:
+                            c.coords(item, rect[0], by1, rect[1], by2)
+                            c.itemconfigure(item, state="normal")
+                            c.tag_raise(item)
+                    except Exception:
+                        pass
+                # 旧版逐条矩形路径（无 numpy/PIL 时）仍需逐条改色
+                for idx, item in getattr(self, "_tl_cue_items", []):
+                    try:
+                        if idx == active_idx:
+                            fill = C_ACCENT
+                        elif idx == self._preview_selected:
+                            fill = "#94a3b8"
+                        else:
+                            fill = "#4b5563"
+                        c.itemconfigure(item, fill=fill)
+                    except Exception:
+                        pass
             hide_x = -max(4, S(10))
             vs, vd = self._tl_vis_range()
             if self._tl_playhead is None or dur <= 0 or vd <= 0 or t < vs - 1e-6 or t > vs + vd + 1e-6:
@@ -4916,9 +5101,30 @@ class KoeSubGUI(tk.Tk):
             except Exception:
                 pass
         t = self._tl_time_from_x(event.x)
-        self._seek_to(t)
+        # 拖动时：时间标签 / 字幕叠加 / 播放头立即跟随，但画面解码 seek（单次 80~130ms）按 ~70ms 节流，
+        # 否则鼠标一动就连续 seek，界面像冻住一样。
+        self._seek_to(t, frame=False)
+        self._drag_target_t = t
+        if getattr(self, "_drag_seek_job", None) is None:
+            try:
+                self._drag_seek_job = self.after(70, self._flush_drag_seek)
+            except Exception:
+                self._drag_seek_job = None
 
-    def _seek_to(self, t: float, select_at: bool = False):
+    def _flush_drag_seek(self):
+        self._drag_seek_job = None
+        t = getattr(self, "_drag_target_t", None)
+        if t is None:
+            return
+        self._drag_target_t = None
+        if self._preview_playing:
+            return
+        try:
+            self._show_frame(t, force=True)
+        except Exception:
+            pass
+
+    def _seek_to(self, t: float, select_at: bool = False, frame: bool = True):
         dur = self._preview_duration if self._preview_duration > 0 else self._fallback_duration()
         if dur > 0:
             t = max(0.0, min(dur, float(t)))
@@ -4941,7 +5147,8 @@ class KoeSubGUI(tk.Tk):
                     self._audio.stop()
             except Exception:
                 pass
-        self._show_frame(t, force=True)
+        if frame:
+            self._show_frame(t, force=True)
         if select_at and not self._preview_playing:
             for idx in range(len(self.preview_cues)):
                 a, b = self._cue_span(idx)
