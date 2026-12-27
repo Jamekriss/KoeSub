@@ -74,8 +74,13 @@ def clean_segment(seg):
         seg = re.sub(r"[\]】)）●■◆★☆\s]+$", "", seg)
     # 去掉末尾 (原作/杂志/系列) 括号说明
     seg = re.sub(r"\s*[\(（][^()（）]{0,60}(?:COMIC|コミック|原作|シリーズ|系列|Vol|vol|第\d+巻|号|増刊|增刊|アンソロジー| anthology)[^()（）]{0,60}[\)）]\s*$", "", seg)
-    # 去掉明确 credit 括号内容
-    seg = re.sub(r"[\(（][^()（）]*(?:中国翻訳|中国翻译|漢化|汉化|Chinese|Digital|DL版|Decensored|Censored|Incomplete|頁欠落|ページ欠落)[^()（）]*[\)）]", "", seg, flags=re.I)
+    # 去掉明确 credit 括号内容（含多语言译本标记/译者/图源）
+    seg = re.sub(r"[\(（][^()（）]*(?:中国翻訳|中国翻译|漢化|汉化|Chinese|English|Russian|French|Italian|Spanish|Korean|Portuguese|German|Japanese|Thai|Vietnamese|Indonesian|Polish|Dutch|Turkish|Arabic|Digital|DL版|Decensored|Censored|Incomplete|頁欠落|ページ欠落|Colorized|Translations|shaddy|Gagak)[^()（）]*[\)）]", "", seg, flags=re.I)
+    # 去掉方括号/花括号里的译本标记、译者名、图源站（保留 [前篇] 这类非拉丁标题）
+    seg = re.sub(r"[\[【][^\[\]【】]*(?:中国翻訳|中国翻译|漢化|汉化|Chinese|English|Russian|French|Italian|Spanish|Korean|Portuguese|German|Japanese|Thai|Vietnamese|Indonesian|Polish|Dutch|Turkish|Arabic|Digital|DL版|Decensored|Censored|Incomplete|頁欠落|ページ欠落|Colorized|Translations|shaddy|Gagak|Team|moe)[^\[\]【】]*[\]】]", " ", seg, flags=re.I)
+    seg = re.sub(r"[\[【][A-Za-z0-9_\-+. ]{2,30}[\]】]", " ", seg)  # [shaddy746] [ SevenTranslations]
+    seg = re.sub(r"\{[^{}]*\}", " ", seg)  # {douyin-moe.us}
+    seg = re.sub(r"\s*=\s*[A-Za-z][A-Za-z0-9_. ]{1,30}$", "", seg)  # =Team Vanilla
     seg = norm(seg)
     seg = trim_unmatched_parens(seg)
     # 去掉标题末尾用单个空格粘上的 tag（如 "... 萝莉"）
@@ -86,10 +91,29 @@ def clean_segment(seg):
     # 去掉残留的尾部杂志/卷号括号
     for _ in range(2):
         seg = re.sub(r"\s*[\(（][^()（）]*(?:コミック|COMIC|Vol\.?|号|月号|原作|シリーズ|アンソロジー)[^()（）]*[\)）]\s*$", "", seg, flags=re.I).strip()
+    # 去掉尾部标签/作者括号（[カラー化] [中文] [もすまん] 等），保留 [前篇]/[后篇] 这类正篇标记
+    KEEP_BR = {"前篇", "后篇", "後篇", "前編", "後編", "上篇", "下篇", "上巻", "下巻", "前", "后", "上", "下"}
+    for _ in range(3):
+        m = re.search(r"\s*[\[【]([^\[\]【】]{1,24})[\]】]\s*$", seg)
+        if not m or m.group(1).strip() in KEEP_BR:
+            break
+        seg = seg[:m.start()].strip()
     return seg
 
+def clean_segments(seg):
+    """按 | / ｜ 拆成多个双语标题，再逐个清洗；避免把 `日文|中文` 合成一条别名。"""
+    raw = unicodedata.normalize("NFKC", seg or "").replace("｜", "|")
+    parts = [p for p in re.split(r"\s*\|\s*", raw) if p.strip()]
+    if len(parts) <= 1:
+        t = clean_segment(seg)
+        return [t] if t else []
+    out = []
+    for p in parts:
+        out.extend(clean_segments(p))
+    return out
+
 def trim_unmatched_parens(s):
-    s = s.strip()
+    s = s.strip().replace("{", "").replace("}", "")
     # 残缺的 [作者] 右括号残片：Taniguchi-san] 标题 → 标题
     if "[" not in s and "]" in s:
         s = s[s.index("]") + 1:].strip()
@@ -178,13 +202,13 @@ def parse_anime_line(raw, lineno):
         title_area = parts[0].strip()
     brackets = []
     for m in BRACKET_RE.finditer(title_area):
-        t = clean_segment(next(g for g in m.groups() if g is not None))
-        if valid_title(t): brackets.append(t)
+        for t in clean_segments(next(g for g in m.groups() if g is not None)):
+            if valid_title(t): brackets.append(t)
     first = BRACKET_RE.search(title_area)
-    lead = title_area[:first.start()] if first else title_area
-    lead = clean_segment(lead)
+    lead_raw = title_area[:first.start()] if first else title_area
     cands = []
-    if valid_title(lead): cands.append(lead)
+    for t in clean_segments(lead_raw):
+        if valid_title(t): cands.append(t)
     cands.extend(brackets)
     # 去重
     seen=set(); titles=[]
@@ -200,7 +224,8 @@ def parse_anime_line(raw, lineno):
             "year": int(ym.group(1)) if ym else None,
             "episodes": int(em.group(1)) if em else None,
             "type": "剧场版/OVA" if re.search(r"剧场版|劇場版|Movie|\bOVA\b|\bOAD\b|特别篇|特別編|总集篇|總集篇|\bSP\b|短片|番外", title_area, re.I) else "TV",
-            "line": lineno, "raw": line}
+            "line": lineno, "raw": line,
+            "nsfw": bool(re.search(r"里番|3D里番|本子|R18|18禁|成人动画|エロアニメ|拔作|猛片", line))}
 
 def parse_anime_plain(raw, lineno):
     """没有年份/集数、但符合 `中文名[别名][日文名][英文名]` 的番剧行。"""
@@ -223,18 +248,19 @@ def parse_anime_plain(raw, lineno):
     first = BRACKET_RE.search(head)
     if not first: return None
     lead_raw = head[:first.start()]
-    lead = clean_segment(lead_raw)
+    leads = [t for t in clean_segments(lead_raw) if valid_title(t)]
+    if not leads: return None
+    lead = leads[0]
     # 主标题区必须有汉字、不能是长说明句
-    if not lead or len(lead) > 160 or not HAN.search(lead): return None
+    if len(lead) > 160 or not HAN.search(lead): return None
     if re.search(r"[。；;！!？?]", lead): return None
-    if not valid_title(lead): return None
     brackets = []
     for m in BRACKET_RE.finditer(head):
-        t = clean_segment(next(g for g in m.groups() if g is not None))
-        if valid_title(t): brackets.append(t)
+        for t in clean_segments(next(g for g in m.groups() if g is not None)):
+            if valid_title(t): brackets.append(t)
     if not brackets: return None
     if not any(KANA.search(t) or lang_of(t) == "latin" for t in brackets): return None
-    titles = [lead]
+    titles = list(leads)
     for t in brackets:
         if t.lower() not in {x.lower() for x in titles}: titles.append(t)
     if len(titles) < 2: return None
@@ -243,7 +269,8 @@ def parse_anime_plain(raw, lineno):
             "year": int(ym.group(1)) if ym else None,
             "episodes": None,
             "type": "剧场版/OVA" if re.search(r"剧场版|劇場版|Movie|\bOVA\b|\bOAD\b|特别篇|特別編|总集篇|總集篇|\bSP\b|短片|番外", head, re.I) else "TV",
-            "line": lineno, "raw": raw.strip()}
+            "line": lineno, "raw": raw.strip(),
+            "nsfw": bool(re.search(r"里番|3D里番|本子|R18|18禁|成人动画|エロアニメ|拔作|猛片", line))}
 
 PLATFORM_RE = re.compile(r"亚马逊|亞馬遜|AMZN|dアニメ|d动画|Netflix|プライム|U-NEXT|Hulu|Abema|Disney|BANDAI|Crunchyroll|bilibili|B站|巴哈|木棉花|Aniplex|Muse|Youtube", re.I)
 
@@ -278,11 +305,11 @@ def parse_slash_line(raw, lineno):
             continue  # 独立的 [作者/社团] 项
         subs = re.split(r"\s*\|\s*", seg) if "|" in seg else [seg]
         for sub in subs:
-            t = clean_segment(sub)
-            if not valid_title(t): continue
-            k=t.lower()
-            if k in seen: continue
-            seen.add(k); titles.append(t)
+            for t in clean_segments(sub):
+                if not valid_title(t): continue
+                k=t.lower()
+                if k in seen: continue
+                seen.add(k); titles.append(t)
     if not titles: return None
     # 至少要有真正的日文假名标题，过滤科普/参数说明行
     has_ja = any(KANA.search(t) for t in titles)
@@ -318,9 +345,9 @@ def parse_tail_line(raw, lineno):
         return None
     titles = []
     def add(t):
-        t = clean_segment(t)
-        if valid_title(t) and t.lower() not in {x.lower() for x in titles}:
-            titles.append(t)
+        for x in clean_segments(t):
+            if valid_title(x) and x.lower() not in {y.lower() for y in titles}:
+                titles.append(x)
 
     # 圆括号里的中文译名/说明（排除 credit / 杂志 / 卷号）；只在作者/方括号之外的标题文本里找
     author_end = 0
@@ -383,6 +410,9 @@ def norm_norm(s):
     return s
 
 def build_outputs(anime, doujin, out_dir: Path, log=print):
+    """统一去重表：一个作品一行；同一作品的中/日/英/罗马译名分列存放，不再一行一个别名。
+    跨 anime / doujin 若共享同一个长别名（如日文原名），合并成同一行，避免同一作品重复出现。
+    """
     out_dir.mkdir(parents=True, exist_ok=True)
     try:
         import opencc
@@ -390,41 +420,138 @@ def build_outputs(anime, doujin, out_dir: Path, log=print):
     except Exception:
         t2s = None
     def norm2(s):
-        n = norm_norm(s)
+        n = norm(s)
         return t2s.convert(n) if t2s else n
-    # ---------- anime 合并 ----------
-    merged = {}
+
+    # ---- 1) 先做基础合并：番剧按 (canonical,year,episodes,type)，本子按 canonical ----
+    base = {}
     for e in anime:
-        key = (norm2(e["canonical"]), e["year"], e["episodes"], e["type"])
-        if key not in merged:
-            merged[key] = {"canonical": e["canonical"], "titles": [e["canonical"]], "year": e["year"],
-                           "episodes": e["episodes"], "type": e["type"], "lines": [e["line"]]}
-        m = merged[key]
-        for t in e["aliases"]:
-            if t not in m["titles"]: m["titles"].append(t)
-        if e["line"] not in m["lines"]: m["lines"].append(e["line"])
-    entries = sorted(merged.values(), key=lambda x: (x["year"] or 0, x["lines"][0]))
-    an_own = {}
-    for e in entries:
-        for t in e["titles"]:
-            an_own.setdefault(norm2(t), set()).add(norm2(e["canonical"]))
-    for e in entries:
-        ck = norm2(e["canonical"])
-        e["titles"] = [e["canonical"]] + [t for t in e["titles"][1:]
-            if t != e["canonical"] and (len(an_own.get(norm2(t), ())) == 1 or norm2(t) == ck)]
-    series_rows = ["series_id\tcanonical\talias\tlang\tyear\tepisodes\ttype\tsource_lines"]
+        key = ("a", norm2(e["canonical"]), e["year"], e["episodes"], e["type"])
+        if key not in base:
+            base[key] = {"is_anime": True, "canonical": e["canonical"], "titles": [],
+                         "year": e["year"], "episodes": e["episodes"], "type": e["type"],
+                         "lines": [], "nsfw": bool(e.get("nsfw"))}
+        it = base[key]
+        it["nsfw"] = it["nsfw"] or bool(e.get("nsfw"))
+        for t in [e["canonical"]] + list(e["aliases"]):
+            if t and t not in it["titles"]: it["titles"].append(t)
+        if e["line"] not in it["lines"]: it["lines"].append(e["line"])
+    for e in doujin:
+        key = ("d", norm2(e["canonical"]))
+        if key not in base:
+            base[key] = {"is_anime": False, "canonical": e["canonical"], "titles": [],
+                         "year": None, "episodes": None, "type": "", "lines": [], "nsfw": True}
+        it = base[key]
+        for t in [e["canonical"]] + list(e["aliases"]):
+            if t and t not in it["titles"]: it["titles"].append(t)
+        if e["line"] not in it["lines"]: it["lines"].append(e["line"])
+    items = list(base.values())
+    for idx, it in enumerate(items):
+        it["_idx"] = idx
+        it["_norm_titles"] = []
+        seen_n = set()
+        for t in it["titles"]:
+            n = norm2(t)
+            if n and n not in seen_n:
+                seen_n.add(n); it["_norm_titles"].append(n)
+
+    # ---- 2) 跨番剧/本子合并：共享同一个 >=4 字符的唯一别名（唯一性不够的泛用词不合并） ----
+    parent = list(range(len(items)))
+    def find(x):
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]; x = parent[x]
+        return x
+    def union(x, y):
+        rx, ry = find(x), find(y)
+        if rx != ry: parent[ry] = rx
+    owners = {}
+    for it in items:
+        for n in it["_norm_titles"]:
+            if len(n) >= 4:
+                owners.setdefault(n, []).append(it["_idx"])
+    # 同一个 canonical 必定属于同一作品（即使年份/类型字段不一致）
+    can_owner = {}
+    for it in items:
+        can_owner.setdefault(norm2(it["canonical"]), []).append(it["_idx"])
+    for ids in can_owner.values():
+        for j in ids[1:]:
+            union(ids[0], j)
+    for n, ids in owners.items():
+        uniq = sorted(set(ids))
+        if len(uniq) == 2:
+            union(uniq[0], uniq[1])
+        elif len(uniq) > 2:
+            # 3 个以内且属于同一 canonical 时合并；泛用别名跳过
+            cans = {norm2(items[i]["canonical"]) for i in uniq}
+            if len(uniq) <= 3 and len(cans) == 1:
+                for j in uniq[1:]: union(uniq[0], j)
+
+    clusters = {}
+    for it in items:
+        clusters.setdefault(find(it["_idx"]), []).append(it)
+
+    unified = []
+    for members in clusters.values():
+        # 表番优先，其次里番动画，最后本子
+        members.sort(key=lambda x: (not x["is_anime"], bool(x["nsfw"]), x["year"] is None, x["year"] or 0, x["lines"][0]))
+        rank = 0 if any(m["is_anime"] and not m["nsfw"] for m in members) else (1 if any(m["is_anime"] for m in members) else 2)
+        canon_item = members[0]
+        canonical = canon_item["canonical"]
+        # 年份/集数/类型取最靠前的动画条目
+        year = next((m["year"] for m in members if m["year"] is not None), None)
+        episodes = next((m["episodes"] for m in members if m["episodes"] is not None), None)
+        typ = next((m["type"] for m in members if m.get("type")), "")
+        lines = sorted({ln for m in members for ln in m["lines"]})
+        # 标题收集顺序：表番在前 -> 里番 -> 本子；按 norm 去重
+        titles = []
+        seen = set()
+        for m in members:
+            for t in [m["canonical"]] + m["titles"]:
+                n = norm2(t)
+                if not n or n in seen: continue
+                # 长短判断：别名太短且只在 canonical 冲突时也保留（同一作品内的译名）
+                seen.add(n); titles.append(t)
+        # 收录 canonical 到最前
+        cn = norm2(canonical)
+        titles = [canonical] + [t for t in titles if norm2(t) != cn]
+        zh, ja, en = [], [], []
+        seen_col = set()
+        for t in titles:
+            n = norm2(t)
+            if n in seen_col: continue
+            seen_col.add(n)
+            if KANA.search(t):
+                ja.append(t)
+            elif HAN.search(t):
+                zh.append(t)
+            elif lang_of(t) == "latin":
+                en.append(t)
+            else:
+                zh.append(t)
+        kind = "anime" if any(m["is_anime"] for m in members) else "doujin"
+        unified.append({"canonical": canonical, "titles": titles, "zh": zh, "ja": ja, "en": en,
+                        "year": year, "episodes": episodes, "type": typ, "lines": lines,
+                        "kind": kind, "rank": rank, "nsfw": rank >= 1})
+    unified.sort(key=lambda x: (x["rank"], x["year"] is None, x["year"] or 0, x["lines"][0]))
+
+    header = ["group_id", "kind", "canonical", "中文名", "日文名", "英文名/罗马名", "year", "episodes", "type", "source_lines"]
+    table_rows = ["\t".join(header)]
     series_json = []
     alias_idx = {}
-    flat = ["group_id\tkind\tcanonical\talias\tlang\tyear\tepisodes\tsource_line"]
-    for i, e in enumerate(entries, 1):
+    total_alias = 0
+    def esc_cell(s):
+        return str(s).replace("\t", " ").replace("\n", " ").strip()
+    for i, e in enumerate(unified, 1):
         sid = f"a{i:06d}"
         titles = [{"text": t, "norm": norm2(t), "lang": lang_of(t)} for t in e["titles"]]
-        for t in titles:
-            series_rows.append(f"{sid}\t{e['canonical']}\t{t['text']}\t{t['lang']}\t{e['year'] or ''}\t{e['episodes'] or ''}\t{e['type']}\t{','.join(map(str,e['lines']))}")
-            flat.append(f"{sid}\tanime\t{e['canonical']}\t{t['text']}\t{t['lang']}\t{e['year'] or ''}\t{e['episodes'] or ''}\t{e['lines'][0]}")
+        total_alias += len(titles)
+        row = [sid, e["kind"], esc_cell(e["canonical"]),
+               esc_cell(" ｜ ".join(e["zh"])), esc_cell(" ｜ ".join(e["ja"])), esc_cell(" ｜ ".join(e["en"])),
+               str(e["year"] or ""), str(e["episodes"] or ""), str(e["type"] or ""), ",".join(map(str, e["lines"]))]
+        table_rows.append("\t".join(row))
         series_json.append({"line": e["lines"][0], "canonical": e["canonical"], "titles": titles,
                             "year": e["year"], "episodes": e["episodes"], "type": e["type"],
-                            "lines": e["lines"], "id": sid})
+                            "lines": e["lines"], "id": sid, "nsfw": bool(e["nsfw"]), "kind": e["kind"], "extra": False})
         for t in titles:
             n = t["norm"]
             if len(n) < 2 or n.isdigit(): continue
@@ -432,67 +559,37 @@ def build_outputs(anime, doujin, out_dir: Path, log=print):
             if re.search(r"[\u3040-\u30ff]", n) and not re.search(r"[\u3400-\u9fff]", n) and len(n) < 3: continue
             alias_idx.setdefault(n, [])
             if sid not in alias_idx[n]: alias_idx[n].append(sid)
-    (out_dir / "anime_titles.tsv").write_text("\n".join(series_rows) + "\n", encoding="utf-8")
+    table_text = "\n".join(table_rows) + "\n"
+    # 三个表统一成同一份“去重多列总表”，GUI 的番剧标题库/补充标题对/总参考表看到的都是同一套去重结果
+    for fn in ("titles_master_reference.tsv", "anime_titles.tsv", "extra_title_pairs.tsv"):
+        (out_dir / fn).write_text(table_text, encoding="utf-8")
     (out_dir / "anime_series.json").write_text(json.dumps(series_json, ensure_ascii=False, indent=1), encoding="utf-8")
     (out_dir / "alias_index.json").write_text(json.dumps(alias_idx, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
-    # ---------- doujin 合并 ----------
-    dgroups = {}
-    for e in doujin:
-        key = norm2(e["canonical"])
-        if not key: continue
-        if key not in dgroups:
-            dgroups[key] = {"canonical": e["canonical"], "titles": [e["canonical"]], "lines": [e["line"]]}
-        g = dgroups[key]
-        for t in e["aliases"]:
-            if t not in g["titles"]: g["titles"].append(t)
-        if e["line"] not in g["lines"]: g["lines"].append(e["line"])
-    extra_rows = ["group_id\tcanonical\talias\tlang\tsource_line"]
-    extra_json = []
-    extra_idx = {}
-    ex_own = {}
-    for g in dgroups.values():
-        for t in g["titles"]:
-            ex_own.setdefault(norm2(t), set()).add(norm2(g["canonical"]))
-    for g in dgroups.values():
-        ck = norm2(g["canonical"])
-        g["titles"] = [g["canonical"]] + [t for t in g["titles"][1:]
-            if t != g["canonical"] and (len(ex_own.get(norm2(t), ())) == 1 or norm2(t) == ck)]
-    for i, g in enumerate(dgroups.values(), 1):
-        gid = f"x{i:05d}"
-        titles = [{"text": t, "norm": norm2(t), "lang": lang_of(t)} for t in g["titles"]]
-        for t in titles:
-            extra_rows.append(f"{gid}\t{g['canonical']}\t{t['text']}\t{t['lang']}\t{g['lines'][0]}")
-            flat.append(f"{gid}\tdoujin\t{g['canonical']}\t{t['text']}\t{t['lang']}\t\t\t{g['lines'][0]}")
-        extra_json.append({"id": gid, "canonical": g["canonical"], "titles": titles, "lines": g["lines"], "extra": True})
-        for t in titles:
-            n = t["norm"]
-            if len(n) < 2 or n.isdigit(): continue
-            if re.search(r"[A-Za-z]", n) and not re.search(r"[\u3400-\u9fff\u3040-\u30ff]", n) and len(n) < 4: continue
-            if re.search(r"[\u3040-\u30ff]", n) and not re.search(r"[\u3400-\u9fff]", n) and len(n) < 3: continue
-            extra_idx.setdefault(n, [])
-            if gid not in extra_idx[n]: extra_idx[n].append(gid)
-    (out_dir / "extra_title_pairs.tsv").write_text("\n".join(extra_rows) + "\n", encoding="utf-8")
-    (out_dir / "extra_title_entries.json").write_text(json.dumps(extra_json, ensure_ascii=False, indent=1), encoding="utf-8")
-    (out_dir / "extra_alias_index.json").write_text(json.dumps(extra_idx, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
-    (out_dir / "titles_master_reference.tsv").write_text("\n".join(flat) + "\n", encoding="utf-8")
-    log(f"anime entries={len(series_json)} aliases={len(series_rows)-1} | doujin groups={len(extra_json)} aliases={len(extra_rows)-1}")
-    return series_json, extra_json
-
+    # 运行时不再需要两份重复的 extra 索引；统一由 anime_series/alias_index 提供
+    (out_dir / "extra_title_entries.json").write_text("[]\n", encoding="utf-8")
+    (out_dir / "extra_alias_index.json").write_text("{}\n", encoding="utf-8")
+    normal = sum(1 for x in unified if x["rank"] == 0)
+    nsfw_anime = sum(1 for x in unified if x["rank"] == 1)
+    doujin_only = sum(1 for x in unified if x["rank"] == 2)
+    log(f"unified works={len(unified)} (表番={normal} 里番动画={nsfw_anime} 仅本子={doujin_only}) titles={total_alias} rows={len(table_rows)-1}")
+    return series_json, []
 def main():
     lines = SRC.read_text(encoding="utf-8-sig", errors="replace").splitlines()
     anime=[]; doujin=[]
     for i, raw in enumerate(lines, 1):
+        if i <= 170: continue  # 文件开头是术语/科普定义说明，不是作品条目
         s=raw.strip()
         if not s: continue
         if YEAR_RE.search(s) or YEAR_ALT_RE.search(s) or EP_RE.search(s):
             e=parse_anime_line(s,i)
             if e: anime.append(e)
             continue
-        # 无年份/集数、但符合 中文名[日文名][英文名] 的番剧行
-        e = parse_anime_plain(s, i)
-        if e:
-            anime.append(e)
-            continue
+        # 无年份/集数、但符合 中文名[日文名][英文名] 的番剧行（1300 行之前是字幕组/网站/术语说明区，不解析）
+        if i >= 1300:
+            e = parse_anime_plain(s, i)
+            if e:
+                anime.append(e)
+                continue
         if "/" in s or "／" in s:
             if i >= 12340:
                 e = parse_slash_line(s, i)

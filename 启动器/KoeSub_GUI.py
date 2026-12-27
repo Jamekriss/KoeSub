@@ -8779,7 +8779,9 @@ class KoeSubGUI(tk.Tk):
         if len([t for t in toks if t]) < 2:
             return False
         cn_hdr = {"原文", "译文", "原句", "译句", "错", "对", "错误", "正确", "错误文本", "正确文本",
-                  "备注", "备注/语境", "日文", "中文", "说明", "来源", "错听文本", "正确日文"}
+                  "备注", "备注/语境", "日文", "中文", "说明", "来源", "错听文本", "正确日文",
+                  "中文名", "日文名", "英文名/罗马名", "英文名", "罗马名", "中文译名", "别名",
+                  "适用范围", "文本", "替换", "分类", "类型", "匹配方式", "启用"}
         ascii_hdr = {"ja", "zh", "bad", "good", "note", "mode", "ratio", "src", "dst", "from", "to",
                      "a", "b", "jp", "type", "lang", "source", "text", "scope_type", "scope_value", "hits",
                      "series_key", "ja_key", "series_id", "canonical", "alias", "group_id", "source_line",
@@ -8849,7 +8851,7 @@ class KoeSubGUI(tk.Tk):
             self._vocab_item("日语纠错库（识别 / OCR）", "table", "asr_fix_all", "全局识别纠错", vr / "asr_fix_all.tsv", "语音识别结果全局替换：错误文<TAB>正确文（每行一条，# 开头为注释）。"),
             self._vocab_item("日语纠错库（识别 / OCR）", "table", "asr_fixes", "ASR 纠错（带作用域）", L / "asr_fixes.tsv", "带 scope_type / scope_value 的识别纠错，只在对应作用域内生效。"),
             self._vocab_item("日语纠错库（识别 / OCR）", "table", "ocr_fix_global", "OCR 全局形近字纠错", vr / "ocr_fix_global.tsv", "OCR 硬字幕识别的形近字 / 乱码修正：错误文本<TAB>正确文本（# 开头为注释）。"),
-            self._vocab_item("日语纠错库（识别 / OCR）", "table", "ocr_fix_xlsx", "纠错表.xlsx", vr / "纠错表.xlsx", "表格形式的纠错表（xlsx）：点击「打开当前文件」用系统表格软件编辑。"),
+            self._vocab_item("日语纠错库（识别 / OCR）", "table", "ocr_fix_xlsx", "纠错表.xlsx", vr / "纠错表.xlsx", "表格形式的纠错表（xlsx）：界面只读预览，点击「打开当前文件」用系统表格软件编辑后重新加载。"),
             self._vocab_item("日语纠错库（识别 / OCR）", "table", "japan_dict", "日语词典 japan_dict.txt", vr / "japan_dict.txt", "日语词典（每行一条），供分词/纠错参考。"),
             # ---- NSFW 里番词库
             self._vocab_item("NSFW 里番词库（需开启里番模式）", "table", "nsfw_glossary", "里番固定译法词库", R / "personal_hentai_glossary.tsv", "里番固定译法 / 术语库（日文 → 推荐中文 → 语境备注）。🔒 仅当「生成字幕」页开启里番模式后才会加载。", nsfw=True),
@@ -9073,10 +9075,8 @@ class KoeSubGUI(tk.Tk):
         if suffix in (".tsv", ".csv"):
             self._vocab_load_table(item, path)
         elif suffix == ".xlsx":
-            self._vocab_set_dirty(False)
-            size_kb = path.stat().st_size / 1024.0
-            self._vocab_show_text("【表格文件（只读预览）】\n\n%s\n\n大小：%.1f KB\n请点击「打开当前文件」，用 Excel / WPS 等表格软件编辑后保存，再点「重新加载」。\n" % (rel, size_kb), editable=False, note="二进制表格文件，仅支持外部编辑。")
-            self.vocab_status_var.set("xlsx 表格文件：请用「打开当前文件」在表格软件中编辑")
+            self._vocab_load_table(item, path)
+            self.vocab_status_var.set("xlsx 表格（只读预览）：可用「打开当前文件」在 Excel / WPS 中编辑后重新加载")
         elif suffix == ".py":
             self._vocab_set_dirty(False)
             try:
@@ -9116,10 +9116,77 @@ class KoeSubGUI(tk.Tk):
             pass
         t.configure(state="normal" if editable else "disabled")
 
+    def _vocab_read_xlsx_file(self, path: Path, max_rows: int | None = None) -> dict:
+        """用标准库 zipfile + XML 读取 xlsx 第一个工作表，返回与 _vocab_read_tsv_file 相同结构。"""
+        import zipfile, xml.etree.ElementTree as ET
+        ns = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
+        shared = []
+        raw_rows = []
+        with zipfile.ZipFile(path, "r") as z:
+            names = set(z.namelist())
+            if "xl/sharedStrings.xml" in names:
+                sroot = ET.fromstring(z.read("xl/sharedStrings.xml"))
+                for si in sroot.findall(ns + "si"):
+                    shared.append("".join(t.text or "" for t in si.iter(ns + "t")))
+            sheets = [n for n in names if re.fullmatch(r"xl/worksheets/sheet\d+\.xml", n)]
+            sheets.sort(key=lambda n: int(re.search(r"sheet(\d+)", n).group(1)))
+            if sheets:
+                root = ET.fromstring(z.read(sheets[0]))
+                for row in root.iter(ns + "row"):
+                    vals = {}
+                    for c in row.findall(ns + "c"):
+                        ref = c.get("r", "")
+                        m = re.match(r"([A-Z]+)", ref)
+                        if not m:
+                            continue
+                        col = 0
+                        for ch in m.group(1):
+                            col = col * 26 + (ord(ch) - 64)
+                        col -= 1
+                        ctype = c.get("t", "")
+                        if ctype == "inlineStr":
+                            val = "".join(x.text or "" for x in c.iter(ns + "t"))
+                        else:
+                            v = c.find(ns + "v")
+                            if v is None:
+                                val = ""
+                            elif ctype == "s":
+                                try:
+                                    val = shared[int(v.text)]
+                                except Exception:
+                                    val = ""
+                            elif ctype == "b":
+                                val = "TRUE" if (v.text or "") == "1" else "FALSE"
+                            else:
+                                val = v.text or ""
+                        vals[col] = (val or "").replace("\r", " ").replace("\n", " ")
+                    if not vals:
+                        continue
+                    width = max(vals) + 1
+                    cells = [vals.get(i, "") for i in range(width)]
+                    if any(str(x).strip() for x in cells):
+                        raw_rows.append(cells)
+                    if max_rows is not None and len(raw_rows) >= max_rows:
+                        break
+        maxw = 1
+        for r in raw_rows:
+            maxw = max(maxw, len(r))
+        raw_rows = [list(r) + [""] * (maxw - len(r)) for r in raw_rows]
+        header = []
+        rows = raw_rows
+        if raw_rows and self._vocab_header_like(raw_rows[0]):
+            header = raw_rows[0]
+            rows = raw_rows[1:]
+        return {"comments": [], "bom": False, "header": header, "rows": rows}
+
     def _vocab_load_table(self, item: dict, path: Path):
         size = path.stat().st_size
         big = size > 2_000_000
-        info = self._vocab_read_tsv_file(path, max_rows=800 if big else None)
+        is_xlsx = path.suffix.lower() == ".xlsx"
+        if is_xlsx:
+            info = self._vocab_read_xlsx_file(path, max_rows=800 if big else None)
+        else:
+            info = self._vocab_read_tsv_file(path, max_rows=800 if big else None)
         self._vocab_comments = info["comments"]
         self._vocab_bom = info["bom"]
         header = info["header"]
@@ -9139,11 +9206,16 @@ class KoeSubGUI(tk.Tk):
             self._vocab_header_n = 0
             self._vocab_headers = ["列%d" % (i + 1) for i in range(maxw)]
         self._vocab_all = [list(r) + [""] * (maxw - len(r)) for r in rows]
-        self._vocab_editable = not big
-        self._vocab_is_big = bool(big)
-        self._vocab_full_path = path if big else None
+        self._vocab_editable = (not big) and (not is_xlsx)
+        self._vocab_is_big = bool(big) and (not is_xlsx)
+        self._vocab_full_path = path if (big and not is_xlsx) else None
         self._vocab_full_total = len(self._vocab_all)
-        if big:
+        if is_xlsx:
+            note = "xlsx 表格（只读预览）：可用「打开当前文件」在 Excel / WPS 中编辑后保存，再点「重新加载」。"
+            if big:
+                note = "文件较大（%.1f MB），只读预览前 %d 行；" % (size / 1048576.0, len(self._vocab_all)) + note
+            self._vocab_readonly_note = note
+        elif big:
             # 大文件：界面只载入前 800 行做预览，搜索时流式扫描全文件（不再只搜前 800 行）
             self._vocab_full_total = self._vocab_count_rows(path, self._vocab_has_header)
             self._vocab_readonly_note = ("文件较大（%.1f MB，共 %d 行），预览前 %d 行、只读；搜索会检索全文件。修改请用「打开当前文件」在外部编辑器编辑。" % (size / 1048576.0, self._vocab_full_total, len(self._vocab_all)))

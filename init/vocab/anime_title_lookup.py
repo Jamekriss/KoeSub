@@ -122,7 +122,7 @@ class TitleIndex:
             e["_match_len"] = best_len
             e["_matched_alias"] = matched[0] if matched else ""
             cands.append(e)
-        cands.sort(key=lambda x: (bool(x.get("extra")), x.get("year") is None, -(x.get("episodes") or 0), x.get("year") or 0))
+        cands.sort(key=lambda x: (bool(x.get("extra")), bool(x.get("nsfw")), x.get("year") is None, -(x.get("episodes") or 0), x.get("year") or 0))
         if cands or len(n) < 4:
             return cands[:limit]
         # 用户只输入了长别名/长标题的前半段（如 Nidome no Yuusha）：
@@ -152,7 +152,7 @@ class TitleIndex:
                 continue
             seen.add(e["id"])
             out.append(e)
-        out.sort(key=lambda x: (bool(x.get("extra")), x.get("year") is None, -(x.get("episodes") or 0), x.get("year") or 0))
+        out.sort(key=lambda x: (bool(x.get("extra")), bool(x.get("nsfw")), x.get("year") is None, -(x.get("episodes") or 0), x.get("year") or 0))
         return out[:limit]
 
     def best(self, filename):
