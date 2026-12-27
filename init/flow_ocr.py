@@ -443,20 +443,78 @@ def normalize_ocr_quotes(t: str) -> str:
     return t
 
 
-def _char_w(c: str) -> float:
-    if ord(c) < 128:
-        return 0.55
-    if c in "“”\"'「」『』":
-        return 0.6
-    return 1.0
+_WIDE_RE = re.compile(r"[\u3400-\u9fff]")
+
+
+def _ocr_glyph_boxes(roi):
+    """在一行字幕裁剪里找「白字 + 黑描边」的字符外框（按列投影）。
+
+    - 亮白 & 紧邻深色描边 才算是字：明亮背景（白衣服/灯光）没有黑描边，不会混进来；
+    - 列投影按「有 ≥1 个像素」算，细横笔画（「一」）不会整字被吞掉而制造假空隙。
+    返回 (glyphs, h) 或 None。"""
+    import numpy as np
+    mn = roi.min(axis=2)
+    gray = roi.mean(axis=2)
+    p99 = float(np.percentile(mn, 99.5))
+    if p99 < 170:
+        return None
+    h = mn.shape[0]
+    th = max(165.0, min(238.0, p99 - 35.0))
+    k = max(3, int(round(h * 0.10)) | 1)
+    rim = cv2.dilate((gray < 95).astype(np.uint8), np.ones((k, k), np.uint8)) > 0
+    mask = (mn > th) & rim
+    if int(mask.sum()) < 20:
+        return None
+    xs = np.where(mask.any(axis=0))[0]
+    if xs.size < 2:
+        return None
+    runs = []
+    a = b = int(xs[0])
+    for x in xs[1:]:
+        x = int(x)
+        if x > b + 1:
+            runs.append((a, b))
+            a = x
+        b = x
+    runs.append((a, b))
+    merge_gap = max(2, int(round(0.04 * h)))
+    glyphs = []
+    for a, b in runs:
+        if glyphs and a - glyphs[-1][1] - 1 <= merge_gap:
+            glyphs[-1] = (glyphs[-1][0], b)
+        else:
+            glyphs.append((a, b))
+    return glyphs, h
+
+
+def _merge_split_glyphs(glyphs, pitch):
+    """左右偏旁被缝隙拆成两块的（如「知」），合并回去。"""
+    out = []
+    i = 0
+    while i < len(glyphs):
+        a, b = glyphs[i]
+        if (b - a + 1) < 0.45 * pitch and i + 1 < len(glyphs):
+            na, nb = glyphs[i + 1]
+            if (na - b - 1) <= 0.20 * pitch and (nb - a + 1) <= 1.20 * pitch:
+                out.append((a, nb))
+                i += 2
+                continue
+        out.append((a, b))
+        i += 1
+    return out
 
 
 def _pixel_spaces(text: str, cap, ev: dict) -> str:
-    """从真实画面 OCR 行的像素列间隙检测原片有意打的空格，并按字符权重映射到文本。"""
+    """按原片画面判断这一行原片是不是有意打了空格，只在有把握时补。
+
+    做法：把一行字幕切成字符外框、量出排字步距 pitch。
+    汉字紧排时相邻字中心距≈pitch；原片打了空格的间隙中心距≈1.35~2.6*pitch。
+    只要出现残缺字形或“既不是紧排也不是一个空格”的间距，整行放弃（宁可漏补，不乱补）。
+    只处理整行纯汉字；含假名/标点/英文的行保持 OCR 原文。"""
     import numpy as np
-    if not text or len(text) < 2 or not cap or not cap.isOpened():
+    if not text or len(text) < 4 or not cap or not cap.isOpened():
         return text
-    if not re.search(r"[\u4e00-\u9fff]", text) or _has_kana(text):
+    if not all(_WIDE_RE.match(ch) for ch in text):
         return text
     box = ev.get("box")
     if not box:
@@ -475,106 +533,78 @@ def _pixel_spaces(text: str, cap, ev: dict) -> str:
     if not ok or im is None:
         return text
     try:
-        gray = cv2.cvtColor(im, cv2.COLOR_BGR2GRAY)
-        x0, y0, x1, y1 = [int(v) for v in box]; pad = 6
-        x0 = max(0, x0 - pad); y0 = max(0, y0 - pad)
-        x1 = min(gray.shape[1], x1 + pad); y1 = min(gray.shape[0], y1 + pad)
-        roi = gray[y0:y1, x0:x1]
+        x0, y0, x1, y1 = [int(v) for v in box]
+        pad = 4
+        x0 = max(0, x0 - pad)
+        y0 = max(0, y0 - pad)
+        x1 = min(im.shape[1], x1 + pad)
+        y1 = min(im.shape[0], y1 + pad)
+        roi = im[y0:y1, x0:x1]
         if roi.size < 10:
             return text
-        p99 = float(np.percentile(roi, 99))
-        if p99 < 200:
+        res = _ocr_glyph_boxes(roi)
+        if not res:
             return text
-        th = max(238.0, min(250.0, p99 - 7.0))
-        mask = (roi > th).astype(np.uint8)
-        col = (mask.sum(axis=0) > max(2, int(mask.shape[0] * 0.04))).astype(np.uint8)
-        xs = np.where(col)[0]
-        if len(xs) < 2:
+        glyphs, h = res
+        n = len(text)
+        if len(glyphs) < 3 or abs(len(glyphs) - n) > 1:
             return text
-        runs = []; a = b = int(xs[0])
-        for x in xs[1:]:
-            x = int(x)
-            if x > b + 1:
-                runs.append((a, b)); a = x
-            b = x
-        runs.append((a, b))
-        h, w = mask.shape[0], mask.shape[1]
-        # 自适应阈值：字间距中位数 * 2.8 与行高 20% 取大，兼容 720p/1080p/4K 与不同字体
-        inter = [runs[i + 1][0] - runs[i][1] - 1 for i in range(len(runs) - 1)]
-        med = float(np.median(inter)) if inter else 0.0
-        min_gap = max(10.0, 0.20 * h, med * 2.8)
-        gaps = []
-        for i in range(len(runs) - 1):
-            g = runs[i + 1][0] - runs[i][1] - 1
-            gx = (runs[i][1] + runs[i + 1][0]) / 2.0
-            if g >= min_gap and 0.06 * w < gx < 0.94 * w:
-                gaps.append((gx, g))
-        if not gaps:
+        cs = [(a + b) / 2.0 for a, b in glyphs]
+        dcs = [cs[i + 1] - cs[i] for i in range(len(cs) - 1)]
+        pitch = float(np.median(dcs))
+        if pitch <= 0 or not (0.5 * h <= pitch <= 1.6 * h):
             return text
-        ws = [_char_w(c) for c in text]
-        tot = sum(ws) or 1.0
-        cum = [0.0]
-        for z in ws:
-            cum.append(cum[-1] + z)
-        punct = set("，。、！？；：…,.!?;:()（）【】《》「」『』“”‘’\"")
-        no_before = punct
-        no_after = punct
-        # 用像素里的“宽字形”数量定位汉字边界，避免被行首/行尾引号、省略号带偏
-        merge_gap = max(2, int(round(0.035 * h)))
-        glyphs = []
-        for a, b in runs:
-            if glyphs and a - glyphs[-1][1] - 1 <= merge_gap:
-                glyphs[-1] = (glyphs[-1][0], b)
-            else:
-                glyphs.append((a, b))
-        wide_glyphs = [(a, b) for a, b in glyphs if (b - a + 1) >= 0.45 * h]
-        wide_pos = [i for i, ch in enumerate(text) if re.match(r"[\u3040-\u30ff\u3400-\u9fff]", ch)]
-        use_glyph_map = (bool(wide_pos) and not re.search(r"[A-Za-z0-9]", text)
-                         and abs(len(wide_glyphs) - len(wide_pos)) <= max(1, int(0.15 * len(wide_pos))))
-        idxs = set()
-        for gx, g in sorted(gaps, key=lambda z: -z[1])[:6]:
-            k = None
-            if use_glyph_map:
-                wb = sum(1 for a, b in wide_glyphs if b < gx)
-                if 0 < wb <= len(wide_pos):
-                    k = wide_pos[wb - 1] + 1
-            if k is None:
-                f = gx / w
-                k = min(range(1, len(text)), key=lambda k: abs(cum[k] / tot - f))
-            if k <= 0 or k >= len(text):
+        glyphs = _merge_split_glyphs(glyphs, pitch)
+        if len(glyphs) < 3 or abs(len(glyphs) - n) > 1:
+            return text
+        cs = [(a + b) / 2.0 for a, b in glyphs]
+        ws = [b - a + 1 for a, b in glyphs]
+        dcs = [cs[i + 1] - cs[i] for i in range(len(cs) - 1)]
+        pitch = float(np.median(dcs))
+        if pitch <= 0 or not (0.5 * h <= pitch <= 1.6 * h):
+            return text
+        # 每个字形都必须是完整汉字（窄块=残缺/拆裂，排版判断不可信）
+        if any(w < 0.45 * pitch or w > 1.35 * pitch for w in ws):
+            return text
+        cand = []
+        for i, d in enumerate(dcs):
+            r = d / pitch
+            if 0.80 <= r <= 1.25:
                 continue
-            if text[k] == " " or text[k - 1] == " ":
+            if 1.35 <= r <= 2.60:
+                cand.append(i)
                 continue
-            if text[k] in no_before or text[k - 1] in no_after:
-                continue
-            if text[k].isascii() and text[k].isalnum() and text[k - 1].isascii() and text[k - 1].isalnum():
-                continue
-            idxs.add(k)
+            return text
+        if not cand:
+            return text
         out = text
-        for k in sorted(idxs, reverse=True):
-            out = out[:k] + " " + out[k:]
-        return re.sub(r" {2,}", " ", out)
+        for i in reversed(cand):
+            gap_mid = (cs[i] + cs[i + 1]) / 2.0
+            k = int(round((gap_mid - cs[0]) / pitch + 0.5))
+            if k <= 0 or k >= len(out):
+                continue
+            if out[k] == " " or out[k - 1] == " ":
+                continue
+            if _WIDE_RE.match(out[k]) and _WIDE_RE.match(out[k - 1]):
+                out = out[:k] + " " + out[k:]
+        return out
     except Exception:
         return text
 
 
 def pixel_space_cues(cues: list[dict], video: Path, log=print) -> list[dict]:
-    """按原片画面空格位置给 OCR 行补空格（不靠固定词表）；无 OpenCV 时回退规则补空格。"""
+    """按原片画面给 OCR 行补「原片确实打了空格」的位置（宁缺毋滥；无 OpenCV 则原样返回）。"""
     if not cues:
         return cues
     try:
         import cv2 as _cv2
     except Exception:
-        for c in cues:
-            c["text"] = respace_ocr_text(c.get("text", ""))
         return cues
     global cv2
     cv2 = _cv2
     cap = _cv2.VideoCapture(str(video))
     if not cap.isOpened():
-        log("[空格] 视频打不开，改用规则补空格")
-        for c in cues:
-            c["text"] = respace_ocr_text(c.get("text", ""))
+        log("[空格] 视频打不开，跳过补空格")
         return cues
     n = 0
     try:
@@ -598,33 +628,6 @@ def pixel_space_cues(cues: list[dict], video: Path, log=print) -> list[dict]:
     if n:
         log(f"[空格] 按画面像素间隙给 {n} 条字幕补了空格")
     return cues
-
-
-def respace_ocr_text(t: str) -> str:
-    """给中文硬字幕 OCR 文本补意群空格（只插空格，不改字；日文/纯英文不动）。"""
-    if not t:
-        return t
-    out = []
-    for line in str(t).split("\n"):
-        x = line.strip()
-        if not x:
-            out.append("")
-            continue
-        x = re.sub(r"[ \t]{2,}", " ", x)
-        if _has_kana(x) or not re.search(r"[\u4e00-\u9fff]", x):
-            out.append(x)
-            continue
-        # 标点/省略号后接下一句
-        x = re.sub(r"(?<=[\u4e00-\u9fff])(…{2,}|\.{3,}|[？?！!])(?=[\u4e00-\u9fff“‘「『（(])", r"\1 ", x)
-        # 句首感叹/称呼/应答语后断开（允许前面有引号）
-        x = re.sub(r'(^|[\s“「『"\'\(（])(喂|嗯|啊|哦|诶|哎|嘿|哟|哇|那个|我说|抱歉|对不起|谢谢|请问|拜托|老实说|说真的)(?=[\u4e00-\u9fff])',
-                   r"\1\2 ", x)
-        # 句末语气词后接新分句
-        x = re.sub(r"([了吧呢吗啊呀哦嘛啦咯哟])(?=(?:我们|你们|他们|她们|咱们|我|你|他|她|它|咱|这|那|但|不过|可是|所以|因为|如果|其实|然后|原来|难道|怎么|为什么|干吗|干嘛|还|又|就|也|都|闻起来|听起来|看起来|想起来|说起来))",
-                   r"\1 ", x)
-        x = re.sub(r" {2,}", " ", x).strip()
-        out.append(x)
-    return "\n".join(out)
 
 
 def wrap_ocr_text(text: str, max_len: int = 30) -> str:

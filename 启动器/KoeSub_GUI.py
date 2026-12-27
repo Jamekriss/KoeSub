@@ -97,10 +97,15 @@ MONO_FONT = "Consolas" if IS_WIN else "Monospace"
 # 视频缩放档位（仿 Aegisub：12.5% 步进，100% = 完整显示整帧，>100% 放大裁切可拖动，最高 800%）
 VIDEO_ZOOM_STEPS = (1.0, 1.125, 1.25, 1.375, 1.5, 1.625, 1.75, 1.875, 2.0, 2.25, 2.5, 2.75, 3.0, 3.5, 4.0, 4.5, 5.0, 6.0, 7.0, 8.0)
 
+# 预览页默认三区布局（照用户截图：左视频 ≈45% 宽，右侧「音频频谱 + 手动校对」≈55%；
+# 上方区域 ≈62% 高，下方字幕表 ≈38%。全部按比例存，不按固定像素，任何窗口尺寸/最大化都三区同屏）
+PREVIEW_SPLIT_RATIO_DEFAULT = 0.45
+PREVIEW_VSASH_RATIO_DEFAULT = 0.62
+
 
 PROGRESS_TRACK = "#4a4f58"   # 视频进度条轨道（深灰）
 PROGRESS_FILL = "#ff8a1e"    # 视频进度条已播放部分（亮橙，深色界面里很显眼）
-VERSION = "v0.6.7"
+VERSION = "v0.6.8"
 GUI_PREFS = {
     "font_family": UI_FONT,
     "font_size": 10,
@@ -250,6 +255,16 @@ def load_gui_prefs() -> None:
         split = min(1400, max(320, int(lay.get("preview_split") or 480)))
     except Exception:
         split = 480
+    try:
+        split_ratio = float(lay.get("preview_split_ratio") or PREVIEW_SPLIT_RATIO_DEFAULT)
+    except Exception:
+        split_ratio = PREVIEW_SPLIT_RATIO_DEFAULT
+    split_ratio = max(0.20, min(0.85, split_ratio))
+    try:
+        vsash_ratio = float(lay.get("vsash_ratio") or PREVIEW_VSASH_RATIO_DEFAULT)
+    except Exception:
+        vsash_ratio = PREVIEW_VSASH_RATIO_DEFAULT
+    vsash_ratio = max(0.24, min(0.90, vsash_ratio))
     GUI_PREFS = {
         "font_family": family,
         "font_size": size,
@@ -265,6 +280,8 @@ def load_gui_prefs() -> None:
         "show_shortcut_card": bool(lay.get("show_shortcut_card", True)),
         "sidebar_visible": bool(lay.get("sidebar_visible", True)),
         "preview_split": split,
+        "preview_split_ratio": split_ratio,
+        "vsash_ratio": vsash_ratio,
         "layout_preset": str(lay.get("preset") or "standard"),
         "download_source": str(g.get("download_source") or "auto"),
         "theme": str(g.get("theme") or "studio"),
@@ -3145,21 +3162,74 @@ class KoeSubGUI(tk.Tk):
 
     def _place_hsplit(self, x_logical, remember: bool = False, hard: bool = False):
         """把视频/校对区左右分隔条放到指定逻辑像素位置（不写配置，供悬停放大等临时布局用）。
-        hard=True：铺满视频页时把右栏收到 0，不受「至少留 150 给右栏」限制。"""
+        hard=True：铺满视频页时把右栏收到 0，不受「至少留 150 给右栏」限制。
+        remember=True 时同时记下逻辑像素和占 body 宽度的比例（比例才是跨窗口尺寸的默认布局）。"""
+        try:
+            if not (hasattr(self, "_preview_body") and self._preview_body.winfo_exists()):
+                return
+            self._preview_body.update_idletasks()
+            body_w = self._preview_body.winfo_width()
+            body_logical = body_w / max(0.5, UI_SCALE)
+            if hard:
+                # 铺满模式：直接按像素把分隔条推到最右（留 6px 容差，Tk 不接受正好等于总宽的坐标）
+                self._preview_body.sash_place(0, max(0, body_w - 6), 0)
+                return
+            hi = max(360, int(body_logical) - 150)
+            x = max(320, min(hi, int(x_logical)))
+            self._preview_body.sash_place(0, S(x), 0)
+            if remember:
+                GUI_PREFS["preview_split"] = int(x)
+                if body_logical > 200:
+                    GUI_PREFS["preview_split_ratio"] = round(max(0.20, min(0.85, float(x) / float(body_logical))), 4)
+        except Exception:
+            pass
+
+    def _place_hsplit_ratio(self, ratio: float, remember: bool = False):
+        """按 body 宽度的比例放左右分隔条：窗口多大都保持「左视频 45% / 右频谱+校对 55%」的三区同屏比例。"""
         try:
             if not (hasattr(self, "_preview_body") and self._preview_body.winfo_exists()):
                 return
             self._preview_body.update_idletasks()
             body_logical = self._preview_body.winfo_width() / max(0.5, UI_SCALE)
-            if hard:
-                # 铺满模式：直接按像素把分隔条推到最右（留 6px 容差，Tk 不接受正好等于总宽的坐标）
-                self._preview_body.sash_place(0, max(0, self._preview_body.winfo_width() - 6), 0)
-            else:
-                hi = max(360, int(body_logical) - 150)
-                x = max(320, min(hi, int(x_logical)))
-                self._preview_body.sash_place(0, S(x), 0)
+            if body_logical < 200:
+                return
+            r = max(0.20, min(0.85, float(ratio)))
+            self._split_placing = True
+            try:
+                self._place_hsplit(int(round(body_logical * r)), remember=False)
+            finally:
+                self._split_placing = False
             if remember:
-                GUI_PREFS["preview_split"] = int(x)
+                GUI_PREFS["preview_split_ratio"] = round(r, 4)
+                GUI_PREFS["preview_split"] = int(round(body_logical * r))
+        except Exception:
+            self._split_placing = False
+
+    def _split_ratio(self) -> float:
+        try:
+            r = float(GUI_PREFS.get("preview_split_ratio", PREVIEW_SPLIT_RATIO_DEFAULT) or PREVIEW_SPLIT_RATIO_DEFAULT)
+        except Exception:
+            r = PREVIEW_SPLIT_RATIO_DEFAULT
+        return max(0.20, min(0.85, r))
+
+    def _apply_saved_preview_split(self):
+        """首次进入预览页（或窗口尺寸变化）时按保存的比例放左右分隔条。"""
+        self._place_hsplit_ratio(self._split_ratio())
+
+    def _on_body_configure(self, event=None):
+        """预览 body 宽度变化（首次显示 / 拖动窗口 / 最大化）时按比例重放左右分隔条，始终三区同屏。
+        只认宽度变化：Ctrl+滚轮临时放大某区（改的是右栏 minsize / 高度）时不会被拉回默认比例。"""
+        try:
+            if event is not None and str(event.widget) != str(self._preview_body):
+                return
+            if getattr(self, "_video_fill_mode", False) or getattr(self, "_split_placing", False):
+                return
+            w = self._preview_body.winfo_width()
+            last = getattr(self, "_body_last_w", 0)
+            if w < 200 or abs(w - last) < max(24, int(last * 0.03)):
+                return
+            self._body_last_w = w
+            self._place_hsplit_ratio(self._split_ratio())
         except Exception:
             pass
 
@@ -3226,7 +3296,7 @@ class KoeSubGUI(tk.Tk):
                 if hasattr(self, "btn_video_big"):
                     self.btn_video_big.config(text="放大视频")
             else:
-                cur_r = float(getattr(self, "_vsash_ratio", 0) or 0) or float(GUI_PREFS.get("vsash_ratio", 0.58) or 0.58)
+                cur_r = float(getattr(self, "_vsash_ratio", 0) or 0) or float(GUI_PREFS.get("vsash_ratio", PREVIEW_VSASH_RATIO_DEFAULT) or PREVIEW_VSASH_RATIO_DEFAULT)
                 self._split_before_big = (cur, cur_r)
                 self._set_preview_split(big)
                 self._place_vsplit(0.88, remember=False)
@@ -3256,9 +3326,9 @@ class KoeSubGUI(tk.Tk):
         try:
             self._preview_body.update_idletasks()
             cur_x = int(round(self._preview_body.sash_coord(0)[0] / max(0.5, UI_SCALE)))
-            cur_r = float(getattr(self, "_vsash_ratio", 0) or 0) or float(GUI_PREFS.get("vsash_ratio", 0.58) or 0.58)
+            cur_r = float(getattr(self, "_vsash_ratio", 0) or 0) or float(GUI_PREFS.get("vsash_ratio", PREVIEW_VSASH_RATIO_DEFAULT) or PREVIEW_VSASH_RATIO_DEFAULT)
             self._fill_saved = {
-                "split": cur_x, "ratio": cur_r,
+                "split": cur_x, "ratio": self._split_ratio(), "ratio_v": cur_r,
                 "side": bool(getattr(self, "_side_visible", True)),
                 "card": bool(GUI_PREFS.get("show_shortcut_card", True)),
                 "big": bool(getattr(self, "_video_big_on", False)),
@@ -3296,8 +3366,8 @@ class KoeSubGUI(tk.Tk):
             self._set_sidebar_visible(bool(sv.get("side", False)))
             self._preview_body.update_idletasks()
             self._preview_main.update_idletasks()
-            self._place_hsplit(int(sv.get("split", GUI_PREFS.get("preview_split", 480))), remember=False)
-            self._place_vsplit(float(sv.get("ratio", GUI_PREFS.get("vsash_ratio", 0.58))), remember=False)
+            self._place_hsplit_ratio(float(sv.get("ratio", self._split_ratio())), remember=False)
+            self._place_vsplit(float(sv.get("ratio_v", GUI_PREFS.get("vsash_ratio", PREVIEW_VSASH_RATIO_DEFAULT))), remember=False)
             for _ms in (60, 140):
                 self.after(_ms, lambda: self._refresh_video_view(False))
         except Exception:
@@ -3338,8 +3408,8 @@ class KoeSubGUI(tk.Tk):
             body_logical = (body.winfo_width() / max(0.5, UI_SCALE)) if (body is not None and body.winfo_exists()) else 900.0
         except Exception:
             body_logical = 900.0
-        base_x = int(GUI_PREFS.get("preview_split", 480))
-        base_r = float(getattr(self, "_vsash_base_ratio", 0.58) or 0.58)
+        base_x = int(round(body_logical * self._split_ratio()))
+        base_r = float(getattr(self, "_vsash_base_ratio", 0) or 0) or float(GUI_PREFS.get("vsash_ratio", PREVIEW_VSASH_RATIO_DEFAULT) or PREVIEW_VSASH_RATIO_DEFAULT)
         try:
             if zone == "video":
                 # 放大视频区时同步放开右栏/字幕表的最小尺寸限制（z 越大限制越小，最大可到几乎全页）
@@ -3442,6 +3512,8 @@ class KoeSubGUI(tk.Tk):
             body_logical = self._preview_body.winfo_width() / max(0.5, UI_SCALE)
             if 300 <= x <= max(940, int(body_logical * 0.85)):
                 GUI_PREFS["preview_split"] = x
+                if body_logical > 200:
+                    GUI_PREFS["preview_split_ratio"] = round(max(0.20, min(0.85, x / float(body_logical))), 4)
                 if self._sash_save_after:
                     try:
                         self.after_cancel(self._sash_save_after)
@@ -3452,17 +3524,18 @@ class KoeSubGUI(tk.Tk):
             pass
 
     def _apply_layout_preset(self, key: str, persist: bool = True):
-        specs = {"standard": (True, True, 480), "preview": (False, False, 620), "proof": (True, False, 380)}
+        # 布局预设按「视频区占 body 宽度比例」存（标准 45% = 截图里的三区同屏：左视频 / 右频谱+校对 / 下字幕表）
+        specs = {"standard": (True, True, 0.45), "preview": (False, False, 0.56), "proof": (True, False, 0.38)}
         if key not in specs:
             key = "standard"
-        side, shortcuts, split = specs[key]
+        side, shortcuts, ratio = specs[key]
         GUI_PREFS["layout_preset"] = key
         GUI_PREFS["show_shortcut_card"] = shortcuts
-        GUI_PREFS["preview_split"] = split
+        GUI_PREFS["preview_split_ratio"] = ratio
         self._set_sidebar_visible(side)
         self._set_shortcut_card(shortcuts)
         if self._current_page == "preview":
-            self.after(60, lambda: self._set_preview_split(split))
+            self.after(60, lambda: self._place_hsplit_ratio(ratio))
         if persist:
             self._save_layout_prefs()
         if hasattr(self, "var_status"):
@@ -3473,11 +3546,21 @@ class KoeSubGUI(tk.Tk):
         try:
             cfg = read_config()
             g = cfg.setdefault("gui", {})
+            ratio = self._split_ratio()
+            try:
+                body = getattr(self, "_preview_body", None)
+                bl = (body.winfo_width() / max(0.5, UI_SCALE)) if (body is not None and body.winfo_exists()) else 0.0
+            except Exception:
+                bl = 0.0
+            split_px = int(round(bl * ratio)) if bl > 200 else int(GUI_PREFS.get("preview_split", 480))
+            GUI_PREFS["preview_split"] = split_px
             g["layout"] = {
                 "preset": GUI_PREFS.get("layout_preset", "standard"),
                 "sidebar_visible": bool(self._side_visible),
                 "show_shortcut_card": bool(GUI_PREFS.get("show_shortcut_card", True)),
-                "preview_split": int(GUI_PREFS.get("preview_split", 480)),
+                "preview_split": split_px,
+                "preview_split_ratio": round(ratio, 4),
+                "vsash_ratio": round(float(getattr(self, "_vsash_base_ratio", 0) or float(GUI_PREFS.get("vsash_ratio", PREVIEW_VSASH_RATIO_DEFAULT) or PREVIEW_VSASH_RATIO_DEFAULT)), 3),
             }
             save_config(cfg)
         except Exception:
@@ -3727,7 +3810,8 @@ class KoeSubGUI(tk.Tk):
                 pass
             if not getattr(self, "_preview_split_applied", False):
                 self._preview_split_applied = True
-                self.after(80, lambda: self._set_preview_split(GUI_PREFS.get("preview_split", 480)))
+                # 按比例恢复三区布局（左视频 / 右频谱+校对 / 下字幕表 同屏），不再写死某个像素宽度
+                self.after(80, self._apply_saved_preview_split)
             if not self._live_active:
                 self._load_preview(auto=False)
             self._sync_preview_video()
@@ -3907,7 +3991,7 @@ class KoeSubGUI(tk.Tk):
                 return
             self._vsash_h = h
             # sash_place 的坐标按 UI 逻辑单位（tk scaling）解释，需要 S() 换算成物理像素
-            target_logical = max(120, int(round((h / max(0.5, UI_SCALE)) * float(getattr(self, "_vsash_base_ratio", 0.58) or 0.58))))
+            target_logical = max(120, int(round((h / max(0.5, UI_SCALE)) * float(getattr(self, "_vsash_base_ratio", PREVIEW_VSASH_RATIO_DEFAULT) or PREVIEW_VSASH_RATIO_DEFAULT))))
             main.sash_place(0, 0, S(target_logical))
             self._vsash_inited = True
         except Exception:
@@ -3918,7 +4002,21 @@ class KoeSubGUI(tk.Tk):
             if getattr(self, "_video_fill_mode", False):
                 return
             if event is not None and str(event.widget) == str(self._preview_main):
+                h = self._preview_main.winfo_height()
+                if h >= 200:
+                    y = self._preview_main.sash_coord(0)[1]
+                    # sash_coord 与 winfo_height 同为物理像素：比值与 DPI / 窗口尺寸无关，可持久化
+                    r = max(0.24, min(0.90, float(y) / float(h)))
+                    self._vsash_base_ratio = r
+                    self._vsash_ratio = r
+                    GUI_PREFS["vsash_ratio"] = round(r, 3)
                 self._vsash_user = True
+                if getattr(self, "_sash_save_after", None):
+                    try:
+                        self.after_cancel(self._sash_save_after)
+                    except Exception:
+                        pass
+                self._sash_save_after = self.after(500, self._save_layout_prefs)
         except Exception:
             pass
 
@@ -3947,6 +4045,7 @@ class KoeSubGUI(tk.Tk):
                               bd=0, opaqueresize=True)
         self._preview_body = body
         body.bind("<ButtonRelease-1>", self._on_preview_sash)
+        body.bind("<Configure>", self._on_body_configure, add="+")
         _split = int(GUI_PREFS.get("preview_split", 480))
 
         # ---------------- 左上：视频预览 ----------------
@@ -4087,7 +4186,7 @@ class KoeSubGUI(tk.Tk):
         self.tl_canvas.bind("<B1-Motion>", self._on_timeline_drag)
         self.tl_canvas.bind("<MouseWheel>", self._on_timeline_wheel)
         self.tl_canvas.bind("<Control-MouseWheel>", self._on_timeline_wheel)
-        self.tl_canvas.bind("<Double-Button-1>", lambda e: self._reset_tl_zoom())
+        self.tl_canvas.bind("<Double-Button-1>", self._on_timeline_dblclick)
         self.tl_canvas.bind("<Configure>", lambda e: self._schedule_timeline_draw())
         self._tl_cue_items = []
         self._tl_playhead = None
@@ -4242,7 +4341,7 @@ class KoeSubGUI(tk.Tk):
 
         self._vsash_user = False
         self._vsash_h = 0
-        self._vsash_base_ratio = float(GUI_PREFS.get("vsash_ratio", 0.58) or 0.58)
+        self._vsash_base_ratio = float(GUI_PREFS.get("vsash_ratio", PREVIEW_VSASH_RATIO_DEFAULT) or PREVIEW_VSASH_RATIO_DEFAULT)
         self._vsash_ratio = self._vsash_base_ratio
         # ---- 三区悬停放大 ----
         self._zone_video = left
@@ -4719,11 +4818,15 @@ class KoeSubGUI(tk.Tk):
         self._refresh_video_view(False)
 
     def _on_video_wheel(self, event):
-        """画面不随普通滚轮改变缩放（滚页面时不会再把画面误缩成一点点）。
-        Ctrl+滚轮 = 只放大 / 缩小视频区，画面自动按新的区域宽高等比铺满、完整显示。"""
+        """滚轮：缩放视频画面（100% = 完整显示整帧，往上放大后按住画面拖动查看；双击画面 / 点「适应」回 100%）。
+        Ctrl+滚轮：只放大 / 缩小视频区（区域变大变小），画面自动按新的区域宽高等比铺满、完整显示。"""
         try:
-            if int(getattr(event, "state", 0)) & 0x0004:  # Ctrl 按住：只调视频区大小，不动画面缩放
-                self._zone_nudge("video", 1 if event.delta > 0 else -1)
+            st = int(getattr(event, "state", 0))
+            d = 1 if int(getattr(event, "delta", 0)) > 0 else -1
+            if st & 0x0004:  # Ctrl 按住：只调视频区大小，不动画面缩放
+                self._zone_nudge("video", d)
+            else:  # 普通滚轮：缩放画面（以鼠标位置为锚点）
+                self._zoom_video(d, around=(event.x, event.y))
         except Exception:
             pass
         return "break"
@@ -5611,6 +5714,14 @@ class KoeSubGUI(tk.Tk):
             self._pause()
         except Exception:
             pass
+        # 清掉还没执行的拖动 seek，避免旧目标把这次点击的跳转盖回去
+        if getattr(self, "_drag_seek_job", None) is not None:
+            try:
+                self.after_cancel(self._drag_seek_job)
+            except Exception:
+                pass
+            self._drag_seek_job = None
+        self._drag_target_t = None
         t = self._tl_time_from_x(event.x)
         self._seek_to(t)
         for idx in range(len(self.preview_cues)):
@@ -5618,6 +5729,17 @@ class KoeSubGUI(tk.Tk):
             if a <= t <= b:
                 self._select_idx(idx, seek=False)
                 break
+
+    def _on_timeline_dblclick(self, event):
+        """双击时间轴：照样跳到双击的位置，再顺手把缩放复位。
+        （以前双击只复位缩放、不跳转；快速连点时 Tk 会把第 2、3 下都算成双击，看起来就像「点了没反应」）"""
+        try:
+            self._on_timeline_click(event)
+        finally:
+            try:
+                self._reset_tl_zoom()
+            except Exception:
+                pass
 
     def _on_timeline_drag(self, event):
         if not self.preview_video and not self.preview_cues:
@@ -8168,10 +8290,11 @@ class KoeSubGUI(tk.Tk):
         self.cb_layout_preset.pack(side="left", padx=(8, 18))
         self.cb_layout_preset.bind("<<ComboboxSelected>>", lambda e: self._layout_form_from_preset())
         tk.Label(l1, text="预览区分栏", bg=C_CARD, fg=C_TEXT, font=F(9)).pack(side="left")
-        _split = int(GUI_PREFS.get("preview_split", 480))
-        self.var_layout_split = tk.StringVar(value=f"视频区 {_split}px")
+        _ratio = float(GUI_PREFS.get("preview_split_ratio", PREVIEW_SPLIT_RATIO_DEFAULT) or PREVIEW_SPLIT_RATIO_DEFAULT)
+        _ratio_pct = int(round(max(0.20, min(0.85, _ratio)) * 100))
+        self.var_layout_split = tk.StringVar(value=f"视频区 {_ratio_pct}%")
         self.cb_layout_split = ttk.Combobox(l1, textvariable=self.var_layout_split,
-                                            values=[f"视频区 {x}px" for x in (400, 480, 560, 640, 720)], state="readonly", width=13)
+                                            values=[f"视频区 {x}%" for x in (35, 40, 45, 50, 55, 60)], state="readonly", width=13)
         self.cb_layout_split.pack(side="left", padx=(8, 0))
         l2 = tk.Frame(lc, bg=C_CARD)
         l2.pack(fill="x", pady=(2, 4))
@@ -8193,26 +8316,31 @@ class KoeSubGUI(tk.Tk):
 
     def _layout_form_from_preset(self):
         key = dict(LAYOUT_PRESETS).get(self.var_layout_preset.get(), "standard")
-        specs = {"standard": (True, True, 480), "preview": (False, False, 620), "proof": (True, False, 380)}
-        side, sc, split = specs.get(key, specs["standard"])
+        specs = {"standard": (True, True, 0.45), "preview": (False, False, 0.56), "proof": (True, False, 0.38)}
+        side, sc, ratio = specs.get(key, specs["standard"])
         if hasattr(self, "var_layout_side"):
             self.var_layout_side.set(side)
             self.var_layout_shortcut.set(sc)
-            nearest = min((400, 480, 560, 640, 720), key=lambda x: abs(x - split))
-            self.var_layout_split.set(f"视频区 {nearest}px")
+            nearest = min((35, 40, 45, 50, 55, 60), key=lambda x: abs(x - ratio * 100))
+            self.var_layout_split.set(f"视频区 {nearest}%")
 
     def _apply_layout_from_appearance(self):
         key = dict(LAYOUT_PRESETS).get(self.var_layout_preset.get(), "standard")
         try:
-            split = int("".join(ch for ch in self.var_layout_split.get() if ch.isdigit()) or "480")
+            pct = int("".join(ch for ch in self.var_layout_split.get() if ch.isdigit()) or "45")
         except Exception:
-            split = 480
+            pct = 45
+        ratio = max(0.20, min(0.85, pct / 100.0))
         GUI_PREFS["layout_preset"] = key
         GUI_PREFS["sidebar_visible"] = bool(self.var_layout_side.get())
         GUI_PREFS["show_shortcut_card"] = bool(self.var_layout_shortcut.get())
-        GUI_PREFS["preview_split"] = split
+        GUI_PREFS["preview_split_ratio"] = round(ratio, 4)
         self._set_sidebar_visible(bool(self.var_layout_side.get()))
         self._set_shortcut_card(bool(self.var_layout_shortcut.get()))
+        try:
+            self._place_hsplit_ratio(ratio)
+        except Exception:
+            pass
         self._save_layout_prefs()
         if hasattr(self, "var_status"):
             self.var_status.set("工作区布局已应用并保存")
