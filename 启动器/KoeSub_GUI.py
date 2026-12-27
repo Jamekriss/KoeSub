@@ -94,7 +94,7 @@ _DEFAULT_UI_FONT = "Microsoft YaHei UI" if IS_WIN else ("PingFang SC" if IS_MAC 
 UI_FONT = _DEFAULT_UI_FONT
 FONT_DELTA = 0
 MONO_FONT = "Consolas" if IS_WIN else "Monospace"
-VERSION = "v0.6.5"
+VERSION = "v0.6.6"
 GUI_PREFS = {
     "font_family": UI_FONT,
     "font_size": 10,
@@ -619,12 +619,28 @@ def cues_to_srt(cues) -> str:
 # 双语字幕样式（对齐 Aegisub 样式编辑器字段）：日文副轨 JA / 中文主轨 Default，
 # 字体、字号、粗体/斜体/下划线/删除线、主色/次色/边框色/阴影色、边框、阴影、缩放、旋转、间距、
 # 对齐方式、左/右/垂直边距、不透明背景、编码全部独立可调，并保存到 config.json 的 gui.sub_styles。
+def _ja_default_font() -> str:
+    """日文轨默认字体：优先选本机已装的日语字体（字形才正、不会发虚），没有则退回微软雅黑。"""
+    try:
+        fd = os.path.join(os.environ.get("WINDIR", r"C:\Windows"), "Fonts")
+        for fam, fn in (("Yu Gothic", "YuGothM.ttc"), ("Yu Gothic UI", "YuGothM.ttc"),
+                        ("Meiryo", "meiryo.ttc"), ("MS Gothic", "msgothic.ttc")):
+            if os.path.exists(os.path.join(fd, fn)):
+                return fam
+    except Exception:
+        pass
+    return "Microsoft YaHei"
+
+
+SUB_STYLE_REV = 2
 SUB_STYLE_DEFAULTS = {
-    "ja": {"font": "Microsoft YaHei", "size": 34, "color": "#FFE7A3", "color2": "#FFFFFF",
-           "outline": "#000000", "shadow": "#000000", "bold": 0, "italic": 0, "underline": 0,
-           "strikeout": 0, "spacing": 1, "outline_w": 2, "shadow_w": 1, "scale_x": 100,
-           "scale_y": 100, "angle": 0, "align": 2, "margin_l": 60, "margin_r": 60,
-           "margin_v": 122, "opaque": 0, "encoding": 1},
+    # 日文副轨默认：顶部居中（小键盘 8）+ 加粗 / 更大的字 / 更厚的描边，压在亮画面也看得清
+    "ja": {"font": _ja_default_font(), "size": 42, "color": "#FFE9A8", "color2": "#FFFFFF",
+           "outline": "#000000", "shadow": "#000000", "bold": 1, "italic": 0, "underline": 0,
+           "strikeout": 0, "spacing": 1, "outline_w": 3.5, "shadow_w": 1.5, "scale_x": 100,
+           "scale_y": 100, "angle": 0, "align": 8, "margin_l": 60, "margin_r": 60,
+           "margin_v": 36, "opaque": 0, "encoding": 1},
+    # 中文主轨默认：底部居中（2）
     "zh": {"font": "Microsoft YaHei", "size": 56, "color": "#FFFFFF", "color2": "#FFFFFF",
            "outline": "#000000", "shadow": "#000000", "bold": 1, "italic": 0, "underline": 0,
            "strikeout": 0, "spacing": 2, "outline_w": 3, "shadow_w": 1.5, "scale_x": 100,
@@ -634,13 +650,65 @@ SUB_STYLE_DEFAULTS = {
 SUB_STYLE_KEYS = ("ja", "zh")
 
 
+def _migrate_legacy_sub_styles(st: dict) -> None:
+    """把旧版保存的字幕样式迁到 v0.6.6 语义（只改旧默认/明显有问题的值，用户自定义保留）：
+    - 日文轨旧默认叠在中文上面（align=2, margin_v=122）→ 顶部居中 align=8, margin_v=36；
+    - 旧配置里日文轨选到 Malgun Gothic（韩文字体，假名/汉字缺字形发虚）→ 换回日语字体；
+    - 整套仍是旧默认外观（34 号、不加粗、2px 描边）→ 升级为新默认（更大、加粗、粗描边）。
+    """
+    try:
+        ja = st.get("ja")
+        if not isinstance(ja, dict):
+            return
+        dja = SUB_STYLE_DEFAULTS["ja"]
+        fam = str(ja.get("font") or "").strip().lower()
+        if fam in ("", "malgun gothic", "malgun gothic semilight"):
+            ja["font"] = dja["font"]
+        try:
+            al = int(round(float(ja.get("align", 2))))
+        except Exception:
+            al = 2
+        try:
+            mv = float(ja.get("margin_v", 122))
+        except Exception:
+            mv = 122.0
+        try:
+            sz = float(ja.get("size", 34))
+        except Exception:
+            sz = 34.0
+        if al == 2 and abs(mv - 122.0) < 0.5:
+            ja["align"] = 8
+            ja["margin_v"] = 36
+        elif al == 8 and abs(mv - 122.0) < 0.5:
+            ja["margin_v"] = 36
+        try:
+            ow = float(ja.get("outline_w", 2))
+        except Exception:
+            ow = 2.0
+        try:
+            sw = float(ja.get("shadow_w", 1))
+        except Exception:
+            sw = 1.0
+        if abs(sz - 34.0) < 0.5 and not ja.get("bold") and abs(ow - 2.0) < 0.5:
+            for k in ("size", "bold", "outline_w", "shadow_w", "color", "spacing"):
+                ja[k] = dja[k]
+        else:
+            # 旧配置里日文轨描边偏细（2px）在大字号/亮画面下发虚 → 保底加到 3.5 / 阴影 1.5
+            if ow < 3.5:
+                ja["outline_w"] = 3.5
+            if sw < 1.5:
+                ja["shadow_w"] = 1.5
+    except Exception:
+        pass
+
+
 def _default_sub_styles() -> dict:
     st = {"ja": dict(SUB_STYLE_DEFAULTS["ja"]), "zh": dict(SUB_STYLE_DEFAULTS["zh"]), "gap": 10}
     return st
 
 
 def load_sub_styles() -> dict:
-    """读取用户保存的字幕样式；旧配置缺字段时按默认值补齐。"""
+    """读取用户保存的字幕样式；旧配置缺字段时按默认值补齐，旧版默认值自动迁移。"""
     st = _default_sub_styles()
     try:
         cfg = read_config()
@@ -655,6 +723,12 @@ def load_sub_styles() -> dict:
                 st["gap"] = max(0, min(80, float(saved.get("gap", st["gap"]))))
             except Exception:
                 pass
+            try:
+                rev = int(saved.get("rev", 1))
+            except Exception:
+                rev = 1
+            if rev < SUB_STYLE_REV:
+                _migrate_legacy_sub_styles(st)
     except Exception:
         pass
     return st
@@ -664,7 +738,8 @@ def save_sub_styles(st: dict) -> None:
     try:
         cfg = read_config()
         g = cfg.setdefault("gui", {})
-        g["sub_styles"] = {"ja": dict(st["ja"]), "zh": dict(st["zh"]), "gap": float(st.get("gap", 10))}
+        g["sub_styles"] = {"ja": dict(st["ja"]), "zh": dict(st["zh"]), "gap": float(st.get("gap", 10)),
+                           "rev": SUB_STYLE_REV}
         save_config(cfg)
     except Exception:
         pass
@@ -680,8 +755,11 @@ _PIL_FONT_FILES = {
     "nsimsun": ("simsun.ttc", "simsun.ttc"), "kaiti": ("simkai.ttf", "simkai.ttf"),
     "楷体": ("simkai.ttf", "simkai.ttf"), "fangsong": ("simfang.ttf", "simfang.ttf"),
     "arial": ("arial.ttf", "arialbd.ttf"), "segoe ui": ("segoeui.ttf", "segoeuib.ttf"),
-    "meiryo": ("meiryo.ttc", "meiryob.ttc"), "yu gothic": ("YuGothM.ttc", "YuGothB.ttc"),
-    "msgothic": ("msgothic.ttc", "msgothic.ttc"), "ms mincho": ("msmincho.ttc", "msmincho.ttc"),
+    "meiryo": ("meiryo.ttc", "meiryob.ttc"), "meiryo ui": ("meiryo.ttc", "meiryob.ttc"),
+    "yu gothic": ("YuGothM.ttc", "YuGothB.ttc"), "yu gothic ui": ("YuGothM.ttc", "YuGothB.ttc"),
+    "yu gothic medium": ("YuGothM.ttc", "YuGothB.ttc"),
+    "msgothic": ("msgothic.ttc", "msgothic.ttc"), "ms gothic": ("msgothic.ttc", "msgothic.ttc"),
+    "ms mincho": ("msmincho.ttc", "msmincho.ttc"),
     "consolas": ("consola.ttf", "consolab.ttf"),
 }
 
@@ -796,8 +874,57 @@ def _pil_draw_styled_line(img, text, style, cx, cy, px_scale=0.8):
     return layer.size
 
 
+def _aligned_line_center(style, text, w, h, px_scale):
+    """按 ASS 的 Alignment(小键盘 1~9) + MarginL/R/V 计算一行字幕在 w×h 画面里的中心点。"""
+    al = _si(style.get("align", 2), 2)
+    if al < 1 or al > 9:
+        al = 2
+    arow, acol = (al - 1) // 3, (al - 1) % 3
+    try:
+        size = float(style.get("size", 48)) * px_scale
+        px = max(6, int(round(size)))
+        font = _pil_load_font(style.get("font"), px, bool(style.get("bold")))
+        tw = 0.0
+        for ch in text:
+            try:
+                tw += float(font.getlength(ch))
+            except Exception:
+                tw += float(px)
+        tw += float(style.get("spacing", 0)) * px_scale * max(0, len(text) - 1)
+    except Exception:
+        tw = len(text) * float(style.get("size", 48)) * px_scale * 0.9
+    tw *= max(0.2, float(style.get("scale_x", 100)) / 100.0)
+    th = float(style.get("size", 48)) * px_scale * max(0.2, float(style.get("scale_y", 100)) / 100.0)
+    fx, fy = w / 1920.0, h / 1080.0
+    try:
+        ml = max(0.0, float(style.get("margin_l", 60))) * fx
+    except Exception:
+        ml = 0.0
+    try:
+        mr = max(0.0, float(style.get("margin_r", 60))) * fx
+    except Exception:
+        mr = 0.0
+    try:
+        mv = max(0.0, float(style.get("margin_v", 48))) * fy
+    except Exception:
+        mv = 0.0
+    if acol == 0:
+        cx = ml + tw / 2.0
+    elif acol == 1:
+        cx = w / 2.0
+    else:
+        cx = w - mr - tw / 2.0
+    if arow == 0:
+        cy = h - mv - th / 2.0
+    elif arow == 1:
+        cy = h / 2.0
+    else:
+        cy = mv + th / 2.0
+    return cx, cy
+
+
 def render_style_preview(styles, w=520, h=190):
-    """样式编辑器实时预览：Aegisub 蓝灰棋盘格背景上绘制中日双语示例。"""
+    """样式编辑器实时预览：Aegisub 蓝灰棋盘格背景上，按各自 Alignment/Margin 绘制中日双语示例。"""
     from PIL import Image, ImageDraw
     w, h = max(60, int(w)), max(40, int(h))
     bg = Image.new("RGBA", (w, h), (108, 126, 148, 255))
@@ -810,22 +937,15 @@ def render_style_preview(styles, w=520, h=190):
     ja_s = styles.get("ja", {})
     zh_s = styles.get("zh", {})
     scale = 0.8 * min(1.0, w / 520.0)
-    gap = float(styles.get("gap", 10)) * scale
-    h_zh = float(zh_s.get("size", 56)) * 1.15 * scale
-    h_ja = float(ja_s.get("size", 34)) * 1.15 * scale
-    total = h_ja + gap + h_zh
-    top = h - 14 - total
-    if top < 6:
-        scale *= max(0.35, (h - 20) / max(1.0, total))
-        gap = float(styles.get("gap", 10)) * scale
-        h_zh = float(zh_s.get("size", 56)) * 1.15 * scale
-        h_ja = float(ja_s.get("size", 34)) * 1.15 * scale
-        total = h_ja + gap + h_zh
-        top = h - 10 - total
-    zh_cy = top + h_ja + gap + h_zh / 2.0
-    ja_cy = top + h_ja / 2.0
-    _pil_draw_styled_line(bg, "即使知道也停不下来", zh_s, w / 2.0, zh_cy, px_scale=scale)
-    _pil_draw_styled_line(bg, "わかっても止まらない", ja_s, w / 2.0, ja_cy, px_scale=scale)
+    # 两行加起来超过预览高度就整体缩小，保证都能看到（位置仍按对齐/边距计算）
+    need = (float(zh_s.get("size", 56)) + float(ja_s.get("size", 42))) * 1.15 * scale
+    if need > h - 14:
+        scale *= max(0.3, (h - 14) / max(1.0, need))
+    for text, st in (("即使知道也停不下来", zh_s), ("わかっても止まらない", ja_s)):
+        cx, cy = _aligned_line_center(st, text, w, h, scale)
+        half = float(st.get("size", 42)) * scale * 0.55
+        cy = max(4 + half, min(h - 4 - half, cy))
+        _pil_draw_styled_line(bg, text, st, cx, cy, px_scale=scale)
     return bg.convert("RGB")
 
 
@@ -2852,7 +2972,10 @@ class KoeSubGUI(tk.Tk):
         try:
             mapped = bool(self.shortcut_card.winfo_manager())
             if visible and not mapped:
-                self.shortcut_card.pack(side="bottom", fill="x", pady=(8, 0))
+                try:
+                    self.shortcut_card.pack(side="bottom", fill="x", pady=(8, 0), before=self._video_holder)
+                except Exception:
+                    self.shortcut_card.pack(side="bottom", fill="x", pady=(8, 0))
             elif not visible and mapped:
                 self.shortcut_card.pack_forget()
         except Exception:
@@ -3576,6 +3699,7 @@ class KoeSubGUI(tk.Tk):
                   activebackground=C_BORDER, relief="flat", bd=0, padx=8, pady=3, font=F(8), cursor="hand2").pack(side="right", padx=(0, 6))
 
         holder = tk.Frame(lw, bg="#000000", height=252)
+        self._video_holder = holder
         holder.pack(fill="x")
         holder.pack_propagate(False)
         self.video_canvas = tk.Canvas(holder, bg="#000000", highlightthickness=0, bd=0, cursor="hand2")
@@ -3607,7 +3731,7 @@ class KoeSubGUI(tk.Tk):
         self._split_before_big = None
 
         ctrl = tk.Frame(lw, bg=C_CARD)
-        ctrl.pack(fill="x", pady=(0, 4))
+        ctrl.pack(fill="x", pady=(0, 4), before=holder)
         self.btn_play = tk.Button(ctrl, text="▶ 播放", command=self._toggle_play, bg=C_ACCENT, fg=C_ON_ACCENT,
                                   activebackground=C_ACCENT_DARK, activeforeground=C_ON_ACCENT, relief="flat", bd=0,
                                   padx=12, pady=5, font=F(9, True), cursor="hand2")
@@ -3633,8 +3757,13 @@ class KoeSubGUI(tk.Tk):
         tk.Button(ctrl, text="−", command=lambda: self._zoom_video(-1), bg=C_SOFT, fg=C_TEXT,
                   activebackground=C_BUTTON_HOVER, relief="flat", bd=0, padx=5, pady=5, font=F(8), cursor="hand2").pack(side="right")
 
-        self.play_pb = ttk.Progressbar(lw, maximum=1000, mode="determinate", style="Horizontal.TProgressbar")
-        self.play_pb.pack(fill="x", pady=(0, 4))
+        self.play_pb = ttk.Progressbar(lw, maximum=1000, mode="determinate", style="Horizontal.TProgressbar",
+                                       cursor="hand2")
+        self.play_pb.pack(fill="x", pady=(0, 4), before=holder)
+        # 进度条支持点击 / 拖动直接跳转（拖动时 60ms 节流刷新帧，松手立即显示目标帧，播放中松手继续播放）
+        self.play_pb.bind("<Button-1>", self._on_progress_click)
+        self.play_pb.bind("<B1-Motion>", self._on_progress_drag)
+        self.play_pb.bind("<ButtonRelease-1>", self._on_progress_release)
 
         keys = tk.Frame(lw, bg=C_SOFT, highlightbackground=C_BORDER, highlightthickness=1)
         self.shortcut_card = keys
@@ -4209,8 +4338,9 @@ class KoeSubGUI(tk.Tk):
 
     def _video_target_size(self, w: int, h: int):
         cw, ch = self._video_view_size()
-        fit = min(cw / float(max(1, w)), ch / float(max(1, h)))
-        scale = max(0.02, fit * self._video_zoom)
+        # 铺满窗口（cover）：取较大的缩放比，让画面盖满整个视频区、不留黑边（等比不拉伸，超出部分裁切，可拖动看）
+        cover = max(cw / float(max(1, w)), ch / float(max(1, h)))
+        scale = max(0.02, cover * self._video_zoom)
         return max(2, int(round(w * scale))), max(2, int(round(h * scale)))
 
     def _set_video_message(self, text: str):
@@ -4230,11 +4360,9 @@ class KoeSubGUI(tk.Tk):
             self.video_canvas.itemconfigure(self._video_item, state="hidden")
             self.video_canvas.itemconfigure(self._video_photo_item, image=photo, state="normal")
             cw, ch = self._video_view_size()
-            if self._video_zoom <= 1.001:
-                self._video_pan_x = 0.0
-                self._video_pan_y = 0.0
-            mx = max(0.0, (tw - cw) / 2.0 + 24.0)
-            my = max(0.0, (th - ch) / 2.0 + 24.0)
+            # 画面比视口大（铺满裁切 / 放大后）时允许拖动平移，最多拖到画面边缘贴合视口边缘
+            mx = max(0.0, (tw - cw) / 2.0)
+            my = max(0.0, (th - ch) / 2.0)
             self._video_pan_x = max(-mx, min(mx, self._video_pan_x))
             self._video_pan_y = max(-my, min(my, self._video_pan_y))
             self.video_canvas.coords(self._video_photo_item, cw / 2.0 + self._video_pan_x, ch / 2.0 + self._video_pan_y)
@@ -4342,7 +4470,11 @@ class KoeSubGUI(tk.Tk):
             cue[3] = (px, py)
             self._draw_sub_overlay()
             return
-        if not self._video_drag or self._video_zoom <= 1.001:
+        if not self._video_drag:
+            return
+        cw, ch = self._video_view_size()
+        tw, th = getattr(self, "_video_item_size", (0, 0)) or (0, 0)
+        if tw <= cw + 1 and th <= ch + 1:
             return
         x0, y0, px, py = self._video_drag
         dx, dy = event.x - x0, event.y - y0
@@ -4356,9 +4488,11 @@ class KoeSubGUI(tk.Tk):
     def _on_video_motion(self, event):
         bb = getattr(self, "_sub_bbox", None)
         try:
+            cw, ch = self._video_view_size()
+            tw, th = getattr(self, "_video_item_size", (0, 0)) or (0, 0)
             if bb and bb[0] <= event.x <= bb[2] and bb[1] <= event.y <= bb[3]:
                 self.video_canvas.config(cursor="fleur")
-            elif self._video_zoom > 1.001:
+            elif tw > cw + 1 or th > ch + 1:
                 self.video_canvas.config(cursor="fleur")
             else:
                 self.video_canvas.config(cursor="hand2")
@@ -4502,6 +4636,22 @@ class KoeSubGUI(tk.Tk):
         py = max(0.0, min(1080.0, (cy - ry) / rh * 1080.0))
         return int(round(px)), int(round(py))
 
+    def _visible_video_rect(self):
+        """视频画面在画布内实际可见的区域（铺满裁切 / 放大平移后 = 画面与视口的交集）。
+        未拖动 \pos 的字幕按各自对齐方式贴在这个可见区域边缘，保证任何窗口比例下都看得见。"""
+        rx, ry, rw, rh = self._canvas_video_rect()
+        try:
+            cw, ch = self._video_view_size()
+        except Exception:
+            return rx, ry, rw, rh
+        x0 = max(0.0, rx)
+        y0 = max(0.0, ry)
+        x1 = min(float(cw), rx + rw)
+        y1 = min(float(ch), ry + rh)
+        if x1 - x0 < 20.0 or y1 - y0 < 20.0:
+            return rx, ry, rw, rh
+        return x0, y0, x1 - x0, y1 - y0
+
     def _draw_sub_overlay(self):
         c = getattr(self, "video_canvas", None)
         if c is None:
@@ -4536,6 +4686,7 @@ class KoeSubGUI(tk.Tk):
         rx, ry, rw, rh = self._canvas_video_rect()
         if rw <= 10 or rh <= 10:
             return
+        vx, vy, vw, vh = self._visible_video_rect()
         k = rh / 1080.0
         ja, zh = split_cue_languages(txt)
         lines = []
@@ -4601,38 +4752,47 @@ class KoeSubGUI(tk.Tk):
         gap = max(2.0, rh * float(SUB_STYLES.get("gap", 10)) / 1080.0)
         prim_lang = "zh" if any(l == "zh" for _t, l in lines) else ("ja" if any(l == "ja" for _t, l in lines) else lines[0][1])
         prim_idx = next((i for i, (_t, l) in enumerate(lines) if l == prim_lang), 0)
-        ps = _style(prim_lang)
-        align = _si(ps.get("align", 2), 2)
-        if align < 1 or align > 9:
-            align = 2
-        arow, acol = (align - 1) // 3, (align - 1) % 3
-        mv_prim = float(ps.get("margin_v", 48)) * k
-        if arow == 0:
-            y_prim = ry + rh - mv_prim - _h(ps) / 2.0
-        elif arow == 1:
-            y_prim = ry + rh / 2.0
-        else:
-            y_prim = ry + mv_prim + _h(ps) / 2.0
+        gap = max(2.0, rh * float(SUB_STYLES.get("gap", 10)) / 1080.0)
         hs = [_h(_style(l)) for _t, l in lines]
-        ys = [0.0] * len(lines)
-        ys[prim_idx] = y_prim
-        for i in range(prim_idx - 1, -1, -1):
-            ys[i] = ys[i + 1] - hs[i + 1] / 2.0 - gap - hs[i] / 2.0
-        for i in range(prim_idx + 1, len(lines)):
-            ys[i] = ys[i - 1] + hs[i - 1] / 2.0 + gap + hs[i] / 2.0
-        yb = (ys[0] + ys[-1]) / 2.0
+        ys = []
+        x_cols = []
         if pos:
+            # 用户拖动过：整块（各语言行相对间距不变）堆叠在 \pos 处
             px, py = float(pos[0]), float(pos[1])
             cx = rx + px / 1920.0 * rw
-            dy_shift = (ry + py / 1080.0 * rh) - yb
-            ys = [y + dy_shift for y in ys]
-            yb = ry + py / 1080.0 * rh
+            yb_target = ry + py / 1080.0 * rh
+            ys = [0.0] * len(lines)
+            ys[prim_idx] = 0.0
+            for i in range(prim_idx - 1, -1, -1):
+                ys[i] = ys[i + 1] - hs[i + 1] / 2.0 - gap - hs[i] / 2.0
+            for i in range(prim_idx + 1, len(lines)):
+                ys[i] = ys[i - 1] + hs[i - 1] / 2.0 + gap + hs[i] / 2.0
+            yb0 = (ys[0] + ys[-1]) / 2.0
+            ys = [yb_target + (y - yb0) for y in ys]
+            yb = yb_target
+            x_cols = [1] * len(lines)
         else:
-            cx = rx + rw / 2.0
-
+            # 未拖动：每一行独立按自己样式的 Alignment(小键盘 1~9) + MarginV 定位（日文默认 8 顶部、中文默认 2 底部）
+            # 参考的是画面「可见区域」(vx,vy,vw,vh)，铺满裁切时字幕不会跑到视口外
+            for (_t, lang) in lines:
+                s = _style(lang)
+                al = _si(s.get("align", 2), 2)
+                if al < 1 or al > 9:
+                    al = 2
+                arow_i, acol_i = (al - 1) // 3, (al - 1) % 3
+                mv_i = float(s.get("margin_v", 48)) * k
+                hh = _h(s)
+                if arow_i == 0:
+                    ys.append(vy + vh - mv_i - hh / 2.0)
+                elif arow_i == 1:
+                    ys.append(vy + vh / 2.0)
+                else:
+                    ys.append(vy + mv_i + hh / 2.0)
+                x_cols.append(acol_i)
+            cx = vx + vw / 2.0
+            yb = sum(ys) / len(ys)
 
         groups = []
-        bbox = [1e9, 1e9, -1e9, -1e9]
         for (text, lang), cy_ in zip(lines, ys):
             s = _style(lang)
             fnt = _font(s)
@@ -4672,29 +4832,36 @@ class KoeSubGUI(tk.Tk):
                 sh = _ct(text, s.get("shadow", "#000000"), cx + sh_px, cy_ + sh_px, "subov_shadow")
                 c.tag_lower(sh, main)
                 group.append(sh)
-            groups.append((group, main, s.get("color", "#FFFFFF")))
+            groups.append((group, main, s.get("color", "#FFFFFF"), lang))
+        # 未拖动时：左对齐(1/4/7) / 右对齐(3/6/9) 按各自 MarginL/MarginR 贴边（每行独立处理，整块平移）
+        if not pos:
+            for (text, lang), _cy, col, (group, main, _col, _lang) in zip(lines, ys, x_cols, groups):
+                if col not in (0, 2):
+                    continue
+                s = _style(lang)
+                m_lr = float(s.get("margin_l" if col == 0 else "margin_r", 60)) * k
+                bb = c.bbox(main)
+                if not bb:
+                    continue
+                target = (vx + m_lr) if col == 0 else (vx + vw - m_lr)
+                dx = (target - bb[0]) if col == 0 else (target - bb[2])
+                if abs(dx) > 0.5:
+                    for it in group:
+                        try:
+                            c.move(it, dx, 0)
+                        except Exception:
+                            pass
+        # 所有主文字压在描边/阴影之上
+        for _group, main, _col, _lang in groups:
+            c.tag_raise(main)
+        bbox = [1e9, 1e9, -1e9, -1e9]
+        for _group, main, _col, _lang in groups:
             bb = c.bbox(main)
             if bb:
                 bbox[0] = min(bbox[0], bb[0])
                 bbox[1] = min(bbox[1], bb[1])
                 bbox[2] = max(bbox[2], bb[2])
                 bbox[3] = max(bbox[3], bb[3])
-        # 未拖动时按对齐方式处理左/右对齐
-        if not pos and acol in (0, 2) and bbox[0] < 1e8:
-            m_lr = float(ps.get("margin_l" if acol == 0 else "margin_r", 60)) * k
-            target = (rx + m_lr) if acol == 0 else (rx + rw - m_lr)
-            dx = (target - bbox[0]) if acol == 0 else (target - bbox[2])
-            if abs(dx) > 0.5:
-                try:
-                    c.move("subov", dx, 0)
-                except Exception:
-                    pass
-                cx += dx
-                bbox[0] += dx
-                bbox[2] += dx
-        # 所有主文字压在描边/阴影之上
-        for _group, main, _col in groups:
-            c.tag_raise(main)
         if bbox[0] < 1e8:
             pad = max(8, S(4))
             self._sub_bbox = (bbox[0] - pad, bbox[1] - pad, bbox[2] + pad, bbox[3] + pad)
@@ -5123,6 +5290,70 @@ class KoeSubGUI(tk.Tk):
             self._show_frame(t, force=True)
         except Exception:
             pass
+
+    def _progress_time_at(self, x) -> float:
+        """进度条 x 像素位置 → 视频时间（秒）。"""
+        try:
+            w = max(1, self.play_pb.winfo_width())
+            frac = max(0.0, min(1.0, float(x) / float(w)))
+        except Exception:
+            frac = 0.0
+        dur = self._preview_duration if self._preview_duration > 0 else self._fallback_duration()
+        return frac * max(0.0, float(dur or 0))
+
+    def _on_progress_click(self, event):
+        try:
+            if not self.preview_video and not self.preview_cues:
+                return "break"
+            self._prog_drag = True
+            self._prog_resume = bool(self._preview_playing)
+            if self._preview_playing:
+                self._pause()
+            t = self._progress_time_at(event.x)
+            self._seek_to(t, frame=False)
+            self._drag_target_t = t
+            if getattr(self, "_drag_seek_job", None) is None:
+                try:
+                    self._drag_seek_job = self.after(60, self._flush_drag_seek)
+                except Exception:
+                    self._drag_seek_job = None
+        except Exception:
+            pass
+        return "break"
+
+    def _on_progress_drag(self, event):
+        try:
+            if not getattr(self, "_prog_drag", False):
+                return "break"
+            t = self._progress_time_at(event.x)
+            self._seek_to(t, frame=False)
+            self._drag_target_t = t
+            if getattr(self, "_drag_seek_job", None) is None:
+                try:
+                    self._drag_seek_job = self.after(60, self._flush_drag_seek)
+                except Exception:
+                    self._drag_seek_job = None
+        except Exception:
+            pass
+        return "break"
+
+    def _on_progress_release(self, event):
+        try:
+            self._prog_drag = False
+            if getattr(self, "_drag_seek_job", None) is not None:
+                try:
+                    self.after_cancel(self._drag_seek_job)
+                except Exception:
+                    pass
+                self._drag_seek_job = None
+            self._flush_drag_seek()
+            if getattr(self, "_prog_resume", False):
+                self._prog_resume = False
+                if self.preview_video and not self._preview_playing:
+                    self._toggle_play()
+        except Exception:
+            pass
+        return "break"
 
     def _seek_to(self, t: float, select_at: bool = False, frame: bool = True):
         dur = self._preview_duration if self._preview_duration > 0 else self._fallback_duration()
