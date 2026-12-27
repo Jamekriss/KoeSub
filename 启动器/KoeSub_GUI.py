@@ -3098,6 +3098,38 @@ class KoeSubGUI(tk.Tk):
         else:
             self._open_shortcut_popup()
 
+    def _center_toplevel(self, win, width=None, height=None, min_w=360, min_h=180, margin=40):
+        """把弹窗按内容/指定尺寸居中到主窗口（主窗口不可见时居中到屏幕），并限制在屏幕可见区域内。"""
+        try:
+            win.update_idletasks()
+            sw = int(win.winfo_screenwidth() or 1920)
+            sh = int(win.winfo_screenheight() or 1080)
+            px, py, pw, ph = 0, 0, sw, sh
+            try:
+                if self.winfo_viewable() and self.winfo_width() > 100 and self.winfo_height() > 100:
+                    px, py, pw, ph = self.winfo_rootx(), self.winfo_rooty(), self.winfo_width(), self.winfo_height()
+            except Exception:
+                pass
+            req_w = int(win.winfo_reqwidth())
+            req_h = int(win.winfo_reqheight())
+            w = int(width) if width else req_w
+            h = int(height) if height else req_h
+            max_w = max(320, sw - 2 * margin)
+            max_h = max(200, sh - 2 * margin)
+            w = max(int(min_w), min(w, max_w))
+            h = max(int(min_h), min(h, max_h))
+            if pw > 100 and ph > 100:
+                x = px + (pw - w) // 2
+                y = py + (ph - h) // 2
+            else:
+                x = (sw - w) // 2
+                y = (sh - h) // 2
+            x = max(margin, min(x, sw - w - margin))
+            y = max(margin, min(y, sh - h - margin))
+            win.geometry(f"{w}x{h}+{x}+{y}")
+        except Exception:
+            pass
+
     def _open_shortcut_popup(self):
         try:
             self._close_shortcut_popup()
@@ -3138,16 +3170,7 @@ class KoeSubGUI(tk.Tk):
                     win.update_idletasks()
                     bw = max(win.winfo_reqwidth(), box.winfo_reqwidth())
                     bh = max(win.winfo_reqheight(), box.winfo_reqheight() + 4)
-                    btn = getattr(self, "btn_shortcut", None)
-                    if btn is not None and btn.winfo_exists():
-                        bww = btn.winfo_width()
-                        by = btn.winfo_rooty() + btn.winfo_height() + 6
-                        x = btn.winfo_rootx() + bww // 2 - bw // 2
-                        x = min(self.winfo_screenwidth() - bw - 10, max(10, x))
-                    else:
-                        x = max(10, self.winfo_rootx() + 120)
-                        by = self.winfo_rooty() + 80
-                    win.geometry(f"{int(bw)}x{int(bh)}+{int(x)}+{int(by)}")
+                    self._center_toplevel(win, bw, bh, min_w=200, min_h=120, margin=20)
                     win.lift()
                 except Exception:
                     pass
@@ -6662,9 +6685,9 @@ class KoeSubGUI(tk.Tk):
             win.transient(self)
         except Exception:
             pass
-        ww = min(S(920), int(self.winfo_screenwidth() * 0.94))
-        wh = min(S(620), int(self.winfo_screenheight() * 0.90))
-        win.geometry(f"{ww}x{wh}")
+        ww = min(S(920), int(self.winfo_screenwidth() * 0.88))
+        wh = min(S(620), int(self.winfo_screenheight() * 0.84))
+        self._center_toplevel(win, ww, wh, min_w=640, min_h=420)
         state = {"key": focus if focus in ("zh", "ja") else "zh",
                  "work": json.loads(json.dumps(SUB_STYLES, ensure_ascii=False)), "photo": None}
         state["work"].setdefault("gap", 10)
@@ -7360,14 +7383,7 @@ class KoeSubGUI(tk.Tk):
         dlg.bind("<Return>", _ok)
         dlg.bind("<Escape>", lambda e: dlg.destroy())
         _sync_unit()
-        try:
-            dlg.update_idletasks()
-            w_, h_ = dlg.winfo_reqwidth(), dlg.winfo_reqheight()
-            x_ = self.winfo_rootx() + max(0, (self.winfo_width() - w_) // 2)
-            y_ = self.winfo_rooty() + max(0, (self.winfo_height() - h_) // 3)
-            dlg.geometry(f"+{int(x_)}+{int(y_)}")
-        except Exception:
-            pass
+        self._center_toplevel(dlg, min_w=420, min_h=320)
         ent_time.focus_set()
         ent_time.select_range(0, "end")
         try:
@@ -7492,6 +7508,7 @@ class KoeSubGUI(tk.Tk):
                   relief="flat", bd=0, padx=12, pady=4, font=F(9), cursor="hand2").pack(side="right")
         e1.bind("<Return>", lambda e: _find_next())
         e2.bind("<Return>", lambda e: _replace_all())
+        self._center_toplevel(dlg, min_w=440, min_h=180)
 
     def _save_export_prefs(self):
         try:
@@ -9529,13 +9546,7 @@ class KoeSubGUI(tk.Tk):
         self._button(btns, "取消", cancel).pack(side="right", padx=(0, 6))
         top.bind("<Escape>", cancel)
         top.bind("<Return>", ok)
-        try:
-            top.update_idletasks()
-            x = self.winfo_rootx() + (self.winfo_width() - top.winfo_reqwidth()) // 2
-            y = self.winfo_rooty() + (self.winfo_height() - top.winfo_reqheight()) // 3
-            top.geometry("+%d+%d" % (max(0, x), max(0, y)))
-        except Exception:
-            pass
+        self._center_toplevel(top, min_w=360, min_h=150)
         ent.focus_set()
         ent.select_range(0, "end")
         self.wait_window(top)
@@ -9572,13 +9583,7 @@ class KoeSubGUI(tk.Tk):
         self._button(btns, "取消", cancel).pack(side="left")
         top.bind("<Escape>", cancel)
         top.bind("<Return>", ok)
-        try:
-            top.update_idletasks()
-            x = self.winfo_rootx() + (self.winfo_width() - top.winfo_reqwidth()) // 2
-            y = self.winfo_rooty() + (self.winfo_height() - top.winfo_reqheight()) // 3
-            top.geometry("+%d+%d" % (max(0, x), max(0, y)))
-        except Exception:
-            pass
+        self._center_toplevel(top, min_w=420, min_h=180)
         if ents:
             ents[0].focus_set()
         self.wait_window(top)
@@ -9816,50 +9821,42 @@ class KoeSubGUI(tk.Tk):
         return self._show_nsfw_disclaimer(require_agree=False)
 
     def _show_nsfw_disclaimer(self, require_agree: bool = True) -> bool:
-        """显示完整免责声明弹窗；require_agree=True 时必须勾选同意才可返回 True。"""
+        """显示完整免责声明弹窗；开启时必须阅读满 30 秒倒计时后才能点击「同意并开启」。"""
         win = tk.Toplevel(self)
-        win.title("NSFW 词库免责声明与合规提示")
+        win.title(i18("NSFW 词库免责声明与合规提示"))
         win.configure(bg=C_BG)
-        win.transient(self)
         try:
-            win.grab_set()
+            win.transient(self)
         except Exception:
             pass
-        try:
-            w = max(640, min(860, int(self.winfo_width() * 0.72)))
-            h = max(520, min(720, int(self.winfo_height() * 0.78)))
-        except Exception:
-            w, h = 720, 600
-        win.geometry("%dx%d" % (w, h))
-        win.minsize(600, 480)
-        head = tk.Label(win, text="使用 NSFW 词库前请完整阅读以下免责声明", bg=C_BG, fg=C_TEXT, font=F(11, True), anchor="w")
-        head.pack(fill="x", padx=16, pady=(14, 6))
+        sw = int(win.winfo_screenwidth() or 1920)
+        sh = int(win.winfo_screenheight() or 1080)
+        w = max(620, min(S(900), int(sw * 0.80)))
+        h = max(480, min(S(700), int(sh * 0.82)))
+        result = {"ok": False, "remain": 30 if require_agree else 0}
+        # 先固定头部/底部区域，再让正文 Text 占用剩余空间，避免按钮被挤出窗口
+        head = tk.Label(win, text=i18("使用 NSFW 词库前请完整阅读以下免责声明（需阅读满 30 秒后才可同意）"),
+                        bg=C_BG, fg=C_TEXT, font=F(11, True), anchor="w")
+        head.pack(side="top", fill="x", padx=16, pady=(14, 6))
+        brow = tk.Frame(win, bg=C_BG)
+        brow.pack(side="bottom", fill="x", padx=16, pady=(4, 12))
         body = tk.Frame(win, bg=C_CARD, highlightbackground=C_BORDER, highlightthickness=1)
-        body.pack(fill="both", expand=True, padx=16, pady=(0, 8))
+        body.pack(side="top", fill="both", expand=True, padx=16, pady=(0, 8))
         txt = tk.Text(body, wrap="word", font=F(9), bg=C_CARD, fg=C_TEXT, relief="flat", bd=0, padx=12, pady=10,
-                      highlightthickness=0)
+                      highlightthickness=0, height=12)
         sb = ttk.Scrollbar(body, orient="vertical", command=txt.yview)
         txt.configure(yscrollcommand=sb.set)
         sb.pack(side="right", fill="y")
         txt.pack(side="left", fill="both", expand=True)
-        txt.insert("1.0", self.NSFW_DISCLAIMER_TEXT)
+        try:
+            _dtext = i18n.nsfw_disclaimer_text() if (i18n is not None and hasattr(i18n, "nsfw_disclaimer_text")) else self.NSFW_DISCLAIMER_TEXT
+        except Exception:
+            _dtext = self.NSFW_DISCLAIMER_TEXT
+        txt.insert("1.0", _dtext)
         txt.configure(state="disabled")
-        result = {"ok": False}
-        if require_agree:
-            agree_var = tk.BooleanVar(value=False)
-            arow = tk.Frame(win, bg=C_BG)
-            arow.pack(fill="x", padx=16, pady=(0, 4))
-            ag = NiceCheck(arow, text="我已完整阅读、理解并同意上述免责声明全部条款，且将仅用于合法个人用途",
-                           variable=agree_var, bg=C_BG, activebackground=C_BG, fg=C_TEXT, selectcolor=C_ACCENT,
-                           font=F(9), anchor="w", cursor="hand2")
-            ag.pack(anchor="w")
-        else:
-            agree_var = None
-        brow = tk.Frame(win, bg=C_BG)
-        brow.pack(fill="x", padx=16, pady=(4, 12))
+        txt.yview_moveto(0.0)
         def _accept():
-            if require_agree and agree_var is not None and not agree_var.get():
-                messagebox.showwarning("KoeSub", "请先勾选“我已阅读并同意上述免责声明全部条款”后再开启。", parent=win)
+            if require_agree and result["remain"] > 0:
                 return
             result["ok"] = True
             try:
@@ -9872,14 +9869,41 @@ class KoeSubGUI(tk.Tk):
                 win.destroy()
             except Exception:
                 pass
+        btn_ok = None
+        lbl_count = None
         if require_agree:
-            btn_ok = self._button(brow, "同意并开启", _accept, kind="primary")
-        else:
-            btn_ok = None
-        self._button(brow, "关闭" if not require_agree else "取消 / 不同意", _cancel, kind="ghost" if not require_agree else None).pack(side="right")
-        if btn_ok is not None:
+            btn_ok = self._button(brow, "{} (30s)".format(i18("我同意")), _accept, kind="primary")
+            btn_ok.configure(state="disabled", disabledforeground=C_MUTED)
             btn_ok.pack(side="right", padx=(0, 8))
+            lbl_count = tk.Label(brow, text=i18("请完整阅读免责声明，倒计时结束后才能点击我同意"),
+                                 bg=C_BG, fg=C_MUTED, font=F(8), anchor="w")
+            lbl_count.pack(side="left")
+        self._button(brow, i18("关闭") if not require_agree else i18("取消 / 不同意"), _cancel, kind="ghost" if not require_agree else None).pack(side="right")
         win.protocol("WM_DELETE_WINDOW", _cancel)
+        win.minsize(560, 420)
+        self._center_toplevel(win, w, h, min_w=560, min_h=420)
+        try:
+            win.grab_set()
+        except Exception:
+            pass
+        if require_agree and btn_ok is not None:
+            def _tick():
+                if not win.winfo_exists():
+                    return
+                result["remain"] = max(0, int(result["remain"]) - 1)
+                if result["remain"] > 0:
+                    try:
+                        btn_ok.configure(text="{} ({})".format(i18("我同意"), str(result["remain"]) + "s"))
+                    except Exception:
+                        pass
+                    win.after(1000, _tick)
+                else:
+                    try:
+                        btn_ok.configure(text=i18("我同意"), state="normal", cursor="hand2")
+                        lbl_count.configure(text=i18("倒计时结束：请确认已阅读并理解全部条款后点击底部「我同意」"), fg=C_TEXT)
+                    except Exception:
+                        pass
+            win.after(1000, _tick)
         try:
             win.wait_window()
         except Exception:
@@ -9890,11 +9914,11 @@ class KoeSubGUI(tk.Tk):
         was = bool(GUI_PREFS.get("nsfw_mode", False)) and bool(GUI_PREFS.get("nsfw_consent", False))
         on = bool(self.var_nsfw.get()) if hasattr(self, "var_nsfw") else bool(GUI_PREFS.get("nsfw_mode", False))
         if on and not was:
+            try:
+                self.var_nsfw.set(False)
+            except Exception:
+                pass
             if not self._show_nsfw_disclaimer(require_agree=True):
-                try:
-                    self.var_nsfw.set(False)
-                except Exception:
-                    pass
                 on = False
                 GUI_PREFS["nsfw_mode"] = False
                 try:
@@ -9904,6 +9928,11 @@ class KoeSubGUI(tk.Tk):
                 except Exception:
                     pass
                 return
+            try:
+                self.var_nsfw.set(True)
+            except Exception:
+                pass
+            on = True
             GUI_PREFS["nsfw_consent"] = True
         GUI_PREFS["nsfw_mode"] = on
         try:
@@ -9918,9 +9947,15 @@ class KoeSubGUI(tk.Tk):
         try:
             if hasattr(self, "lbl_nsfw_warn"):
                 if on:
-                    self.lbl_nsfw_warn.configure(fg=C_BAD, text="⚠ NSFW 词库已开启：仅用于个人学习研究；禁止任何违法用途，使用者自行承担全部责任。")
+                    _src = "NSFW 词库已开启：仅用于个人学习研究；禁止任何违法用途，使用者自行承担全部责任。"
+                    self.lbl_nsfw_warn._i18n_src = _src
+                    self.lbl_nsfw_warn._i18n_last = i18(_src)
+                    self.lbl_nsfw_warn.configure(fg=C_BAD, text=i18(_src))
                 else:
-                    self.lbl_nsfw_warn.configure(fg=C_MUTED, text="NSFW 词库当前已隐藏（默认）。如需显示，请勾选上方选项并阅读、同意免责声明。")
+                    _src = "NSFW 词库当前已隐藏（默认）。如需显示，请勾选上方选项并阅读、同意免责声明。"
+                    self.lbl_nsfw_warn._i18n_src = _src
+                    self.lbl_nsfw_warn._i18n_last = i18(_src)
+                    self.lbl_nsfw_warn.configure(fg=C_MUTED, text=i18(_src))
         except Exception:
             pass
         try:
@@ -9929,7 +9964,7 @@ class KoeSubGUI(tk.Tk):
             pass
         try:
             if hasattr(self, "var_status"):
-                self.var_status.set("NSFW 词库：开启" if on else "NSFW 词库：关闭（默认隐藏）")
+                self.var_status.set(i18("NSFW 词库：开启") if on else i18("NSFW 词库：关闭（默认隐藏）"))
         except Exception:
             pass
     # --------------------------------------------------------------- 日志页
