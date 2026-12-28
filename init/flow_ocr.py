@@ -678,15 +678,20 @@ def _glyph_segments_for_row(roi, n_wide, n_all=None, trim_front=False, trim_back
         pitch = float(np.median(dcs)) if dcs else pitch0
         if pitch <= 0:
             pitch = pitch0
-        # 原文句首/句尾有标点时，把画面对应的窄字框剥掉（即使当前字框数暂时少于 n_wide，
-        # 比如句尾问号占一个框、同时又有连字被并宽，需要先剥标点再拆宽）；中间夹着的窄块保留，
+        # 从两端剥掉句首/句尾标点：比汉字窄的端点字框；如果原文没识别出句首标点
+        # （OCR 可能漏掉引号）但画面里确实有，也要按多出来的字框剥掉；极窄端点（<0.6 字距）
+        # 即使字数暂时偏少也先剥（例如句尾问号占框同时有连字被并宽）。中间窄块保留，
         # 后面若凑不出严格字数会整行放弃（避免把偏旁碎块误当标点而错位补空格）
-        if trim_front:
-            while len(glyphs) > 1 and (glyphs[0][1] - glyphs[0][0] + 1) < 0.78 * pitch:
-                glyphs = glyphs[1:]
-        if trim_back:
-            while len(glyphs) > 1 and (glyphs[-1][1] - glyphs[-1][0] + 1) < 0.78 * pitch:
-                glyphs = glyphs[:-1]
+        while len(glyphs) > 1 and (
+            (len(glyphs) > n_wide and (glyphs[0][1] - glyphs[0][0] + 1) < 0.78 * pitch)
+            or (glyphs[0][1] - glyphs[0][0] + 1) < 0.60 * pitch
+        ):
+            glyphs = glyphs[1:]
+        while len(glyphs) > 1 and (
+            (len(glyphs) > n_wide and (glyphs[-1][1] - glyphs[-1][0] + 1) < 0.78 * pitch)
+            or (glyphs[-1][1] - glyphs[-1][0] + 1) < 0.60 * pitch
+        ):
+            glyphs = glyphs[:-1]
         guard = 0
         while len(glyphs) < n_wide and guard < 32:
             guard += 1
