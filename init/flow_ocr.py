@@ -601,13 +601,16 @@ def dedupe_ocr_cues(cues: list[dict], log=print) -> list[dict]:
 
 
 _WIDE_RE = re.compile(r"[\u3400-\u9fff]")
+# 允许补空格的整行可以带这些全角/常见标点；遇到英文/假名仍整行放弃
+_OCR_PUNCT_OK = set("，。！？、；：…—「」『』（）《》〈〉“”‘’·,.!?~～-－")
 
 
-def _ocr_glyph_boxes(roi):
+def _ocr_glyph_boxes(roi, strict=False):
     """在一行字幕裁剪里找「白字 + 黑描边」的字符外框（按列投影）。
 
     - 亮白 & 紧邻深色描边 才算是字：明亮背景（白衣服/灯光）没有黑描边，不会混进来；
     - 列投影按「有 ≥1 个像素」算，细横笔画（「一」）不会整字被吞掉而制造假空隙。
+    - strict=True 时提高白字阈值：白底/浅色背景会把相邻字的白色连成一块，需要更严的纯白阈值。
     返回 (glyphs, h) 或 None。"""
     import numpy as np
     mn = roi.min(axis=2)
@@ -616,7 +619,10 @@ def _ocr_glyph_boxes(roi):
     if p99 < 170:
         return None
     h = mn.shape[0]
-    th = max(165.0, min(238.0, p99 - 35.0))
+    if strict:
+        th = max(165.0, min(245.0, p99 - 8.0))
+    else:
+        th = max(165.0, min(238.0, p99 - 35.0))
     k = max(3, int(round(h * 0.10)) | 1)
     rim = cv2.dilate((gray < 95).astype(np.uint8), np.ones((k, k), np.uint8)) > 0
     mask = (mn > th) & rim
@@ -638,6 +644,43 @@ def _ocr_glyph_boxes(roi):
     # 固定 merge_gap=3px 会把「让我看看」并成一个 200px 大块，导致整行被放弃。
     # 左右偏旁被拆开的碎块交给 _merge_split_glyphs 按「窄块 + 紧邻 + 合计≈一字宽」合并。
     return runs, h
+
+
+def _glyph_segments_for_row(roi, n):
+    """把一行的列投影整理成恰好 n 个字框（偏旁碎块合并、连字拆宽、噪点过滤）。
+
+    先按原阈值尝试；原阈值因浅色背景粘连切不够字数时，再换 strict 阈值重试。
+    两种阈值都凑不出严格 n 个字框就返回 None（整行放弃）。"""
+    for strict in (False, True):
+        res = _ocr_glyph_boxes(roi, strict=strict)
+        if not res:
+            continue
+        runs, h = res
+        if len(runs) < 2:
+            continue
+        span = runs[-1][1] - runs[0][0] + 1
+        if span <= 0:
+            continue
+        pitch0 = span / float(max(n, 1))
+        minw = max(3, int(round(0.07 * pitch0)))
+        runs = [r for r in runs if (r[1] - r[0] + 1) >= minw]
+        if len(runs) < 2:
+            continue
+        glyphs = _merge_split_glyphs(runs, pitch0)
+        glyphs = _merge_split_glyphs(glyphs, pitch0)
+        guard = 0
+        while len(glyphs) < n and guard < 32:
+            guard += 1
+            idx = max(range(len(glyphs)), key=lambda i: glyphs[i][1] - glyphs[i][0] + 1)
+            a, b = glyphs[idx]
+            w = b - a + 1
+            if w < 1.65 * pitch0:
+                break
+            mid = (a + b) // 2
+            glyphs[idx:idx + 1] = [(a, mid), (mid + 1, b)]
+        if len(glyphs) == n:
+            return glyphs, h
+    return None
 
 
 def _merge_split_glyphs(glyphs, pitch):
@@ -663,11 +706,13 @@ def _pixel_spaces(text: str, cap, ev: dict) -> str:
     做法：把一行字幕切成字符外框、量出排字步距 pitch。
     汉字紧排时相邻字中心距≈pitch；原片打了空格的间隙中心距≈1.35~2.6*pitch。
     只要出现残缺字形或“既不是紧排也不是一个空格”的间距，整行放弃（宁可漏补，不乱补）。
-    只处理整行纯汉字；含假名/标点/英文的行保持 OCR 原文。"""
+    整行允许带标点（会跳过标点旁的间距，不把标点当空格）；含假名/英文的行保持 OCR 原文。"""
     import numpy as np
     if not text or len(text) < 4 or not cap or not cap.isOpened():
         return text
-    if not all(_WIDE_RE.match(ch) for ch in text):
+    if " " in text:
+        return text
+    if not all(_WIDE_RE.match(ch) or ch in _OCR_PUNCT_OK for ch in text):
         return text
     box = ev.get("box")
     if not box:
@@ -695,35 +740,28 @@ def _pixel_spaces(text: str, cap, ev: dict) -> str:
         roi = im[y0:y1, x0:x1]
         if roi.size < 10:
             return text
-        res = _ocr_glyph_boxes(roi)
+        n = len(text)
+        res = _glyph_segments_for_row(roi, n)
         if not res:
             return text
         glyphs, h = res
-        n = len(text)
-        # 允许合并前多出 1~2 个碎块（左右偏旁被拆），合并后必须与字数严格一一对应
-        if len(glyphs) < 3 or len(glyphs) < n - 2 or len(glyphs) > n + 2:
-            return text
-        cs = [(a + b) / 2.0 for a, b in glyphs]
-        dcs = [cs[i + 1] - cs[i] for i in range(len(cs) - 1)]
-        pitch = float(np.median(dcs))
-        if pitch <= 0 or not (0.5 * h <= pitch <= 1.6 * h):
-            return text
-        glyphs = _merge_split_glyphs(glyphs, pitch)
-        # 合并碎块后字形数必须 == 字数：多一个 / 少一个都说明认错了字（漏字、混入符号等），
-        # 逐字位置映射会整体错位 → 直接放弃，绝不按错位补空格（宁缺毋滥）
-        if len(glyphs) != n:
-            return text
+        # 合并碎块/拆开连字后字形数已严格 == 字数，字形与字符一一对应
         cs = [(a + b) / 2.0 for a, b in glyphs]
         ws = [b - a + 1 for a, b in glyphs]
         dcs = [cs[i + 1] - cs[i] for i in range(len(cs) - 1)]
         pitch = float(np.median(dcs))
         if pitch <= 0 or not (0.5 * h <= pitch <= 1.6 * h):
             return text
-        # 每个字形都必须是完整汉字（窄块=残缺/拆裂，排版判断不可信）
-        if any(w < 0.45 * pitch or w > 1.35 * pitch for w in ws):
-            return text
+        # 每个汉字字形都必须是完整字（窄块=残缺/拆裂，排版判断不可信）；标点允许更窄
+        for i, w in enumerate(ws):
+            if _WIDE_RE.match(text[i]):
+                if w < 0.45 * pitch or w > 1.35 * pitch:
+                    return text
         cand = []
         for i, d in enumerate(dcs):
+            # 标点旁的间距不参与“空格还是紧排”的判断（全角问号/引号中心距会偏小）
+            if not (_WIDE_RE.match(text[i]) and _WIDE_RE.match(text[i + 1])):
+                continue
             r = d / pitch
             # 紧排的中心距≈1.0*pitch；半角/全角空格的额外间距约 0.2~1.0*pitch。
             # 窄体字幕（如本片字宽 56px、字距 2~3px）的半个空格只有 1.25*pitch，
@@ -738,8 +776,7 @@ def _pixel_spaces(text: str, cap, ev: dict) -> str:
             return text
         out = text
         for i in reversed(cand):
-            gap_mid = (cs[i] + cs[i + 1]) / 2.0
-            k = int(round((gap_mid - cs[0]) / pitch + 0.5))
+            k = i + 1  # 字形与字符已严格一一对应，间隙 i 就落在字符 i 与 i+1 之间
             if k <= 0 or k >= len(out):
                 continue
             if out[k] == " " or out[k - 1] == " ":
