@@ -16,7 +16,7 @@ Local speech recognition (MOSS / Cohere), PP-OCRv6 hard-subtitle OCR, local LLM 
 | --- | --- | --- |
 | Main executable | `KoeSub.exe` (~85 MB) | For users who already have models / environments. |
 | Integration Pack (with core models) | `KoeSub-v0.7.3-Integration-Pack-With-Models.7z.001` ~ `.012` | Source, launchers, envs, MOSS, Whisper large-v3-turbo, Cohere C2 2.0, Sakura-Galtransl-7B-v3.7, llama.cpp Vulkan, PP-OCRv6 + FlowOCR runtime, vocab packs. |
-| No-Models Pack | `KoeSub-v0.7.3-No-Models.7z.001` ~ `.004` | Full app and environments without `init\models` / `init\flowocr_runtime`; download models from the GUI. |
+| No-Models Pack | `KoeSub-v0.7.3-No-Models.7z.001` ~ `.002` | Full app and environments without `init\models` / `init\flowocr_runtime`; download models from the GUI. |
 
 Download **all volumes** into one folder, then open `.001` with 7-Zip. Personal configs, logs, output subtitles and test media are not included.
 
