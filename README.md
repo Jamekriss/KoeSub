@@ -1,3 +1,5 @@
+> ✨ **如果这个项目帮到了你，欢迎 Star、在 B 站三连，或把新版界面截图分享给同样做字幕的朋友。艾莉西亚会在桌面等你回来。**
+
 # KoeSub · v0.7.3「V5 完全体」
 
 **本地 AI 字幕工作室 × 会陪你一整天的桌面萌宠艾莉西亚**
@@ -7,6 +9,12 @@
 [![Bilibili 演示视频](https://img.shields.io/badge/Bilibili-演示视频-BV1Ck2LzQEya-00A1D6?style=for-the-badge&logo=bilibili&logoColor=white)](https://www.bilibili.com/video/BV1Ck2LzQEya/)
 [![Release](https://img.shields.io/badge/Release-v0.7.3-FFB000?style=for-the-badge)](https://github.com/Jamekriss/KoeSub/releases/latest)
 [![使用说明](https://img.shields.io/badge/Docs-使用说明-2F81F7?style=for-the-badge)](docs/USAGE.md)
+
+## 🎬 先看片：KoeSub V5 宣传片
+
+[▶ 观看《KoeSub V5 完全体》宣传片（MP4，67 秒，1080p，自然口播解说）](https://github.com/Jamekriss/KoeSub/releases/download/v0.7.3/KoeSub_V5_Demo.mp4) · [Bilibili 演示视频 BV1Ck2LzQEya](https://www.bilibili.com/video/BV1Ck2LzQEya/)
+
+> 全程只用真实界面实拍，不叠加任何生成文案或合成画面；轻声口语解说：生成页五种对比方式 → 生成 → 预览/波形 → 缩放 → 校对修改与自动保存 → 调轴 → 日志 → 桌面上的艾莉西亚。
 
 ![KoeSub v0.7.3 V5 完全体](docs/images/hero_banner.png)
 
@@ -283,4 +291,3 @@ scripts\setup_flowocr.bat
 - **Issues**：https://github.com/Jamekriss/KoeSub/issues
 - **使用说明**：[docs/USAGE.md](docs/USAGE.md)
 
-如果这个项目帮到了你，欢迎 Star、在 B 站三连，或把新版界面截图分享给同样做字幕的朋友。艾莉西亚会在桌面等你回来。
