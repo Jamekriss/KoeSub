@@ -541,6 +541,45 @@ def _dedup_key(c: dict):
         return (0.0, 0.0, tx)
 
 
+def enforce_non_overlap(cues: list[dict], log=print, min_gap: float = 0.02) -> list[dict]:
+    """保证字幕时轴单调不重叠：下一条开始前至少留 min_gap 秒，结束上一条。
+
+    同一时间区间的日文/中文双语条视为一组同步裁剪，不能把同一句的两条互相压成 0 秒。"""
+    if len(cues) < 2:
+        return cues
+    groups, order = {}, []
+    for c in cues:
+        try:
+            s = float(c.get("start", 0.0)); e = float(c.get("end", s))
+        except Exception:
+            continue
+        key = (round(s, 2), round(e, 2))
+        if key not in groups:
+            groups[key] = [s, e, []]
+            order.append(key)
+        groups[key][2].append(c)
+    order.sort(key=lambda k: (groups[k][0], groups[k][1]))
+    fixed = 0
+    for i in range(len(order) - 1):
+        g = groups[order[i]]
+        ng = groups[order[i + 1]]
+        ns = float(ng[0])
+        if g[1] > ns - min_gap and ns > g[0]:
+            ne = ns - min_gap
+            if ne <= g[0] + 0.01:
+                ne = g[0] + 0.01
+            for c in g[2]:
+                c["end"] = round(ne, 3)
+            g[1] = ne
+            fixed += 1
+    out = []
+    for k in order:
+        out.extend(groups[k][2])
+    if fixed:
+        log(f"[时轴] 修正 {fixed} 处时间重叠（上一条结束压到下一条开始前 {int(min_gap * 1000)}ms）")
+    return out
+
+
 def dedupe_ocr_cues(cues: list[dict], log=print) -> list[dict]:
     """去掉同一时间码、仅引号/标点写法不同的重复 OCR 条（保留文字更完整的一条）。"""
     out, seen, removed = [], {}, 0
@@ -1586,6 +1625,7 @@ def process_one(video: Path, args, rt, env) -> int:
             c["text"] = normalize_ocr_quotes(c["text"])
         cues = balance_ocr_quotes(cues, log=log)
     cues = dedupe_ocr_cues(cues, log=log)
+    cues = enforce_non_overlap(cues, log=log)
 
     ja_cues = [c for c in cues if c.get("lang") == "ja"]
     zh_ocr_cues = [c for c in cues if c.get("lang") == "zh"]
