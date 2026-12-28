@@ -44,10 +44,10 @@
 | 版本 | 文件 | 说明 |
 | --- | --- | --- |
 | **程序主文件** | [`KoeSub.exe`](https://github.com/Jamekriss/KoeSub/releases/download/v0.7.3/KoeSub.exe) | 约 85 MB，单文件双击启动；适合已有 KoeSub 目录 / 模型 / 运行环境的用户更新。 |
-| **整合版（带核心模型）** | `KoeSub-v0.7.3-Integration-Pack-With-Models.7z.001` ~ `.012` | 解压即用：源码、启动脚本、`env` / `env_cohere`、MOSS、Whisper large-v3-turbo、Cohere C2 2.0、Sakura-Galtransl-7B-v3.7、llama.cpp Vulkan、PP-OCRv6 det/rec、FlowOCR 运行环境、术语词库与新版文档。 |
+| **整合版（带核心模型）** | `KoeSub-v0.7.3-Integration-Pack-With-Models.7z.001` ~ `.009` | 解压即用：源码、启动脚本、`env` / `env_cohere`、MOSS、Whisper large-v3-turbo、Cohere C2 2.0、Sakura-Galtransl-7B-v3.7、llama.cpp Vulkan、PP-OCRv6 det/rec、FlowOCR 运行环境、术语词库与新版文档。 |
 | **无模型版** | `KoeSub-v0.7.3-No-Models.7z.001` ~ `.002` | 完整程序、依赖环境、脚本、词库与文档，不含 `init\models` 与 `init\flowocr_runtime` 大模型；解压后进「模型管理」按需下载。 |
 
-> 分卷请**全部下载到同一个文件夹**，用 [7-Zip](https://www.7-zip.org/) 打开 `.001` 解压。缺一卷无法解压。压缩包不含旧日志、运行记录、字幕输出、测试素材与个人 `config.json`；解压后的目录名可以随意改。
+> 分卷请**全部下载到同一个文件夹**，用 [7-Zip](https://www.7-zip.org/) 打开 `.001` 解压。缺一卷无法解压。压缩包不含旧日志、运行记录、字幕输出与测试素材；`config.json` 为干净默认配置；解压后的目录名可以随意改。
 
 ---
 
@@ -246,7 +246,7 @@
 - **时间关怀**：早上好 / 下午好 / 晚上好 + 忙什么呢 / 干什么呢；早饭 / 午饭 / 晚饭提醒；23 点后注意身体、早休息。
 - **韩语转中文**：Whisper large-v3-turbo（默认）/ large-v3 / MOSS / C2 / C2 Nano × Sakura / GalTransl / Hy-MT3 / Qwen3-VL；输出中文 SRT、韩中双语 SRT / ASS；新增 `26.韩语转中文【可选识别+翻译】.bat`。
 - **预览校对细节**：12.5% 档位缩放、逐句修改即时应用、自动保存状态提示、`Ctrl+I` 调轴对话框、运行日志页。
-- **发布**：`KoeSub.exe` 最新版；带核心模型整合包（12 卷）；无模型包（2 卷，约 2.7 GB）；本 README、docs/USAGE.md 与全部界面截图重做。
+- **发布**：`KoeSub.exe` 最新版；带核心模型整合包（9 卷，约 17 GB）；无模型包（2 卷，约 2.7 GB）；本 README、docs/USAGE.md 与全部界面截图重做。
 
 ---
 
