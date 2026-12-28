@@ -59,10 +59,14 @@ def main():
     print(f"引擎就绪 {time.time()-t0:.1f}s  预设={sub.preset_name(preset)}")
     try:
         out = sub.translate_segs(segs, tr, batch=1)
-        base = os.path.splitext(src)[0]
+        try:
+            from out_ts import file_suffix as _ts_suffix
+        except Exception:
+            def _ts_suffix(): return ""
+        base = os.path.splitext(src)[0] + _ts_suffix()
         if outdir:
             os.makedirs(outdir, exist_ok=True)
-            base = os.path.join(outdir, os.path.basename(base))
+            base = os.path.join(outdir, os.path.basename(os.path.splitext(src)[0]) + _ts_suffix())
         zh = base + '.zh.srt'
         sub.write_srt(out, zh)
         bi = base + '.zh-ja.srt'

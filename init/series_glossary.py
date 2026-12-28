@@ -1448,22 +1448,7 @@ def resolve_names_before_translation(src: str, entry: dict | None, segs: list[di
         for c in cands:
             r = _kana_reading(c) or c
             groups.setdefault(r, []).append(c)
-        # 词库/官方角色库都查不到的新名字：先尝试联网匹配 Bangumi + 萌娘百科
-        try:
-            def _known_name(m: str) -> bool:
-                if m in DNAME.SERIES_TERMS and DNAME.SERIES_TERMS[m]:
-                    return True
-                rr = _kana_reading(m) or m
-                for k, v in DNAME.SERIES_TERMS.items():
-                    if v and (_kana_reading(k) or k) == rr:
-                        return True
-                return bool(_series_given_name_zh(m, rr))
-            if any(not _known_name(m) for mem in groups.values() for m in mem):
-                import series_terms as _ST
-                if entry and entry.get("id") and not entry.get("_folder_fallback"):
-                    _ST.enrich_online_characters(entry, log=log)
-        except Exception as _oe:
-            log("[人名] 在线补充跳过：%s" % _oe)
+        # 只在本地词库 / 角色库 / 本集已有译名里查人名；不联网 Bangumi / 萌娘百科
         new_terms = []
         handled_variants: set[str] = set()
         for r, members in groups.items():
@@ -1725,8 +1710,8 @@ def enforce_names_in_translation(segs_ja: list[dict], zh: list[dict], entry: dic
 
 
 def premise_prompt_text() -> str:
-    """翻译前提提示词（精简版，避免拖慢每批 prefill）：专名优先官方/字幕组译名；
-    无词库先按 Bangumi/萌娘百科常识匹配；仍没有就用自然人名言并全片统一；反直译假名。"""
+    """翻译前提提示词（精简版，避免拖慢每批 prefill）：专名优先本番词库/本地角色库译名；
+    无词库用常见中文译名并全片统一；反直译假名。"""
     active = str(os.environ.get("SUBAUTO_SERIES_ACTIVE", "") or "").strip()
     items: list[str] = []
     seen_zh: set[str] = set()
@@ -1749,7 +1734,7 @@ def premise_prompt_text() -> str:
     if items:
         lines.append("专名必须沿用：" + "；".join(items) + "。")
     lines.append(
-        "规则：无词库的人名/地名/人物设定先按官方设定与常见中文译名（Bangumi、萌娘百科）判断；"
+        "规则：无词库的人名/地名/人物设定按本片上下文与常见中文译名判断；"
         "仍不确定就用自然中文姓名并全片统一；严禁直译假名（如“此叶”“小此”），读着不像人名的直接弃用。")
     return "\n".join(lines)
 

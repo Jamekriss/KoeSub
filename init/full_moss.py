@@ -1991,12 +1991,16 @@ def main():
 
         # ---- 输出路径
         outdir = o["outdir"]
-        base = os.path.splitext(src)[0]
+        try:
+            from out_ts import file_suffix as _ts_file_suffix
+        except Exception:
+            def _ts_file_suffix(): return ""
+        base = os.path.splitext(src)[0] + _ts_file_suffix()
         if outdir:
             if str(outdir).strip().lower() == "auto":
                 outdir = os.path.join(BASE, "字幕输出")
             os.makedirs(outdir, exist_ok=True)
-            base = os.path.join(outdir, os.path.splitext(os.path.basename(src))[0])
+            base = os.path.join(outdir, os.path.splitext(os.path.basename(src))[0] + _ts_file_suffix())
         written = []
         _trace_meta = {
             "source": src,

@@ -1,22 +1,27 @@
 # -*- coding: utf-8 -*-
-"""生成根目录全部 BAT（GBK / cp936），统一拖拽入口、统一输出到 字幕输出。"""
+"""生成 启动器 目录的全部 BAT（GBK / cp936），统一拖拽入口、统一输出到 字幕输出。
+项目根目录 = BAT 所在目录的上一级（%~dp0..）。
+"""
 import os
 
 BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 HEAD = r'''@echo off
 setlocal EnableExtensions
-cd /d "%~dp0"
+cd /d "%~dp0.."
 chcp 936 >nul
 title {title}
-set "BASE=%~dp0"
-set "INIT=%~dp0init"
+set "BASE=%~dp0..\"
+set "INIT=%~dp0..\init"
 set "PY=%BASE%env\Scripts\python.exe"
+if defined KOESUB_PYTHON if exist "%KOESUB_PYTHON%" set "PY=%KOESUB_PYTHON%"
 set "OUT=%BASE%字幕输出"
 set "PYTHONIOENCODING=gbk:replace"
 set "PYTHONUTF8=0"
 set "FAIL=0"
 if not exist "%PY%" goto NOPY
+"%PY%" -c "import sys" >nul 2>nul
+if errorlevel 1 goto BADENV
 if not exist "%INIT%\{script}" goto NOINIT
 if not exist "%OUT%" md "%OUT%" >nul 2>&1
 '''
@@ -83,13 +88,22 @@ exit /b 0
 
 :NOPY
 echo [ERROR] 找不到 %PY%
-echo         请确认 env 文件夹和 BAT 在同一个目录
+echo         请确认 BAT 位于项目的 启动器 子目录、env 在项目根目录
+echo         若 env 尚未安装，请在本机运行 scripts\setup_env.bat 重建（虚拟环境不能跨电脑拷贝）
+pause
+exit /b 1
+
+:BADENV
+echo [ERROR] Python 环境已损坏，无法启动：%PY%
+echo         常见原因：env 是从别的电脑拷过来的，pyvenv.cfg 里写死了原电脑的 Python 路径。
+echo         请删除项目根目录的 env 文件夹，在本机运行 scripts\setup_env.bat 重建；
+echo         或设置环境变量 KOESUB_PYTHON 指向本机已装好依赖的 python.exe。
 pause
 exit /b 1
 
 :NOINIT
 echo [ERROR] 找不到 %INIT%\{script}
-echo         请确认 init 文件夹和 BAT 在同一个目录
+echo         请确认 BAT 位于项目的 启动器 子目录、init 在项目根目录
 pause
 exit /b 1
 '''
@@ -243,15 +257,18 @@ exit /b 0
 
 FLAT15 = r'''@echo off
 setlocal EnableExtensions
-cd /d "%~dp0"
+cd /d "%~dp0.."
 chcp 936 >nul
 title 文件夹 原目录同名
-set "BASE=%~dp0"
-set "INIT=%~dp0init"
+set "BASE=%~dp0..\"
+set "INIT=%~dp0..\init"
 set "PY=%BASE%env\Scripts\python.exe"
+if defined KOESUB_PYTHON if exist "%KOESUB_PYTHON%" set "PY=%KOESUB_PYTHON%"
 set "PYTHONIOENCODING=gbk:replace"
 set "PYTHONUTF8=0"
 if not exist "%PY%" goto NOPY
+"%PY%" -c "import sys" >nul 2>nul
+if errorlevel 1 goto BADENV
 if not exist "%INIT%\batch_queue.py" goto NOINIT
 
 set "MO="
@@ -340,7 +357,15 @@ exit /b 1
 
 :NOPY
 echo [ERROR] 找不到 %PY%
-echo         请确认 env 文件夹和 BAT 在同一目录
+echo         请确认 env 文件夹和 BAT 在同一目录；若 env 未安装，请在本机运行 scripts\setup_env.bat 重建
+pause
+exit /b 1
+
+:BADENV
+echo [ERROR] Python 环境已损坏，无法启动：%PY%
+echo         常见原因：env 是从别的电脑拷过来的，pyvenv.cfg 里写死了原电脑的 Python 路径。
+echo         请删除项目根目录的 env 文件夹，在本机运行 scripts\setup_env.bat 重建；
+echo         或设置环境变量 KOESUB_PYTHON 指向本机已装好依赖的 python.exe。
 pause
 exit /b 1
 
@@ -437,7 +462,7 @@ def write(name, text, note=""):
                 lines[i + 1:i + 1] = ins
                 break
         text = "\n".join(lines)
-    p = os.path.join(BASE, name)
+    p = os.path.join(BASE, "启动器", name)
     with open(p, "w", encoding="gbk", errors="replace", newline="\r\n") as f:
         f.write(text)
     print("OK", name)

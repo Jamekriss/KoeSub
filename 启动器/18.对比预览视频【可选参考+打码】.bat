@@ -1,15 +1,19 @@
 @echo off
 setlocal EnableExtensions
-cd /d "%~dp0.."
 chcp 936 >nul
+call "%~dp0_时间戳选项.bat"
+cd /d "%~dp0.."
 title 对比预览视频 参考字幕组 vs 本流水线
 REM 独立入口：对已生成字幕的视频制作对比预览（可选参考字幕/打码/起始时间）。
-set "BASE=%~dp0.."
+set "BASE=%~dp0..\"
 set "INIT=%~dp0..\init"
 set "PY=%BASE%env\Scripts\python.exe"
+if defined KOESUB_PYTHON if exist "%KOESUB_PYTHON%" set "PY=%KOESUB_PYTHON%"
 set "PYTHONIOENCODING=gbk:replace"
 set "PYTHONUTF8=0"
 if not exist "%PY%" goto NOPY
+"%PY%" -c "import sys" >nul 2>nul
+if errorlevel 1 goto BADENV
 if not exist "%INIT%\compare_video.py" goto NOINIT
 
 set "VIDEO=%~1"
@@ -93,5 +97,13 @@ pause
 exit /b 1
 :NOINIT
 echo [ERROR] 找不到 %INIT%\compare_video.py
+pause
+exit /b 1
+
+:BADENV
+echo [ERROR] Python 环境已损坏，无法启动：%PY%
+echo         常见原因：env 是从别的电脑拷过来的，pyvenv.cfg 里写死了原电脑的 Python 路径。
+echo         请删除项目根目录的 env 文件夹，在本机运行 scripts\setup_env.bat 重建；
+echo         或设置环境变量 KOESUB_PYTHON 指向本机已装好依赖的 python.exe。
 pause
 exit /b 1

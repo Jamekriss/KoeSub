@@ -103,7 +103,7 @@ def _project_prefix(model_tag: str = "") -> str:
 
 
 def catalog_root_name(fmt: str, model_tag: str = "") -> str:
-    return f"{_project_prefix(model_tag)}[{str(fmt).upper()}]"
+    return f"{_project_prefix(model_tag)}[{str(fmt).upper()}]{_ts_folder_suffix()}"
 
 
 def wrap_ass_line(text: str, max_len: int = 30) -> str:
@@ -204,13 +204,13 @@ def make_trad(segs):
 def category_paths(video, model_tag: str = ""):
     """返回用户规范下 8 个最终字幕文件路径（目录带项目名+模型链+格式）。"""
     video = Path(video).expanduser().resolve()
-    stem = video.stem
+    stem = video.stem + _ts_file_suffix()
     base = video.parent
-    prefix = _project_prefix(model_tag)
     paths = {}
     for fmt, ext in (("SRT", ".srt"), ("ASS", ".ass")):
+        root = base / catalog_root_name(fmt, model_tag)
         for cat in CATEGORIES:
-            paths[(fmt, cat)] = base / f"{prefix}[{fmt}]" / cat / f"{stem}{ext}"
+            paths[(fmt, cat)] = root / cat / f"{stem}{ext}"
     return paths
 
 
@@ -225,7 +225,7 @@ def copy_simplified_ass(video, paths=None, model_tag: str = "", log_fn=None):
     if paths is None:
         paths = category_paths(video, model_tag=model_tag)
     src = paths[("ASS", "简体")]
-    dst = video.parent / f"{video.stem}.ass"
+    dst = video.parent / f"{video.stem}{_ts_file_suffix()}.ass"
     if not src.exists():
         if log_fn:
             log_fn(f"[分类输出] 未找到简体 ASS，跳过视频旁副本：{src}")
@@ -328,7 +328,7 @@ def publish_asr_catalog(video, model_tag: str = "", formats=("srt", "ass"), log_
       日语：<stem>.ja.<ext>
     """
     video = Path(video).expanduser().resolve()
-    stem = video.stem
+    stem = video.stem + _ts_file_suffix()
     base = video.parent
     prefix = _project_prefix(model_tag)
 
@@ -347,7 +347,7 @@ def publish_asr_catalog(video, model_tag: str = "", formats=("srt", "ass"), log_
     moved = []
     for fmt in fmts:
         ext = "." + fmt
-        target_root = base / f"{prefix}[{fmt.upper()}]"
+        target_root = base / catalog_root_name(fmt, model_tag)
         src_map = {
             "简体": [base / f"{stem}{ext}", base / f"{stem}.zh{ext}"],
             "繁体": [base / f"{stem}.zh.繁{ext}"],
@@ -367,7 +367,7 @@ def publish_asr_catalog(video, model_tag: str = "", formats=("srt", "ass"), log_
                 shutil.move(str(src), str(dst))
             moved.append(dst)
 
-    ass_zh = base / f"{prefix}[ASS]" / "简体" / f"{stem}.ass"
+    ass_zh = base / catalog_root_name("ASS", model_tag) / "简体" / f"{stem}.ass"
     dst_ass = None
     if ass_zh.exists():
         dst_ass = base / f"{stem}.ass"

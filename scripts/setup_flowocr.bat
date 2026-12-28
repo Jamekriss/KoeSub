@@ -19,6 +19,13 @@ if not defined PYEXE (
   pause
   exit /b 1
 )
+if exist "init\flowocr_runtime\venv\Scripts\python.exe" (
+  "init\flowocr_runtime\venv\Scripts\python.exe" -c "import sys" >nul 2>nul
+  if errorlevel 1 (
+    echo [修复] FlowOCR 运行环境已损坏（多因从别的电脑拷贝），删除后重建…
+    rmdir /s /q "init\flowocr_runtime\venv"
+  )
+)
 if not exist "init\flowocr_runtime\venv\Scripts\python.exe" (
   %PYEXE% -m venv "init\flowocr_runtime\venv"
   if errorlevel 1 exit /b 1

@@ -17,6 +17,22 @@ function Invoke-Py {
     if ($LASTEXITCODE -ne 0) { throw "命令失败：$Exe $($Arguments -join ' ')" }
 }
 
+function Test-VenvUsable {
+    param([string]$Exe)
+    if (-not (Test-Path -LiteralPath $Exe)) { return $false }
+    & $Exe -c "import sys" 2>$null | Out-Null
+    return ($LASTEXITCODE -eq 0)
+}
+
+function Reset-VenvIfBroken {
+    param([string]$Dir, [string]$Name)
+    $exe = Join-Path $Dir "Scripts\python.exe"
+    if ((Test-Path -LiteralPath $exe) -and -not (Test-VenvUsable $exe)) {
+        Write-Host "==> $Name 已损坏（多因从别的电脑拷贝，pyvenv.cfg 指向不存在的 Python），删除并重建：$Dir"
+        Remove-Item -LiteralPath $Dir -Recurse -Force
+    }
+}
+
 Write-Host "==> 检查 Python：$Python"
 & py -3.11 --version
 if ($LASTEXITCODE -ne 0) {
@@ -24,6 +40,7 @@ if ($LASTEXITCODE -ne 0) {
 }
 
 Write-Host "==> 创建主环境 env"
+Reset-VenvIfBroken -Dir "$Root\env" -Name "主环境 env"
 if (-not (Test-Path -LiteralPath "$Root\env\Scripts\python.exe")) {
     Invoke-Py "py" @("-3.11", "-m", "venv", "$Root\env")
 }
@@ -36,6 +53,7 @@ Invoke-Py $envPy @("-m", "pip", "install", "-r", "$Root\requirements.txt")
 
 if (-not $SkipCohere) {
     Write-Host "==> 创建 Cohere Transcribe 2.0 隔离环境 env_cohere"
+    Reset-VenvIfBroken -Dir "$Root\env_cohere" -Name "Cohere 环境 env_cohere"
     if (-not (Test-Path -LiteralPath "$Root\env_cohere\Scripts\python.exe")) {
         Invoke-Py "py" @("-3.11", "-m", "venv", "$Root\env_cohere")
     }

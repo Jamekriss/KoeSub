@@ -550,7 +550,9 @@ def _translate_track(name, segs, tr, batch, S, cc=None):
 def _run(cmd, what):
     log(f"\n[融合] {what}：{' '.join(str(x) for x in cmd)}")
     t0 = time.time()
-    rc = subprocess.call([str(x) for x in cmd], cwd=str(ROOT))
+    env = dict(os.environ)
+    env["SUBAUTO_TS"] = "0"      # 内部缓存/临时识别文件不套时间戳，最终成品由 base 统一加
+    rc = subprocess.call([str(x) for x in cmd], cwd=str(ROOT), env=env)
     if rc != 0:
         raise RuntimeError(f"{what} 失败，退出码 {rc}")
     log(f"[融合] {what} 完成 {time.time() - t0:.1f}s")
@@ -757,7 +759,11 @@ def main(argv=None):
     asr_segs, asr_path = load_asr_segments(asr_dir, stem, allow_fallback=bool(a.asr_dir))
     log(f"[2/4] ASR 语音识别：{len(asr_segs)} 句" + (f"（{asr_path.name}）" if asr_path else "（无结果）"))
 
-    base = outdir / f"{stem}.{tag}"
+    try:
+        from out_ts import file_suffix as _ts_suffix
+    except Exception:
+        def _ts_suffix(): return ""
+    base = outdir / f"{stem}{_ts_suffix()}.{tag}"
     if dual_mode:
         return _run_dual_mode(video, outdir, base, ocr_dir, asr_dir,
                               ocr_segs, asr_segs, a, t_all)

@@ -43,7 +43,7 @@ def _add_gpu_dlls():
         pass
 
 
-def _moss(wav: str):
+def _moss(wav: str, lang: str = "ko"):
     sys.path.insert(0, str(HERE))
     import moss_asr as M
 
@@ -51,7 +51,7 @@ def _moss(wav: str):
     model, proc = M.load(log=_noop)
     load_s = round(time.time() - t0, 1)
     t1 = time.time()
-    segs = M.transcribe_wav(wav, model, proc, lang="ko", log=_noop)
+    segs = M.transcribe_wav(wav, model, proc, lang=lang, log=_noop)
     run_s = round(time.time() - t1, 1)
     out = []
     for s in segs or []:
@@ -103,7 +103,7 @@ def _cohere_fix_spacing(segs, chunks):
     return fixed
 
 
-def _cohere(wav: str, model: Path):
+def _cohere(wav: str, model: Path, lang: str = "ko"):
     if not COHERE_PY.exists():
         raise RuntimeError("缺少 Cohere 隔离环境：%s" % COHERE_PY)
     if not model.is_dir():
@@ -113,12 +113,12 @@ def _cohere(wav: str, model: Path):
         t0 = time.time()
         cmd = [str(COHERE_PY), "-X", "utf8", str(COHERE_SCRIPT),
                "--wav", wav, "--out", str(out_json), "--model", str(model),
-               "--language", "ko", "--gap", "0.42"]
+               "--language", lang, "--gap", "0.42"]
         p = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                            text=True, encoding="utf-8", errors="replace")
         if p.returncode != 0 or not out_json.exists():
             tail = "\n".join((p.stdout or "").splitlines()[-8:])
-            raise RuntimeError("Cohere 韩语识别失败（exit=%s）：%s" % (p.returncode, tail))
+            raise RuntimeError("Cohere 识别失败（exit=%s）：%s" % (p.returncode, tail))
         obj = json.loads(out_json.read_text(encoding="utf-8"))
         segs = obj.get("segments") or []
         chunks = obj.get("chunks") or []
@@ -128,11 +128,12 @@ def _cohere(wav: str, model: Path):
             if txt:
                 out.append({"start": round(float(s.get("start", 0.0) or 0.0), 3),
                             "end": round(float(s.get("end", 0.0) or 0.0), 3), "text": txt})
-        out = _cohere_fix_spacing(out, chunks)
+        if lang == "ko":
+            out = _cohere_fix_spacing(out, chunks)
         return round(float(obj.get("load_s", 0.0) or 0.0), 1), round(float(obj.get("asr_s", 0.0) or 0.0), 1), out
 
 
-def _whisper(wav: str, subdir: str):
+def _whisper(wav: str, subdir: str, lang: str = "ko"):
     _add_gpu_dlls()
     from faster_whisper import WhisperModel
 
@@ -143,7 +144,7 @@ def _whisper(wav: str, subdir: str):
     model = WhisperModel(str(mp), device="cuda", compute_type="float16")
     load_s = round(time.time() - t0, 1)
     t1 = time.time()
-    segs, _info = model.transcribe(wav, language="ko", beam_size=5, vad_filter=False,
+    segs, _info = model.transcribe(wav, language=None if lang == "auto" else lang, beam_size=5, vad_filter=False,
                                    condition_on_previous_text=False, without_timestamps=False)
     out = []
     for s in segs:
@@ -164,6 +165,7 @@ def main(argv=None):
     ap.add_argument("--out", required=True)
     ap.add_argument("--engine", default="moss",
                     choices=["moss", "c2", "cohere", "c2nano", "cohere-nano", "v3", "turbo"])
+    ap.add_argument("--lang", default="ko", help="源语言代码；auto 仅 Whisper 支持")
     a = ap.parse_args(argv)
     eng = a.engine
     if eng == "cohere":
@@ -171,19 +173,19 @@ def main(argv=None):
     if eng == "cohere-nano":
         eng = "c2nano"
     if eng == "moss":
-        load_s, run_s, segs = _moss(a.wav)
+        load_s, run_s, segs = _moss(a.wav, a.lang)
     elif eng == "c2":
-        load_s, run_s, segs = _cohere(a.wav, COHERE_FULL)
+        load_s, run_s, segs = _cohere(a.wav, COHERE_FULL, a.lang)
     elif eng == "c2nano":
-        load_s, run_s, segs = _cohere(a.wav, COHERE_NANO)
+        load_s, run_s, segs = _cohere(a.wav, COHERE_NANO, a.lang)
     elif eng == "v3":
-        load_s, run_s, segs = _whisper(a.wav, "large-v3")
+        load_s, run_s, segs = _whisper(a.wav, "large-v3", a.lang)
     else:
-        load_s, run_s, segs = _whisper(a.wav, "large-v3-turbo")
-    obj = {"engine": eng, "load_s": load_s, "run_s": run_s, "segments": segs}
+        load_s, run_s, segs = _whisper(a.wav, "large-v3-turbo", a.lang)
+    obj = {"engine": eng, "lang": a.lang, "load_s": load_s, "run_s": run_s, "segments": segs}
     Path(a.out).parent.mkdir(parents=True, exist_ok=True)
     Path(a.out).write_text(json.dumps(obj, ensure_ascii=False, indent=1), encoding="utf-8")
-    print("[韩语ASR] %s：%d 段 / 加载 %.1fs / 推理 %.1fs" % (eng, len(segs), load_s, run_s), flush=True)
+    print("[多语ASR] %s / %s：%d 段 / 加载 %.1fs / 推理 %.1fs" % (eng, a.lang, len(segs), load_s, run_s), flush=True)
     return 0
 
 

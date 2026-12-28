@@ -24,7 +24,9 @@ from __future__ import annotations
 
 import argparse
 import collections
+from functools import lru_cache
 import json
+import os
 import re
 import sqlite3
 import sys
@@ -49,6 +51,7 @@ except Exception:
 # ---------------------------------------------------------------------------
 # 文本归一化：尽量复刻 aninames 的 flat()
 # ---------------------------------------------------------------------------
+@lru_cache(maxsize=400000)
 def _t2s(text: str) -> str:
     return _CC.convert(str(text or "")) if _CC else str(text or "")
 
@@ -703,7 +706,12 @@ def main() -> int:
     unmatched = []
     for idx, s in enumerate(series, 1):
         cand_ids = series_candidates.get(s["id"], set())
-        picked = pick_candidate(s, cand_ids, meta, work_names, ranks, subject_counts) if cand_ids else None
+        direct_sid = s.get("bangumi_id")
+        if direct_sid and int(direct_sid) in subject_map:
+            picked = {"score": 999.0, "wid": None, "sid": int(direct_sid),
+                      "method": "bangumi_id", "margin": 1.0, "candidates": []}
+        else:
+            picked = pick_candidate(s, cand_ids, meta, work_names, ranks, subject_counts) if cand_ids else None
         # 若首选条目没有官方角色，尝试同分候选里第一个有角色的
         if picked and picked["sid"] not in subject_map:
             alt = None
@@ -777,9 +785,13 @@ def main() -> int:
         print("[6/6] --no-write，未写文件")
         return 0
 
-    db_path = outdir / "anime_characters.sqlite"
-    if db_path.exists():
-        db_path.unlink()
+    final_db_path = outdir / "anime_characters.sqlite"
+    db_path = outdir / "anime_characters.new.sqlite"
+    try:
+        if db_path.exists():
+            db_path.unlink()
+    except Exception:
+        pass
     db = sqlite3.connect(str(db_path))
     db.execute("PRAGMA journal_mode=OFF")
     db.execute("PRAGMA synchronous=OFF")
@@ -930,7 +942,21 @@ def main() -> int:
         report.append(f"  {s['id']}\t{s['canonical']}\t{s.get('year') or '?'}")
     (outdir / "build_report.txt").write_text("\n".join(report), encoding="utf-8")
 
-    print(f"[6/6] 输出：{db_path}")
+    # 原子替换正式数据库；若字幕任务正占用旧库，保留 .new.sqlite，下次点 BAT 再替换
+    replaced = False
+    for attempt in range(4):
+        try:
+            os.replace(str(db_path), str(final_db_path))
+            replaced = True
+            break
+        except PermissionError:
+            time.sleep(1.0)
+        except Exception as e:
+            print(f"[警告] 数据库替换失败：{e}")
+            break
+    if not replaced:
+        print(f"[警告] 角色数据库正被字幕任务占用：新库暂存为 {db_path}；关闭正在跑的任务后再点一次 BAT 即可自动替换")
+    print(f"[6/6] 输出：{final_db_path if replaced else db_path}")
     print(f"      {outdir / 'series_characters.tsv'}")
     print(f"      {outdir / 'series_terms.tsv'}")
     print(f"      {outdir / 'build_report.txt'}")

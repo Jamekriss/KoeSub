@@ -50,13 +50,36 @@ def collect(folder, rec):
     return sorted(out)
 
 
-def done_marker(video, same_dir=False, outdir=None):
-    stem = os.path.splitext(os.path.basename(video))[0]
+try:
+    import out_ts as _TS
+except Exception:
+    class _TS:
+        @staticmethod
+        def enabled(): return False
+        @staticmethod
+        def stamp(): return ""
+        @staticmethod
+        def reset_stamp(): pass
+
+
+def _out_dir(video, same_dir=False, outdir=None):
     if same_dir:
-        return os.path.join(os.path.dirname(video), stem + ".report.txt")
+        return os.path.dirname(video)
     if outdir and str(outdir).strip().lower() not in ("", "auto"):
-        return os.path.join(str(outdir), stem + ".report.txt")
-    return os.path.join(BASE, "字幕输出", stem + ".report.txt")
+        return str(outdir)
+    return os.path.join(BASE, "字幕输出")
+
+
+def done_marker(video, same_dir=False, outdir=None):
+    import glob
+    stem = os.path.splitext(os.path.basename(video))[0]
+    d = _out_dir(video, same_dir, outdir)
+    if _TS.enabled():
+        cands = sorted(glob.glob(os.path.join(d, stem + "-*.report.txt")), key=os.path.getmtime)
+        if cands:
+            return cands[-1]
+        return os.path.join(d, stem + "-" + _TS.stamp() + ".report.txt")
+    return os.path.join(d, stem + ".report.txt")
 
 
 def _catalog_all_enabled(mo):
@@ -110,6 +133,9 @@ def main():
     ap.add_argument("--compare-start", type=float, default=0.0, help="对比预览起始秒（默认 0）")
     ap.add_argument("--compare-duration", type=float, default=90.0, help="对比预览时长秒（默认 90）")
     a = ap.parse_args()
+    if _TS.enabled():
+        _TS.reset_stamp()      # 本次批处理共用同一个时间戳
+        a.force = True         # 带时间戳=每次另存新文件，不复用旧报告跳过
 
     target = os.path.abspath(a.folder)
     run = start_run("批量字幕", os.path.basename(target.rstrip("\\/")) or target, argv=sys.argv,

@@ -1,18 +1,22 @@
 @echo off
 setlocal EnableExtensions
-cd /d "%~dp0.."
 chcp 936 >nul
+call "%~dp0_时间戳选项.bat"
+cd /d "%~dp0.."
 title 屏幕字 galgame OCR+翻译
 REM 画面上的文字（galgame 对话框、气泡、提示框），不靠音轨。
 REM 识别内核 FlowOCR（PP-OCRv6 ONNX），运行时在 init\flowocr_runtime。
 REM 2026-12-18：支持整个文件夹（递归子目录，整季/OVAs 一次跑完）；默认翻译统一为 gal37vk（与右键菜单一致）；
 REM            复用重译也可选模型；每次运行自动记到 运行记录\。
-set "BASE=%~dp0.."
+set "BASE=%~dp0..\"
 set "PY=%BASE%env\Scripts\python.exe"
+if defined KOESUB_PYTHON if exist "%KOESUB_PYTHON%" set "PY=%KOESUB_PYTHON%"
 set "SCRIPT=%BASE%init\flow_ocr.py"
 set "PYTHONIOENCODING=gbk:replace"
 set "PYTHONUTF8=0"
 if not exist "%PY%" goto NOPY
+"%PY%" -c "import sys" >nul 2>nul
+if errorlevel 1 goto BADENV
 if not exist "%SCRIPT%" goto NOSCRIPT
 
 set "IN=%~1"
@@ -138,5 +142,13 @@ exit /b 1
 :NOSCRIPT
 echo [ERROR] 找不到 %SCRIPT%
 echo         确认 init\flow_ocr.py 存在
+pause
+exit /b 1
+
+:BADENV
+echo [ERROR] Python 环境已损坏，无法启动：%PY%
+echo         常见原因：env 是从别的电脑拷过来的，pyvenv.cfg 里写死了原电脑的 Python 路径。
+echo         请删除项目根目录的 env 文件夹，在本机运行 scripts\setup_env.bat 重建；
+echo         或设置环境变量 KOESUB_PYTHON 指向本机已装好依赖的 python.exe。
 pause
 exit /b 1

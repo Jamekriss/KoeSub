@@ -116,20 +116,24 @@ def _write_outputs(video: Path, segs, zh, outdir: Path, flat: bool, fmts):
     import sub as S  # noqa: E402
 
     outdir.mkdir(parents=True, exist_ok=True)
-    stem = video.stem
+    try:
+        from out_ts import file_suffix as _ts_suffix
+    except Exception:
+        def _ts_suffix(): return ""
+    stem = video.stem + _ts_suffix()
     outputs = []
     # 双语基名：ko-zh；纯中文：zh
     base = outdir / (stem if flat else stem + ".ko-zh")
     if "srt" in fmts:
         p = base.with_suffix(".srt")
-        S.write_srt(segs, str(p), bilingual=zh)
+        S.write_srt(zh, str(p), bilingual=segs)
         outputs.append(p)
         p_zh = outdir / (stem + ".zh.srt")
         S.write_srt(zh, str(p_zh))
         outputs.append(p_zh)
     if "ass" in fmts:
         p = base.with_suffix(".ass")
-        S.write_ass(segs, str(p), bilingual=zh)
+        S.write_ass(zh, str(p), bilingual=segs)
         outputs.append(p)
     return outputs
 

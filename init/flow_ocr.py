@@ -176,7 +176,14 @@ def build_env(rt, device: str) -> dict:
     return env
 
 
-def ensure_ocr_models(models_dir) -> None:
+EXTRA_REC_MODELS = {
+    "ko": "korean_PP-OCRv5_mobile_rec_onnx",
+    "ru": "eslav_PP-OCRv5_mobile_rec_onnx",
+    "th": "th_PP-OCRv5_mobile_rec_onnx",
+}
+
+
+def ensure_ocr_models(models_dir, lang: str = "zh") -> None:
     """OCR 模型只允许用户手动下载；缺失时立即报错并给出下载地址，不触发任何自动下载。"""
     if not models_dir:
         return
@@ -187,6 +194,9 @@ def ensure_ocr_models(models_dir) -> None:
         ("PP-OCRv6_medium_rec_onnx", "inference.onnx"),
         ("PP-OCRv6_medium_rec_onnx", "inference.yml"),
     ]
+    if lang in EXTRA_REC_MODELS:
+        need.append((EXTRA_REC_MODELS[lang], "inference.onnx"))
+        need.append((EXTRA_REC_MODELS[lang], "inference.yml"))
     miss = [f"{sub}/{fn}" for sub, fn in need if not (base / sub / fn).is_file()]
     if not miss:
         return
@@ -447,7 +457,15 @@ def filter_main_scene_ui(cues: list[dict], tracks_path: Path, log=print) -> list
         if keep:
             c["_ocr_events"] = [e for _, e in keep]
             if dropped or len(keep) > 1:
-                c["text"] = " ".join(tx for tx, _ in keep)
+                kept_lines = []
+                for tx, _e in keep:
+                    kept_lines.extend(x.strip() for x in str(tx).splitlines() if x.strip())
+                c["text"] = " ".join(kept_lines)
+                # 同步 lines/_raw_lines：否则后续 split_bilingual_cues 会从旧的
+                # _raw_lines 把已经过滤掉的 OSD（AUTO REVERSE / REC 等）重新拼回来，
+                # 并因无假名被误判成日文轨，造成中文条重复与屏幕字混入。
+                c["lines"] = kept_lines
+                c["_raw_lines"] = kept_lines
             out.append(c)
     if drop_all:
         log("[区域过滤] 去掉场景/OSD 非字幕文字 %d 处：%s" % (
@@ -463,6 +481,10 @@ def filter_main_scene_ui(cues: list[dict], tracks_path: Path, log=print) -> list
                 pv["end"] = max(float(pv.get("end", 0)), float(c.get("end", 0)))
                 if len(c.get("text", "")) > len(pv.get("text", "")):
                     pv["text"] = c["text"]
+                    pv["lines"] = list(c.get("lines") or [c["text"]])
+                    pv["_raw_lines"] = list(c.get("_raw_lines") or [c["text"]])
+                    if c.get("_ocr_events"):
+                        pv["_ocr_events"] = c["_ocr_events"]
                 continue
         merged.append(c)
     return merged
@@ -472,8 +494,6 @@ def balance_ocr_quotes(cues: list[dict], log=print) -> list[dict]:
     """按 cue 平衡直角引号：OCR 漏掉行首/行尾引号时补上（每条字幕自洽）。"""
     n = 0
     for c in cues:
-        if c.get("lang") == "zh":
-            continue
         t = (c.get("text") or "").strip()
         if not t:
             continue
@@ -512,6 +532,35 @@ def normalize_ocr_quotes(t: str) -> str:
     return t
 
 
+def _dedup_key(c: dict):
+    """同一时间码 + 归一化文本（忽略引号/空白/标点差异）的去重键。"""
+    tx = re.sub(r"[^\w\u3040-\u30ff\u3400-\u9fff]+", "", str(c.get("text") or ""), flags=re.UNICODE)
+    try:
+        return (round(float(c.get("start", 0.0)), 2), round(float(c.get("end", 0.0)), 2), tx)
+    except Exception:
+        return (0.0, 0.0, tx)
+
+
+def dedupe_ocr_cues(cues: list[dict], log=print) -> list[dict]:
+    """去掉同一时间码、仅引号/标点写法不同的重复 OCR 条（保留文字更完整的一条）。"""
+    out, seen, removed = [], {}, 0
+    for c in sorted(cues, key=lambda x: (float(x.get("start", 0.0)), float(x.get("end", 0.0)))):
+        k = _dedup_key(c)
+        if not k[2]:
+            continue
+        if k in seen:
+            prev = seen[k]
+            if len(str(c.get("text") or "")) > len(str(prev.get("text") or "")):
+                prev.update(c)
+            removed += 1
+            continue
+        seen[k] = c
+        out.append(c)
+    if removed:
+        log("[去重] 去掉重复 OCR 条 %d 条" % removed)
+    return out
+
+
 _WIDE_RE = re.compile(r"[\u3400-\u9fff]")
 
 
@@ -546,14 +595,10 @@ def _ocr_glyph_boxes(roi):
             a = x
         b = x
     runs.append((a, b))
-    merge_gap = max(2, int(round(0.04 * h)))
-    glyphs = []
-    for a, b in runs:
-        if glyphs and a - glyphs[-1][1] - 1 <= merge_gap:
-            glyphs[-1] = (glyphs[-1][0], b)
-        else:
-            glyphs.append((a, b))
-    return glyphs, h
+    # 不要在这里按固定像素把相邻列合并：窄体字幕的字间距只有 2~3px，
+    # 固定 merge_gap=3px 会把「让我看看」并成一个 200px 大块，导致整行被放弃。
+    # 左右偏旁被拆开的碎块交给 _merge_split_glyphs 按「窄块 + 紧邻 + 合计≈一字宽」合并。
+    return runs, h
 
 
 def _merge_split_glyphs(glyphs, pitch):
@@ -641,9 +686,12 @@ def _pixel_spaces(text: str, cap, ev: dict) -> str:
         cand = []
         for i, d in enumerate(dcs):
             r = d / pitch
-            if 0.80 <= r <= 1.25:
+            # 紧排的中心距≈1.0*pitch；半角/全角空格的额外间距约 0.2~1.0*pitch。
+            # 窄体字幕（如本片字宽 56px、字距 2~3px）的半个空格只有 1.25*pitch，
+            # 原来 1.35 的下限会把这类空格全部漏掉。
+            if 0.80 <= r <= 1.18:
                 continue
-            if 1.35 <= r <= 2.60:
+            if 1.18 < r <= 2.60:
                 cand.append(i)
                 continue
             return text
@@ -681,8 +729,6 @@ def pixel_space_cues(cues: list[dict], video: Path, log=print) -> list[dict]:
     n = 0
     try:
         for c in cues:
-            if c.get("lang") == "zh":
-                continue
             evs = c.get("_ocr_events") or []
             if c.get("lang") == "ja" and evs:
                 # 双语硬字幕：日文行只能用含假名的日文事件；不能把中文行事件拼回日文行
@@ -691,6 +737,11 @@ def pixel_space_cues(cues: list[dict], video: Path, log=print) -> list[dict]:
                     evs = kana_evs
                 elif _has_kana(c.get("text", "")):
                     continue
+            elif c.get("lang") == "zh" and evs:
+                # 中文行只取无假名的 OCR 事件，避免误用上方日文行的像素框测空格
+                zh_evs = [e for e in evs if not _has_kana((e.get("text") or "").strip())]
+                if zh_evs:
+                    evs = zh_evs
             if not evs:
                 continue
             if len(evs) == 1:
@@ -698,7 +749,9 @@ def pixel_space_cues(cues: list[dict], video: Path, log=print) -> list[dict]:
             else:
                 parts = []
                 for e in evs:
-                    tx = clean_ocr_ja(fix_ja_text((e.get("text") or "").strip()))
+                    tx = (e.get("text") or "").strip()
+                    if c.get("lang") != "zh":
+                        tx = clean_ocr_ja(fix_ja_text(tx))
                     parts.append(_pixel_spaces(tx, cap, e))
                 nt = " ".join(p for p in parts if p)
             if nt != c.get("text", ""):
@@ -1349,8 +1402,18 @@ def merge_models(video: Path, outdir: Path, stem: str, models: list[str]):
 
 
 def process_one(video: Path, args, rt, env) -> int:
+    try:
+        from out_ts import file_suffix as _ts_suffix, folder_suffix as _ts_folder
+    except Exception:
+        def _ts_suffix(): return ""
+        def _ts_folder(): return ""
     stem = re.sub(r'[\\/:*?"<>|]+', "_", video.stem)[:70]
-    outdir = Path(args.outdir) if args.outdir else (video.parent / "屏幕字" / stem)
+    if args.outdir:
+        outdir = Path(args.outdir)
+        if not getattr(args, "flat", False):
+            outdir = outdir / _ts_folder() if _ts_folder() else outdir
+    else:
+        outdir = video.parent / "屏幕字" / (stem + _ts_folder())
     rawdir = outdir / "_raw"
     outdir.mkdir(parents=True, exist_ok=True)
     rawdir.mkdir(parents=True, exist_ok=True)
@@ -1465,11 +1528,13 @@ def process_one(video: Path, args, rt, env) -> int:
         return 1
 
     entry = load_terms(video)
+    _is_ja_ocr = args.lang in ("zh", "auto")     # zh 模型覆盖日文；ko/ru/th 走各自语言包
     for c in cues:
-        c["text"] = clean_ocr_ja(fix_ja_text(c["text"]))
+        if _is_ja_ocr:
+            c["text"] = clean_ocr_ja(fix_ja_text(c["text"]))
 
     # 回读补字：det 框把行首行尾切掉时（「そうとか」只读到「か」），放宽裁剪重读一遍
-    if not args.no_recheck and args.mode != "page":
+    if _is_ja_ocr and not args.no_recheck and args.mode != "page":
         rc_out = rawdir / f"{tag}-recheck.json"
         rc_cmd = [str(rt[0]), "-X", "utf8", str(HERE / "flow_recheck.py"),
                   "--video", str(video), "--obs", str(obs_path), "--srt", str(srt), "--out", str(rc_out)]
@@ -1487,7 +1552,8 @@ def process_one(video: Path, args, rt, env) -> int:
                 log(f"[回读] 结果读取失败：{e}")
 
     for c in cues:                       # 回读带回来的原文再洗一次形近字
-        c["text"] = clean_ocr_ja(c["text"])
+        if _is_ja_ocr:
+            c["text"] = clean_ocr_ja(c["text"])
 
     # 智能过滤场景/器材 OSD（不误伤自动检测到的底部/顶部/左右 CJK 字幕）
     if args.mode != "page" and tracks_path.exists():
@@ -1495,31 +1561,49 @@ def process_one(video: Path, args, rt, env) -> int:
         if not cues:
             log("[失败] 区域过滤后没有字幕")
             return 1
-        for c in cues:
-            c["text"] = clean_ocr_ja(fix_ja_text(c["text"]))
+        if _is_ja_ocr:
+            for c in cues:
+                c["text"] = clean_ocr_ja(fix_ja_text(c["text"]))
 
     # 双语硬字幕（日文行 + 中文行上下排列）：按假名判定拆成独立的日文行 / 中文行
-    cues, _n_bi = split_bilingual_cues(cues, log=log)
-    for c in cues:
-        if c.get("lang") == "zh":
-            continue
-        c["text"] = clean_ocr_ja(fix_ja_text(c["text"]))
+    if _is_ja_ocr:
+        cues, _n_bi = split_bilingual_cues(cues, log=log)
+        for c in cues:
+            if c.get("lang") == "zh":
+                continue
+            c["text"] = clean_ocr_ja(fix_ja_text(c["text"]))
 
     # 用户/全局纠错表最后应用：专名、形近字、语义误识（如 三人で→二人で）
     nfix = apply_ocr_fix(cues, load_ocr_fix(video))
     if nfix:
         log(f"[纠错表] 应用 {nfix} 处替换")
-    if args.mode != "page":
+    if args.mode != "page" and _is_ja_ocr:
         cues = pixel_space_cues(cues, video, log=log)
-    for c in cues:
-        if c.get("lang") == "zh":
-            continue
-        c["text"] = normalize_ocr_quotes(c["text"])
-    cues = balance_ocr_quotes(cues, log=log)
+    if _is_ja_ocr:
+        for c in cues:
+            # 引号规范必须覆盖中文行：双语硬字幕拆出的 zh 条此前被 continue 跳过，
+            # 导致画面里的 “ ” 原样漏出且单边引号不补齐（应统一成「」）。
+            c["text"] = normalize_ocr_quotes(c["text"])
+        cues = balance_ocr_quotes(cues, log=log)
+    cues = dedupe_ocr_cues(cues, log=log)
 
-    ja_cues = [c for c in cues if c.get("lang") != "zh"]
+    ja_cues = [c for c in cues if c.get("lang") == "ja"]
     zh_ocr_cues = [c for c in cues if c.get("lang") == "zh"]
     bilingual = bool(ja_cues and zh_ocr_cues)
+    # OCR 输出内容：auto=按画面语言；zh=单独中文（双语硬字幕只取中文行）；bi=日文+中文双语
+    _ocr_out = str(getattr(args, "ocr_out", "auto") or "auto").lower()
+    if _ocr_out == "zh":
+        zh_only = [c for c in cues if c.get("lang") == "zh"]
+        if zh_only:
+            cues = zh_only
+            ja_cues, zh_ocr_cues, bilingual = [], list(cues), False
+    elif _ocr_out == "bi":
+        jz = [c for c in cues if c.get("lang") in ("ja", "zh")]
+        if jz:
+            cues = jz
+            ja_cues = [c for c in cues if c.get("lang") == "ja"]
+            zh_ocr_cues = [c for c in cues if c.get("lang") == "zh"]
+            bilingual = bool(ja_cues and zh_ocr_cues)
     src_cues = ja_cues if bilingual else cues      # 参与翻译的日文原文（双语时说只翻日文行）
     out_cues = wrap_ocr_cues(cues, _wrap_chars()) if args.no_translate else cues
     for c in cues:
@@ -1537,13 +1621,14 @@ def process_one(video: Path, args, rt, env) -> int:
             write_srt(ja_cues, outdir / f"{stem}.ja.srt")
             write_srt(zh_ocr_cues, outdir / f"{stem}.zh.ocr.srt")
     else:
-        write_srt(out_cues, outdir / f"{stem}.ja.srt")
+        _src_tag = "zh" if (_ocr_out == "zh" and zh_ocr_cues) else (args.lang if args.lang in ("ko", "ru", "th") else "ja")
+        write_srt(out_cues, outdir / f"{stem}.{_src_tag}.srt")
 
     # 同名直出（OCR 只识别模式）：在视频旁写 <视频名>.ass / <视频名>.srt
     if getattr(args, "flat", False):
         fmts = _wanted_flat_fmts(getattr(args, "fmt", "")) or ["ass"]
         for ext in fmts:
-            outp = video.parent / f"{video.stem}.{ext}"
+            outp = video.parent / f"{video.stem}{_ts_suffix()}.{ext}"
             if ext == "srt":
                 write_srt(out_cues, outp)
             else:
@@ -1687,6 +1772,8 @@ def main(argv=None):
     ap.add_argument("--extra", default="", help="透传给 FlowOCR 的额外参数，整串原样加在命令后面")
     ap.add_argument("--mode", default="track", choices=["track", "page"],
                     help="track=对话/字幕按出现时间成条（galgame）；page=整页成条（漫画气泡/说明页）")
+    ap.add_argument("--ocr-out", default="auto", choices=["auto", "zh", "bi"],
+                    help="OCR 输出内容：auto=按画面语言；zh=单独中文；bi=日文+中文（双语硬字幕）")
     ap.add_argument("--no-recheck", action="store_true", help="关闭回读补字")
     args = ap.parse_args(argv)
 
@@ -1700,7 +1787,7 @@ def main(argv=None):
 
     rt = resolve_runtime()
     if len(rt) >= 2 and rt[2] == "module":
-        ensure_ocr_models(rt[1])
+        ensure_ocr_models(rt[1], args.lang)
     env = build_env(rt, args.device)
     log(f"[环境] 运行时：{rt[0]}")
     log(f"[环境] 模型：{rt[1]}")

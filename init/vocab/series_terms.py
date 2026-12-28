@@ -385,56 +385,8 @@ _ONLINE_TRIED: set[str] = set()
 
 
 def enrich_online_characters(entry: dict, log=print) -> int:
-    """词库/官方角色库仍缺人名时，联网匹配 Bangumi + 萌娘百科补角色名（不落盘覆盖手工词库）。
-    只在本进程第一次遇到该番且确有未定名候选时调用；用 daemon 线程限时，网络慢/离线
-    最多等 SUBAUTO_ONLINE_TIMEOUT（默认 6 秒）就放弃，绝不拖慢生产。"""
-    if not entry:
-        return 0
-    key = str(entry.get("id") or entry.get("canonical") or "").strip()
-    if not key or key in _ONLINE_TRIED:
-        return 0
-    _ONLINE_TRIED.add(key)
-    import threading
-    box: dict = {}
-
-    def _worker():
-        try:
-            import build_series_terms
-            res = build_series_terms.build_for_entry(
-                entry, write=False, use_moegirl=True, log=lambda *a, **k: None)
-            box["rows"] = (res or {}).get("rows") or []
-        except Exception as e:  # noqa: BLE001
-            box["err"] = e
-
-    t = threading.Thread(target=_worker, name="online-name-lookup", daemon=True)
-    t.start()
-    try:
-        budget = float(os.environ.get("SUBAUTO_ONLINE_TIMEOUT", "6") or 6)
-    except Exception:
-        budget = 6.0
-    t.join(timeout=max(0.5, budget))
-    if t.is_alive():
-        log("[人名] 在线 Bangumi/萌娘百科匹配超时（>%.0fs），跳过、不阻塞翻译" % budget)
-        return 0
-    if box.get("err"):
-        log("[人名] 在线 Bangumi/萌娘百科匹配失败（忽略）：%s" % box["err"])
-        return 0
-    rows = box.get("rows") or []
-    added = 0
-    for r in rows:
-        ja = str(r.get("ja") or "").strip()
-        zh = str(r.get("zh") or "").strip()
-        if not ja or not zh or len(ja) > 16 or len(zh) > 16:
-            continue
-        if ja not in DNAME.SERIES_TERMS:
-            DNAME.SERIES_TERMS[ja] = zh
-            added += 1
-        if not any(x and x[0] == ja for x in DNAME.SERIES_CHARS):
-            rd = _infer_character_reading(ja, "")
-            DNAME.SERIES_CHARS.append((ja, rd, zh, ""))
-    if added:
-        log("[人名] 在线 Bangumi/萌娘百科补充 %d 个角色/术语" % added)
-    return added
+    """已停用：不再联网查询 Bangumi / 萌娘百科。人名只从本地番剧索引、角色库与本地词表加载。"""
+    return 0
 
 
 def _get_index():
@@ -484,13 +436,28 @@ def _find_entry(src: str, explicit: str | None = None, content_text: str | None 
         return synthetic, [synthetic], "series-hint"
 
     p = Path(str(src))
-    probes = [p.name]
-    if p.parent.name:
-        probes.append(p.parent.name)
-    if p.parent.parent.name:
-        probes.append(p.parent.parent.name)
+    # 目录名优先于文件名：番名通常在文件夹上（如 犬夜叉\第001话 超越时代的少女...），
+    # 文件名里常带集数/副标题，直接用文件名容易误命中短别名。
+    probes = []
+    try:
+        is_file = bool(p.suffix) and (not p.exists() or p.is_file())
+    except Exception:
+        is_file = bool(p.suffix)
+    file_probe = p.name if is_file else ""
+    for par in p.parents:
+        nm = getattr(par, "name", "")
+        if nm and nm not in probes and nm.strip().lower() not in (
+                "downloads", "download", "video", "videos", "anime", "动漫", "未看动漫",
+                "已看动漫", "新番", "动画", "电影", "电视剧", "下载", "普通下载", "新建文件夹",
+                "test", "测试", "temp", "tmp", "output", "字幕输出", "f:", "d:", "e:", "c:"):
+            probes.append(nm)
+    if file_probe:
+        probes.append(file_probe)
     for q in probes:
-        cands = idx.lookup(q)
+        try:
+            cands = idx.lookup_title(q)
+        except AttributeError:
+            cands = idx.lookup(q)
         if cands:
             return cands[0], cands, f"auto:{q}"
     # 内容反推：路径里完全没有番名（如 1\1.mp4）时，用同目录字幕/已识别台词里的全局唯一专名反推番剧
@@ -539,8 +506,9 @@ def _find_entry(src: str, explicit: str | None = None, content_text: str | None 
         pname = p.parent.name or ""
         # 盘符根目录或非常通用的下载根目录不做系列名，避免把不相关的视频混进一个词表
         if pname and len(pname.strip()) >= 2 and pname.strip().lower() not in (
-                "downloads", "download", "video", "videos", "anime", "动漫",
-                "新番", "动画", "电影", "电视剧"):
+                "downloads", "download", "video", "videos", "anime", "动漫", "未看动漫",
+                "已看动漫", "新番", "动画", "电影", "电视剧", "下载", "普通下载", "新建文件夹",
+                "test", "测试", "temp", "tmp", "output", "字幕输出"):
             nm = _safe(pname)
             synthetic = {"id": nm, "canonical": nm, "year": "", "aliases": [], "_folder_fallback": True}
             return synthetic, [synthetic], "folder-fallback"
@@ -783,7 +751,7 @@ def load_for_source(src: str, explicit: str | None = None, content_text: str | N
     elif how == "local-dir":
         print(f"[词库] 番剧：{entry['canonical']}（本地词库目录命中）")
     else:
-        print(f"[词库] 番剧：{entry['canonical']} ({entry['id']}) [{how}]")
+        print(f"[番名] 已找到番名ID：{entry['id']}，番名：{entry['canonical']} [{how}]")
     if len(cands) > 1:
         print("       候选：" + " | ".join(f"{x['canonical']}({x.get('year') or '?'})" for x in cands[:3]))
     # 记录当前番名，供翻译风格记忆 style_memory 读取对应的本地字幕组资料
@@ -822,33 +790,25 @@ def load_for_source(src: str, explicit: str | None = None, content_text: str | N
     bangumi_cache = series_dir / "terms_bangumi.tsv"
     if bangumi_cache.exists():
         central = _load_tsv(bangumi_cache)
-        print(f"[词库] 独立番术语库复用 {central} 条（跳过 Bangumi 查询）：{bangumi_cache}")
+        print(f"[词库] 独立番术语库复用 {central} 条（本地缓存）：{bangumi_cache}")
         _load_character_terms(entry)  # 即使复用缓存也必须填充角色读音/别名档案
     else:
         central = _load_character_terms(entry)
         if central:
             print(f"[词库] 全量人名索引 {central} 条")
             try:
-                bangumi_cache.parent.mkdir(parents=True, exist_ok=True)
-                rows = ["# Bangumi 独立番术语库（自动生成，手工 terms.tsv / zh_fix.tsv 优先覆盖）",
+                rows = ["# 独立番术语库（自动生成，手工 terms.tsv / zh_fix.tsv 优先覆盖）",
                         "# ja\tzh\tbad_zh\tbad_ja\ttype\tnote"]
                 for _ja, _zh in sorted(DNAME.SERIES_TERMS.items()):
                     if _ja and _zh:
-                        rows.append(f"{_ja}\t{_zh}\t\t\tname\tbangumi_cache")
+                        rows.append(f"{_ja}\t{_zh}\t\t\tname\tlocal_cache")
                 bangumi_cache.write_text("\n".join(rows) + "\n", encoding="utf-8")
                 print(f"[词库] 已生成独立番术语库 {len(rows)-2} 条：{bangumi_cache}")
             except Exception as _e:
                 print(f"[词库] 独立番术语库写入失败（继续）：{_e}")
-    if (not auto.exists() and not manual and not folder_terms.exists() and not central
-            and not bangumi_cache.exists()
-            and how not in ("series-hint", "folder-fallback", "local-dir")
-            and os.environ.get("SUBAUTO_AUTO_TERMS", "1").lower() not in ("0", "false", "off", "no")):
-        try:
-            import build_series_terms
-            print("[词库] 首次遇到该剧，自动抓取 Bangumi/维基人物…")
-            build_series_terms.build_for_entry(entry, write=True, use_moegirl=False)
-        except Exception as e:
-            print(f"[词库] 自动术语抓取失败（继续全局词库）：{e}")
+    if how.startswith("auto:") and entry.get("id"):
+        print(f"[人名] 已找到番名ID {entry.get('id')}，查找到对应番人名 {len(DNAME.SERIES_CHARS)} 个角色"
+              f"（术语 {len(DNAME.SERIES_TERMS)} 条，全量索引 {central} 条）")
 
     total = central
     try:

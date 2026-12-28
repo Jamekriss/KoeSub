@@ -18,6 +18,11 @@ import re
 import sys
 import time
 from pathlib import Path
+# env_cohere 使用 ._pth 隔离模式启动时不会自动把脚本目录加入 sys.path，
+# 这里显式补上 init 目录，保证 settings / paths 等本地模块在任意路径都能导入。
+_INIT_DIR = str(Path(__file__).resolve().parent)
+if _INIT_DIR not in sys.path:
+    sys.path.insert(0, _INIT_DIR)
 import settings as _st
 
 import numpy as np
