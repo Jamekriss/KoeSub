@@ -14,11 +14,12 @@
     2) ASR：调用 full_moss_series.py 或 full_cohere.py（--no-tr --mo 5），拿语音识别日文
     3) 融合：同一时间窗内 OCR 与 ASR 重叠时比较信息量/长度，选更完整的一边
     4) 翻译：GalTransl（默认 gal37vk / 预设 11），输出简日双语 SRT + ASS
-  --mode dual（新增 24/25 号 BAT，双轨同时保留、不比较、不丢弃）：
+  --mode dual（24/25 号 BAT 与 GUI 双轨对比，双轨同时保留、不比较、不丢弃）：
     1) OCR 原样独立成轨（日文识别 + GalTransl 中文）
     2) ASR 原样独立成轨（MOSS/C2 日文识别 + GalTransl 中文）
-    3) 合并为一个 ASS：Default=语音识别(ASR)中文，Default1=OCR 中文；
-       OCR 行超过 30 字自动插入 \\N（按用户提供的 PS1 规则），两条轨可同时/切换对比。
+    3) 合并为一个 ASS：最多 4 行——顶部 ASR 日文/中文（DefaultTop/Default），底部 OCR 日文/中文（Default2/Default1）；
+       每轨都是日文在上、中文在下；中文对照模式只写 2 行中文（ASR 顶部、OCR Default1 底部）。
+       OCR 行超过 30 字自动插入 \\N（按用户提供的 PS1 规则）。
     4) 另存 asr/ocr 各自的日文、中文 SRT 和 dual.json 审计。
 
 说明：
@@ -30,8 +31,8 @@
       KoeSub AI翻译[百度飞桨PP-OCRv6识别+MOSS-...识别+翻译模型全名翻译][SRT]\\{简体,繁体,简日双语,繁日双语}\\<视频名>.srt
       ...同模型链[ASS]\\...\\<视频名>.ass
     同时把简体 ASS 复制为视频同目录 <视频名>.ass，方便直接观看。
-    双轨模式 ASS 简体/繁体保留 Default=语音 / Default1=OCR 双轨对比；
-    SRT 与简日/繁日双语以 Default 语音轨为主（OCR 独立轨仍存工作目录）。
+    双轨模式 ASS 简体/繁体为 4 行双语对比（ASR 顶部 DefaultTop/Default、OCR 底部 Default2/Default1，每轨日文在上中文在下）；
+    SRT 与简日/繁日双语以 ASR 语音轨为主（OCR 独立轨仍存工作目录）。
     --outdir 仅存放工作缓存与审计文件（BAT 里为「字幕输出」）。
 """
 from __future__ import annotations
@@ -52,7 +53,6 @@ ROOT = HERE.parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 from subtitle_export import (
-    DUAL_STYLE_DEFAULT, DUAL_STYLE_DEFAULT1, DUAL_ASS_HEAD,
     wrap_ass_line, write_dual_ass,
     publish_single_track, publish_dual_track,
     OCR_MODEL_LABEL, ASR_MODEL_LABELS, mt_label, make_model_tag,
@@ -588,13 +588,27 @@ def _asr_model_tag(a):
 def _run_dual_mode(video, outdir, base, ocr_dir, asr_dir, ocr_segs, asr_segs, a, t_all):
     """双轨模式：OCR 与 ASR 各自独立翻译并同时写入一个 ASS，不做互补择优。"""
     engine = "MOSS精修" if a.backend == "moss" else "C2 (Cohere2.0)"
+    layout = str(getattr(a, "dual_layout", "auto") or "auto").strip().lower()
+    if a.no_translate or layout == "source":
+        translated = False
+        layout = "source"
+    else:
+        translated = True
+        if layout not in ("bi", "zh", "zh_bottom"):
+            layout = "bi"
+    layout_label = {
+        "bi": "双语四行（每轨日文在上、中文在下）",
+        "zh": "中文对照两行（ASR 顶部、OCR 底部）",
+        "zh_bottom": "中文对照两行（底部：Default=ASR、Default1=OCR）",
+        "source": "原文两行（不翻译）",
+    }[layout]
     log(f"[3/4] 双轨模式：不互补、不择优；OCR {len(ocr_segs)} 句 + {engine} {len(asr_segs)} 句 全部保留")
-    log("      Default = 语音识别（ASR）中文轨；Default1 = 画面文字（OCR）中文轨；OCR 超长按 "
-        f"{a.linebreak} 字自动换行")
+    log(f"      排版 = {layout_label}；顶部 ASR 日文/中文（DefaultTop/Default），"
+        f"底部 OCR 日文/中文（Default2/Default1，沿用原样式）；"
+        f"OCR 超长按 {a.linebreak} 字自动换行")
 
-    translated = not a.no_translate
     if not translated:
-        log("[4/4] 已跳过翻译（--no-translate），双轨输出日文原文")
+        log("[4/4] 已跳过翻译（--no-translate / --dual-layout source），双轨输出日文原文")
         asr_final = [dict(x) for x in asr_segs]
         ocr_final = [dict(x) for x in ocr_segs]
         import sub as S
@@ -628,7 +642,8 @@ def _run_dual_mode(video, outdir, base, ocr_dir, asr_dir, ocr_segs, asr_segs, a,
 
     ass_path = Path(str(base) + ".bilingual.ass")
     n_events = write_dual_ass(asr_final, ocr_final, ass_path, title=base.name + ".dual",
-                              ocr_max_len=a.linebreak)
+                              ocr_max_len=a.linebreak,
+                              asr_ja=asr_segs, ocr_ja=ocr_segs, layout=layout)
     S.write_srt(asr_segs, Path(str(base) + ".asr.ja.srt"))
     S.write_srt(ocr_segs, Path(str(base) + ".ocr.ja.srt"))
     if translated:
@@ -636,11 +651,14 @@ def _run_dual_mode(video, outdir, base, ocr_dir, asr_dir, ocr_segs, asr_segs, a,
         S.write_srt(ocr_final, Path(str(base) + ".ocr.zh.srt"))
     meta = {
         "video": str(video), "mode": "dual", "backend": a.backend, "engine": engine,
+        "dual_layout": layout,
         "ocr_count": len(ocr_segs), "asr_count": len(asr_segs),
         "dialogue_count": n_events, "translated": translated,
         "styles": {
-            "Default": f"ASR/{engine} 中文（或 --no-translate 时日文）",
-            "Default1": "OCR 画面文字 中文（或 --no-translate 时日文）",
+            "ASR 日文": "DefaultTop（顶部第一行，原样式）",
+            "ASR 中文": "Default + 行内 \\an8（顶部第二行，原样式仅顶部对齐）",
+            "OCR 日文": "Default2（底部倒数第二行，原样式）",
+            "OCR 中文": "Default1（底部最下，用户原有粉色/描边样式）",
         },
         "ocr_linebreak_max_chars": a.linebreak,
         "ass": str(ass_path),
@@ -651,14 +669,14 @@ def _run_dual_mode(video, outdir, base, ocr_dir, asr_dir, ocr_segs, asr_segs, a,
     }
     Path(str(base) + ".dual.json").write_text(json.dumps(meta, ensure_ascii=False, indent=2),
                                              encoding="utf-8")
-    log(f"[3/4] 双轨合并完成：{n_events} 条 Dialogue（Default={len(asr_final)}，Default1={len(ocr_final)}）")
+    log(f"[3/4] 双轨合并完成：{n_events} 条 Dialogue（layout={layout}，ASR {len(asr_segs)} 句，OCR {len(ocr_segs)} 句）")
     if translated:
         publish_dual_track(video, asr_final, ocr_final, asr_segs,
-                           ocr_max_len=a.linebreak, log_fn=log,
+                           ocr_ja=ocr_segs, ocr_max_len=a.linebreak, layout=layout, log_fn=log,
                            model_tag=_catalog_model_tag(a),
                            asr_model_tag=_asr_model_tag(a))
     else:
-        log("[分类输出] --no-translate 未翻译，跳过 KoeSub AI翻译[模型][SRT]/[ASS] 分类目录")
+        log("[分类输出] --no-translate / 原文模式未翻译，跳过 KoeSub AI翻译[模型][SRT]/[ASS] 分类目录")
     log(f"[4/4] 完成；总耗时 {time.time() - t_all:.1f}s")
     log("工作/审计产物：")
     suffixes = [".bilingual.ass", ".asr.ja.srt", ".ocr.ja.srt"]
@@ -683,9 +701,11 @@ def main(argv=None):
         _def_mt, _def_preset, _def_batch, _def_backend = "gal37vk", "11", 6, "moss"
     ap.add_argument("--backend", choices=["moss", "cohere"], default=_def_backend, help="语音引擎：moss=MOSS精修，cohere=C2")
     ap.add_argument("--mode", choices=["fuse", "dual"], default="fuse",
-                    help="fuse=原有重叠择优单轨(默认)；dual=双轨同时保留：Default=ASR，Default1=OCR")
+                    help="fuse=原有重叠择优单轨(默认)；dual=双轨同时保留（ASR 顶部 / OCR 底部，沿用原样式）")
     ap.add_argument("--dual-track", "--dual", dest="dual_track", action="store_true",
                     help="等价于 --mode dual")
+    ap.add_argument("--dual-layout", choices=["auto", "bi", "zh", "zh_bottom", "source"], default="auto",
+                    help="dual 排版：auto/bi=最多四行(每轨日文在上中文在下)；zh=中文对照两行(OCR 中文 Default1 在底)；source=原文两行不翻译")
     ap.add_argument("--linebreak", type=int, default=30,
                     help="dual 模式 OCR 轨每行最大字数（默认 30；0=不换行）")
     ap.add_argument("--outdir", default="", help="输出目录（默认 视频同目录）")

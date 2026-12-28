@@ -55,10 +55,28 @@ except Exception:  # pragma: no cover
     apply_legwear_to_image = None
 
 WINDOW_KEY = "#010203"        # 透明色键（不与贴图配色冲突）
+SCENE_DEFS = {
+    "cat_hug": ("抱橘猫", "heart", "happy"),
+    "cat_pat": ("摸奶牛猫和布偶猫", "heart", "pat"),
+    "cat_raise": ("高举布偶猫和橘猫", "sparkle", "happy"),
+    "cat_head": ("头顶橘猫", "heart", "notice"),
+    "cat_around": ("被三只猫环绕", "paw", "happy"),
+    "cat_bird": ("森林小鸟与布偶猫", "bird", "notice"),
+    "cat_beach": ("海边沙滩与猫咪", "wave", "happy"),
+    "castle": ("城堡花园", "sparkle", "notice"),
+    "library": ("图书馆与橘猫", "heart", "pat"),
+    "ocean": ("海洋浅滩", "bubble", "happy"),
+    "dungeon": ("地下城探险", "sparkle", "notice"),
+    "school": ("学校教室", "note", "happy"),
+    "forest": ("森林树桩", "leaf", "notice"),
+    "beach_sunset": ("黄昏海滩", "heart", "happy"),
+}
+SCENE_NAMES = tuple(SCENE_DEFS)
+SPECIAL_SPRITES = ("tea", "coffee", "eat") + SCENE_NAMES
 SPRITES = ("idle", "blink", "walk_1", "walk_2", "walk_3", "walk_4", "run_1", "run_2", "run_3", "run_4",
            "happy", "sad", "work", "pat", "drag", "sleep", "tea", "swim", "coffee", "eat", "pajama",
            "outfit_maid", "outfit_magic", "outfit_kimono", "outfit_school", "outfit_teacher",
-           "outfit_ol", "outfit_battle", "outfit_miko", "outfit_ninja", "outfit_gothic")
+           "outfit_ol", "outfit_battle", "outfit_miko", "outfit_ninja", "outfit_gothic") + SCENE_NAMES
 # 服装注册表：选好一套后会保持 20 分钟（可再次更换），每套都有专属动作演出
 OUTFITS = {
     "classic": {"name": "蓝白洋装", "sprite": "idle", "anim": "curtsy", "particle": "sparkle",
@@ -131,6 +149,14 @@ TALK = {
     "noon": ["主人，中午啦，记得好好吃饭哦～", "午饭时间到！主人想吃什么呀？"],
     "evening": ["主人傍晚好～ 今天辛苦啦！", "夕阳真好看，主人也休息一下吧～"],
     "night": ["夜深了，主人早点休息哦～", "主人晚安～ 艾莉西亚会守着你的。"],
+    "greet_morning": ["早上好呀主人～ 昨晚睡得好吗？早饭吃了吗？", "早安主人！新的一天开始啦，忙什么呢？", "早上好！主人今天也要元气满满，有什么事就叫我～"],
+    "greet_afternoon": ["下午好呀主人～ 在忙什么呢？记得起来活动一下哦。", "下午好！主人现在干什么呢？要不要喝口水歇一会儿？", "主人下午好～ 忙了一上午，累不累呀？"],
+    "greet_evening": ["晚上好呀主人～ 今天辛苦啦，晚饭吃了吗？", "晚上好！忙什么呢？忙完就好好休息一下～", "主人晚上好～ 今天过得怎么样？艾莉西亚陪着你呢。"],
+    "greet_night": ["夜深啦主人～ 还在忙什么呢？注意身体，早点休息哦。", "主人，已经很晚了，别太拼啦，艾莉西亚陪着你。", "这么晚还没睡呀主人…忙完就快去休息好不好？"],
+    "breakfast": ["主人早上好～ 早饭吃了吗？别空着肚子忙一上午呀。", "早上好呀！该吃早饭啦，喝点热乎的再开始忙吧～", "主人，早饭时间到！再忙也要记得吃点东西哦。"],
+    "lunch": ["主人，中午啦～ 午饭吃了吗？别光顾着忙哦。", "午饭时间到！主人想吃什么呀？吃完歇一会儿～", "中午好主人～ 先放下手头的事，好好吃顿午饭吧。"],
+    "dinner": ["主人，晚饭时间到啦～ 今天想吃什么呀？", "傍晚啦主人，忙完了记得吃晚饭，别饿着肚子哦。", "主人，该吃晚饭啦～ 吃完再忙，我陪你一起。"],
+    "late_night": ["主人，已经这么晚啦…注意身体，早点休息好不好？", "夜深了，主人还在忙吗？别熬太晚，身体最重要哦。", "主人，眼睛累了吧？忙完这一点就快去休息，我会守着你的。", "已经过 23 点啦，主人要注意身体呀～ 艾莉西亚都开始担心你了。"],
     "outfit_back": ["玩够啦，换回蓝白洋装～", "嘿嘿，还是这条蓝白裙子最舒服～"],
     "outfit_timeout": ["这套穿够时间啦，换回最喜欢的蓝白洋装～", "时间到啦，先换回蓝白洋装咯～"],
     "coffee": ["主人，咖啡泡好啦～ 要不要来一杯？", "稍微有点困…来杯咖啡提提神吧！", "闻起来好香呀，主人也别工作太晚哦～"],
@@ -144,6 +170,20 @@ TALK = {
     "chat_love": ["艾莉西亚会一直陪着主人的，不管过多久～", "主人是家人，是重要的人，是艾莉西亚最喜欢的人！"],
     "together": ["大肥鱼！过来一起玩呀～", "嘿嘿，今天和大肥鱼一起贴贴！", "大肥鱼你看，主人也在看我们呢～", "两个人一起玩才最开心！"],
     "company_hi": ["大肥鱼也来陪主人啦～", "嘿嘿，我把大肥鱼也叫出来玩咯！", "主人，大肥鱼是不是也很可爱？"],
+    "cat_hug": ["嘿嘿，橘猫软乎乎的最好抱啦～", "主人你看，它乖乖窝在我怀里呢！", "抱猫猫的时候，心情都会变好～"],
+    "cat_pat": ["奶牛猫和布偶猫都来给我摸啦～", "呼噜呼噜…它们好黏人呀。", "主人也来摸摸它们嘛～"],
+    "cat_raise": ["举高高！布偶猫和橘猫都稳稳的～", "嘿咻…它们比看起来轻一点呢。", "看我的双手举猫猫绝技！"],
+    "cat_head": ["头顶一只橘猫，稳稳当当～", "嘿嘿，猫饼牌小帽子，很暖和哦。", "主人别笑啦，它自己跳上来的！"],
+    "cat_around": ["被三只猫咪包围啦～好幸福！", "橘猫、奶牛猫、布偶猫都围着我转～", "现在是艾莉西亚的猫猫王国时间！"],
+    "cat_bird": ["森林里的小鸟落到我手指上啦～", "嘘…小声点，别惊到小鸟和布偶猫。", "树叶沙沙响，小鸟在唱歌呢。"],
+    "cat_beach": ["海边沙滩上，猫咪们也来玩啦～", "浪花、贝壳，还有三只小可爱～", "主人，要不要一起堆沙堡？"],
+    "castle": ["城堡花园里，玫瑰都开得好好～", "在城堡前抱着布偶猫，像小公主一样呢。", "说不定会有骑士猫咪来巡逻哦～"],
+    "library": ["图书馆里安安静静的，橘猫都睡着了。", "书页沙沙响，猫咪在膝头打呼噜～", "主人，这段故事好适合配下午茶。"],
+    "ocean": ["浅海的水凉凉的，小海豚也来打招呼啦！", "抱着橘猫踩浪花，布偶猫在看海呢～", "贝壳和海星，都是大海送来的礼物。"],
+    "dungeon": ["地下城探险！有提灯和猫猫就不可怕～", "嘘…宝箱旁边好像有亮晶晶的水晶。", "奶牛猫负责放哨，橘猫负责卖萌！"],
+    "school": ["学校教室的一角，课桌和猫猫都就位啦～", "抱着课本，奶牛猫在桌上陪读呢。", "主人，今天也要好好学习哦！"],
+    "forest": ["森林里的树桩和小鸟，空气好清新～", "蘑菇、蕨叶，还有两只黏人的猫猫。", "阳光从树叶缝隙里落下来啦。"],
+    "beach_sunset": ["黄昏的海滩好温柔，沙滩都变成金色啦～", "抱着布偶猫看夕阳，主人也一起来嘛。", "海鸥飞过，橘猫和奶牛猫在捡贝壳～"],
 }
 
 PARTICLE_GLYPHS = {
@@ -157,6 +197,10 @@ PARTICLE_GLYPHS = {
     "eat": ["🍓", "🍰", "♥", "✦"],
     "coffee": ["♨", "☕", "✦"],
     "zzz2": ["💤", "Z", "z"],
+    "paw": ["🐾", "♥", "✦"],
+    "bird": ["♪", "♫", "✦"],
+    "leaf": ["🍃", "🌿", "✦"],
+    "bubble": ["🫧", "✦", "♥"],
 }
 
 
@@ -388,6 +432,7 @@ class PetController:
         self._next_social_at = _now0 + random.uniform(5, 10)
         self._next_coffee_at = _now0 + random.uniform(120, 240)
         self._next_eat_at = _now0 + random.uniform(150, 300)
+        self._next_scene_at = _now0 + random.uniform(360, 660)
         self._next_look_at = _now0 + random.uniform(70, 160)
         self._next_pajama_at = _now0 + random.uniform(480, 900)
         self._next_skit_at = _now0 + random.uniform(70, 150)
@@ -453,7 +498,7 @@ class PetController:
             if event:
                 counts = mem.setdefault("counts", {})
                 counts[event] = int(counts.get(event, 0)) + 1
-                if event in ("pat", "chat", "love", "tea", "coffee", "eat", "swim"):
+                if event in ("pat", "chat", "love", "tea", "coffee", "eat", "swim") or event in SCENE_DEFS:
                     mem["affinity"] = min(999, int(mem.get("affinity", 0)) + 1)
             mem["last_seen"] = now
             day = time.strftime("%Y-%m-%d", time.localtime(now))
@@ -495,8 +540,9 @@ class PetController:
         return conf["sprite"]
 
     def _img(self, name: str):
-        # 喝茶/咖啡/吃东西用专用立绘；其余动作统一按当前服装，保证服装在保持时间内不变。
-        if name in ("tea", "coffee", "eat"):
+        # 喝茶/咖啡/吃东西/场景立绘用专用图；其余动作统一按当前服装，保证服装在保持时间内不变。
+        special = name in SPECIAL_SPRITES
+        if special:
             fname = name
         elif name.startswith("outfit_"):
             fname = name
@@ -504,7 +550,7 @@ class PetController:
             fname = self._outfit_sprite()
         else:
             fname = name
-        use_leg = self._legwear if (self._legwear and fname not in ("tea", "coffee", "eat")) else "none"
+        use_leg = self._legwear if (self._legwear and not special) else "none"
         cache_key = (fname, self._outfit, use_leg)
         im = self._img_cache.get(cache_key)
         if im is None:
@@ -558,7 +604,7 @@ class PetController:
             return self._specs("happy")
         if key == "idle_blink":
             return [("blink", 1.0, 1.0, 0, 0, 0.0)]
-        if key in ("tea", "coffee", "eat"):
+        if key in ("tea", "coffee", "eat") or key in SCENE_DEFS:
             return [(key, 1.0, 1.0, 0, 0, 0.0),
                     (key, 1.0, 0.994, 0, 1, 0.0),
                     (key, 1.0, 0.988, 0, 2, 0.0),
@@ -933,7 +979,7 @@ class PetController:
         if self._after_id is None:
             self._after_id = self.master.after(TICK_MS, self._tick)
         self._ensure_company()
-        self._say(random.choice(TALK["open"]), 2.0)
+        self._say(random.choice(TALK[self._time_greet_key()]), 3.2)
 
     def hide(self):
         self.destroy()
@@ -1167,8 +1213,8 @@ class PetController:
         """结束喝茶 / 海边 / 捣蛋 / 偷看等特殊动作，恢复服装和位置。"""
         sp = self._special
         self._special = None
-        if sp in ("tea", "coffee", "eat"):
-            # 喝完/吃完继续穿当前服装（服装保持时间内不能自己变回洋装）
+        if sp in ("tea", "coffee", "eat") or sp in SCENE_DEFS:
+            # 喝完/吃完/场景结束继续穿当前服装（服装保持时间内不能自己变回洋装）
             pass
         elif sp in ("swim", "pajama"):
             # 海边/睡衣演出结束也保留当前服装，直到保持时间到期或被主人更换
@@ -1198,7 +1244,7 @@ class PetController:
             except Exception:
                 pass
         self._invalidate_sprite_cache()
-        if self.state in ("tea", "coffee", "eat", "swim", "pajama", "naughty", "peek", "look", "skit", "together"):
+        if self.state in ("tea", "coffee", "eat", "swim", "pajama", "naughty", "peek", "look", "skit", "together") or self.state in SCENE_DEFS:
             self._enter("idle")
             self._state_end = None
         if not silent:
@@ -1246,6 +1292,16 @@ class PetController:
             self._end_special(silent=True)
         self._next_eat_at = time.monotonic() + random.uniform(360, 720)
         self._begin_special("eat", 10.0, "eat", "happy", "eat")
+
+    def start_scene(self, key: str):
+        """猫咪/城堡/图书馆等意境场景：切换专用透明立绘并配一句台词。"""
+        if key not in SCENE_DEFS or self.busy or self.state in ("drag", "fall", "work"):
+            return
+        if self._special:
+            self._end_special(silent=True)
+        _label, particle, voice = SCENE_DEFS[key]
+        self._next_scene_at = time.monotonic() + random.uniform(600, 1200)
+        self._begin_special(key, 12.0, key, voice, particle)
 
     def outfit_label(self, key: str | None = None) -> str:
         key = key or self._outfit
@@ -1900,9 +1956,10 @@ class PetController:
                            self.win_y + random.uniform(-50, 50)))
         self._peek_target = (0.0 if self._peek_side == "left" else float(sw), float(ty))
         self._peek_t0 = time.monotonic()
-        self._peek_total = 12.6
+        self._peek_total = 9.6
         self._peek_duck_until = 0.0
         self._peek_phase_prev = ""
+        self._peek_said = False
         self._peek_visible = False
         if not self._make_peek_window(self._peek_side, ty):
             return
@@ -1955,7 +2012,7 @@ class PetController:
             self._facing = -self._facing
 
     def _advance_peek(self, now: float):
-        total = getattr(self, "_peek_total", 12.6)
+        total = getattr(self, "_peek_total", 9.6)
         t = now - self._peek_t0
         if self._peek_win is None:
             self._end_special(silent=True)
@@ -1967,12 +2024,11 @@ class PetController:
             self._end_special(silent=True)
             self._enter("idle")
             return
-        # 4 轮：探出半个头(0.35s) → 停留偷看(1.7s) → 缩回去(0.3s) → 藏一会儿(0.45s)
-        keys = [(0.0, 0.0), (0.35, 0.0), (0.70, 1.0), (2.40, 1.0), (2.70, 0.0),
-                (3.15, 0.0), (3.50, 1.0), (4.85, 1.0), (5.15, 0.0),
-                (5.60, 0.0), (5.95, 1.0), (7.30, 1.0), (7.60, 0.0),
-                (8.05, 0.0), (8.40, 1.0), (9.75, 1.0), (10.05, 0.0),
-                (10.55, 0.0), (10.90, 1.0), (12.25, 1.0), (12.60, 0.0)]
+        # 3 轮：探出半个头(0.35s) → 停留可点击(约 2 秒) → 缩回去(0.3s) → 藏一会儿
+        # 不因鼠标悬停自动缩回，只有主人点中才会“抓到”并结束。
+        keys = [(0.0, 0.0), (0.35, 0.0), (0.70, 1.0), (2.80, 1.0), (3.10, 0.0),
+                (3.55, 0.0), (3.90, 1.0), (6.00, 1.0), (6.30, 0.0),
+                (6.75, 0.0), (7.10, 1.0), (9.20, 1.0), (9.60, 0.0)]
         q = 0.0
         for i in range(len(keys) - 1):
             a, qa = keys[i]; b, qb = keys[i + 1]
@@ -1982,34 +2038,15 @@ class PetController:
                 q = qa + (qb - qa) * e
                 break
         visible = q >= 0.72
-        # 鼠标靠近露出的半张脸 → 立刻缩回去躲一会儿
-        try:
-            mx = self._peek_win.winfo_pointerx(); my = self._peek_win.winfo_pointery()
-        except Exception:
-            mx = my = -9999
-        sw = self.master.winfo_screenwidth()
-        pw = self._peek_pw
-        content_w = pw * 0.62
-        if self._peek_side == "left":
-            near = (mx <= content_w + 60)
-        else:
-            near = (mx >= sw - content_w - 60)
-        near = near and (self._peek_y - 40 <= my <= self._peek_y + self._peek_ph + 40)
-        if visible and near and now >= self._peek_duck_until:
-            self._peek_duck_until = now + 1.0
-            self._say("呀！被主人发现了！", 1.8)
-            self._play("notice")
-        if now < self._peek_duck_until:
-            q = 0.0
-            visible = False
-        # 探头/缩回时说话
+        # 探头时只说一句台词，不反复刷屏
         phase = "out" if visible else "in"
         if phase != self._peek_phase_prev:
             self._peek_phase_prev = phase
-            if visible:
+            if visible and not getattr(self, "_peek_said", False):
+                self._peek_said = True
                 self._play("happy")
-                self._say(random.choice(TALK["peek"]), 5.0)
-                self._spawn("sparkle", 3)
+                self._say(random.choice(TALK["peek"]), 4.2)
+                self._spawn("sparkle", 2)
         self._peek_visible = visible
         # 探头时上下轻轻晃动 + 微微左右张望（更有偷看的灵动感）
         bob = 0.0
@@ -2024,6 +2061,16 @@ class PetController:
                 self._peek_canvas.coords(self._peek_item, 0, 0)
         except Exception:
             pass
+
+    def _time_greet_key(self) -> str:
+        h = time.localtime().tm_hour
+        if 5 <= h < 11:
+            return "greet_morning"
+        if 11 <= h < 18:
+            return "greet_afternoon"
+        if 18 <= h < 23:
+            return "greet_evening"
+        return "greet_night"
 
     def _auto_chatter(self, explicit: bool = False):
         now = time.monotonic()
@@ -2042,27 +2089,71 @@ class PetController:
                 self._spawn("heart", 4)
                 return
         h = time.localtime().tm_hour
+        gk = self._time_greet_key()
         if explicit:
-            key = random.choice(["love", "love", "pat", "poke", "tea", "chatter", "chatter", "play"])
+            key = random.choice([gk, gk, gk, "chatter", "love", "pat", "poke", "tea", "play"])
         elif 5 <= h < 11:
-            key = random.choice(["morning", "morning", "chatter", "chatter"])
+            key = random.choice(["greet_morning", "greet_morning", "morning", "chatter", "chatter"])
         elif 11 <= h < 14:
-            key = random.choice(["noon", "noon", "chatter", "chatter"])
+            key = random.choice(["greet_afternoon", "noon", "chatter", "chatter"])
+        elif 14 <= h < 17:
+            key = random.choice(["greet_afternoon", "greet_afternoon", "chatter", "chatter"])
         elif 17 <= h < 20:
-            key = random.choice(["evening", "evening", "chatter", "chatter"])
-        elif h >= 22 or h < 5:
-            key = random.choice(["night", "night", "chatter", "chatter"])
+            key = random.choice(["greet_evening", "evening", "chatter", "chatter"])
+        elif 20 <= h < 23:
+            key = random.choice(["greet_evening", "greet_evening", "night", "chatter"])
         else:
-            key = random.choice(["chatter", "chatter", "love", "chatter"])
-        self._say(random.choice(TALK[key]), 3.2)
-        if key in ("love", "morning", "noon", "evening", "night"):
+            key = random.choice(["greet_night", "greet_night", "night", "chatter"])
+        self._say(random.choice(TALK[key]), 4.2 if key.startswith("greet_") else 3.2)
+        if key in ("love", "morning", "noon", "evening", "night") or key.startswith("greet_"):
             self._play("pat" if key == "love" else "notice")
-            self._spawn("heart" if key == "love" else "sparkle", 3)
+            self._spawn("heart" if key in ("love", "greet_morning", "greet_evening") else "sparkle", 3)
+
+    def _time_reminder(self) -> bool:
+        """按真实时间提醒早饭/午饭/晚饭，23 点后提醒注意身体早休息；同一时段只提醒一次。"""
+        lt = time.localtime()
+        date = time.strftime("%Y-%m-%d", lt)
+        h, mi = lt.hour, lt.minute
+        mins = h * 60 + mi
+        rem = self._memory.setdefault("reminders", {})
+        if not isinstance(rem, dict):
+            rem = {}
+            self._memory["reminders"] = rem
+        if rem.get("date") != date:
+            old_late = rem.get("late_epoch", 0)
+            rem.clear()
+            rem["date"] = date
+            if old_late:
+                rem["late_epoch"] = old_late
+        kind = None
+        if 7 * 60 <= mins <= 9 * 60 + 30 and not rem.get("breakfast"):
+            kind = "breakfast"
+        elif 11 * 60 + 30 <= mins <= 13 * 60 + 30 and not rem.get("lunch"):
+            kind = "lunch"
+        elif 17 * 60 + 30 <= mins <= 20 * 60 and not rem.get("dinner"):
+            kind = "dinner"
+        elif h >= 23 or h < 5:
+            # 23 点后到凌晨：最多每 2 小时温柔提醒一次
+            if time.time() - float(rem.get("late_epoch", 0) or 0) >= 7200:
+                kind = "late_night"
+        if kind is None:
+            return False
+        if kind == "late_night":
+            rem["late_epoch"] = time.time()
+        else:
+            rem[kind] = True
+        self._write_memory("remind_" + kind)
+        self._play("notice")
+        self._say(random.choice(TALK[kind]), 6.0)
+        self._spawn("heart" if kind in ("breakfast", "lunch", "dinner") else "sparkle", 4)
+        return True
 
     def _auto_event(self) -> bool:
-        """自主行为调度：喝茶 / 海边换装 / 自己去玩 / 贴边偷看 / 问候 / 闲聊。"""
+        """自主行为调度：饭点/深夜提醒 / 喝茶 / 场景 / 贴边偷看 / 问候 / 闲聊。"""
         if not self._can_auto_action():
             return False
+        if self._time_reminder():
+            return True
         now = time.monotonic()
         if now >= self._next_skit_at:
             self._next_skit_at = now + random.uniform(120, 240)
@@ -2086,6 +2177,10 @@ class PetController:
         if now >= self._next_eat_at:
             self._next_eat_at = now + random.uniform(480, 900)
             self.start_eat()
+            return True
+        if now >= self._next_scene_at:
+            self._next_scene_at = now + random.uniform(780, 1500)
+            self.start_scene(random.choice(SCENE_NAMES))
             return True
         if now >= self._next_coffee_at:
             self._next_coffee_at = now + random.uniform(420, 780)
@@ -2148,6 +2243,10 @@ class PetController:
             r = random.choice(TALK["tea"])
         elif any(k in text for k in ("海边", "游泳", "泳装", "玩水")):
             r = random.choice(TALK["swim"])
+        elif any(k in text for k in ("猫", "猫咪", "橘猫", "奶牛猫", "布偶猫")):
+            r = random.choice(TALK[random.choice(("cat_hug", "cat_pat", "cat_around", "cat_head"))])
+        elif any(k in text for k in ("城堡", "图书馆", "海洋", "地下城", "学校", "森林", "沙滩", "海滩")):
+            r = random.choice(TALK[random.choice(("castle", "library", "ocean", "dungeon", "school", "forest", "beach_sunset"))])
         elif any(k in text for k in ("工作", "忙", "学习", "写代码", "字幕")):
             r = random.choice(TALK["chat_work"])
         elif any(k in text for k in ("喜欢你", "爱我", "老婆", "宝贝", "抱抱", "亲亲")):
@@ -2438,6 +2537,10 @@ class PetController:
         play.add_command(label=self._tr("喝茶休息"), command=self.start_tea)
         play.add_command(label=self._tr("喝咖啡"), command=self.start_coffee)
         play.add_command(label=self._tr("吃小蛋糕"), command=self.start_eat)
+        scene_menu = tk.Menu(play, tearoff=0, bg=bg, fg=fg, activebackground=accent, activeforeground="#ffffff")
+        for sk, (slabel, _p, _v) in SCENE_DEFS.items():
+            scene_menu.add_command(label=self._tr(slabel), command=lambda kk=sk: self.start_scene(kk))
+        play.add_cascade(label=self._tr("猫猫与意境场景"), menu=scene_menu)
         wear_menu = tk.Menu(play, tearoff=0, bg=bg, fg=fg, activebackground=accent, activeforeground="#ffffff")
         for k in OUTFIT_ORDER:
             mark = "● " if self._outfit == k else "　"
@@ -2886,7 +2989,7 @@ class PetController:
             key = "idle_blink" if now < self._blink_until else "idle"
             frames = self._get_frames(key)
             idx = 0 if key == "idle_blink" else (n // 5) % 4
-        elif st in ("tea", "coffee", "eat"):
+        elif st in ("tea", "coffee", "eat") or st in SCENE_DEFS:
             frames = self._get_frames(st)
             idx = (n // 8) % 4
         elif st in ("swim", "pajama"):

@@ -4,10 +4,10 @@ chcp 936 >nul
 call "%~dp0_时间戳选项.bat"
 cd /d "%~dp0.."
 title Galgame双轨对比 OCR+MOSS识别(不互补)+GalTransl
-REM 组合：FlowOCR画面日文文字识别 + MOSS-Transcribe-Diarize-0.9B 精修语音识别；不做互补择优/不丢弃任何一边，双轨同时保留合并为一个ASS：Default=MOSS语音识别中文，Default1=OCR画面文字中文（超过30字自动换行）；GalTransl gal37vk(预设11)分别翻译；不做BS/人声分离/二意见共识。
+REM 组合：FlowOCR画面日文文字识别 + MOSS-Transcribe-Diarize-0.9B 精修语音识别；不做互补择优/不丢弃任何一边，双轨同时保留合并为一个ASS：最多4行——顶部ASR语音识别日文/中文，底部OCR画面文字日文/中文（OCR 中文沿用原样式 Default1 粉色）；超过30字自动换行；GalTransl gal37vk(预设11)分别翻译；不做BS/人声分离/二意见共识。
 echo   组合：FlowOCR画面文字 + MOSS精修语音识别 + 双轨合并(不互补、同时保留) + GalTransl翻译
-echo   样式：Default = MOSS精修语音识别中文轨；Default1 = OCR画面文字中文轨（超过30字自动换行）
-echo   说明：OCR与语音各走各的识别/翻译，不做重叠择优、不丢弃任何一边；同一时间轴双轨并存，方便直接对比。
+echo   样式：顶部ASR日文/中文（日文在上、中文在下）；底部OCR日文/中文（OCR 中文沿用原 Default1 粉色，贴最底；超过30字自动换行）
+echo   说明：OCR与语音各走各的识别/翻译，不做重叠择优、不丢弃任何一边；ASR在顶部、OCR在底部，同一时间轴双轨并存，方便直接对比。
 echo   输出：双轨 ASS（简体/繁体）写入「KoeSub AI翻译[百度飞桨PP-OCRv6识别+ASR识别+翻译][ASS]」；纯语音 SRT 与双语 ASS 写入「KoeSub AI翻译[ASR识别+翻译]」；视频旁复制同名简体 .ass（双轨版）；工作/审计写到「字幕输出」
 set "BASE=%~dp0..\"
 set "INIT=%~dp0..\init"
@@ -61,7 +61,7 @@ goto :eof
 echo.
 echo --------------------------------------------------
 echo   处理：%~nx1
-echo   引擎：FlowOCR + MOSS精修语音识别 + 双轨(Default=语音 / Default1=OCR) + GalTransl(gal37vk/预设11)
+echo   引擎：FlowOCR + MOSS精修语音识别 + 双轨(顶部ASR / 底部OCR粉色) + GalTransl(gal37vk/预设11)
 echo --------------------------------------------------
 "%PY%" "%INIT%\galgame_combo.py" "%~1" --backend moss --mode dual --linebreak 30
 if errorlevel 1 goto ONEFAIL

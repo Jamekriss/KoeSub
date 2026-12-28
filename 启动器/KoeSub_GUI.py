@@ -353,7 +353,7 @@ VIDEO_EXT = {".mp4", ".mkv", ".m4v", ".avi", ".mov", ".webm", ".flv", ".wmv", ".
 ASR_MODES = [
     ("正片：语音识别 + 精翻", "asr", "日文精翻流程（TW / C2 / MOSS）"),
     ("硬字幕 / 画面 OCR：只识别不翻译", "ocr", "硬字幕、画面文字；识别语言和格式可选"),
-    ("Galgame：OCR + ASR 融合", "galgame", "游戏对话 OCR 与语音识别融合，单次处理一个视频"),
+    ("Galgame：OCR + ASR 融合", "galgame", "游戏对话 OCR 与语音识别：融合二合一，或双轨对比"),
     ("多语言：识别 + 翻译", "multi", "源语言/目标语言/排布可选；韩语、英语、日语等"),
 ]
 ENGINES = [
@@ -587,23 +587,24 @@ def parse_ass_text(s: str) -> list[tuple[str, str, str, object]]:
         if len(parts) < 10:
             continue
         raw_text = parts[9]
+        top_align = raw_text.lstrip().startswith("{\\an8}")
         pm = re.search(r"\\pos\(\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*\)", raw_text)
         pos = (int(round(float(pm.group(1)))), int(round(float(pm.group(2))))) if pm else None
         text = re.sub(r"\{[^}]*\}", "", raw_text)
         text = text.replace("\\N", "\n").replace("\\n", "\n").replace("\\h", " ").strip()
         style = parts[3].strip()
-        raw.append((_ass_time(parts[1]), _ass_time(parts[2]), text, pos, style))
+        raw.append((_ass_time(parts[1]), _ass_time(parts[2]), text, pos, style, top_align))
     cues = []
     groups = {}
     order = []
-    for st, en, text, pos, style in raw:
+    for st, en, text, pos, style, top_align in raw:
         if not text:
             continue
         key = (st, en)
         if key not in groups:
             groups[key] = {"lines": [], "positions": []}
             order.append(key)
-        groups[key]["lines"].append((style, text))
+        groups[key]["lines"].append((style, text, top_align))
         if pos is not None:
             groups[key]["positions"].append(pos)
     for key in order:
@@ -617,20 +618,32 @@ def parse_ass_text(s: str) -> list[tuple[str, str, str, object]]:
         else:
             merged_pos = None
         if len(lines) > 1:
-            ja, zh = [], []
-            for style, text in lines:
-                st_l = style.lower()
-                if st_l in ("ja", "jp") or "ja" in st_l or _KANA_RE.search(text):
-                    ja.append(text)
-                else:
-                    zh.append(text)
-            if not ja and not zh:
-                txt = "\n".join(t for _s, t in lines)
+            # 双轨 ASS 的 Dialogue 顺序本来就是从上到下（ASR日→ASR中→OCR日→OCR中），
+            # 保留原顺序，避免被 JA/ZH 重排成两轨日文挨在一起。
+            is_dual = any(_dual_line_layout(st, top) is not None for st, _tx, top in lines)
+            if is_dual:
+                txt = "\n".join(tx for _s, tx, _t in lines)
             else:
-                txt = "\n".join(ja + zh)
+                ja, zh = [], []
+                for style, text, _top in lines:
+                    st_l = style.lower()
+                    if st_l in ("ja", "jp") or "ja" in st_l or _KANA_RE.search(text):
+                        ja.append(text)
+                    else:
+                        zh.append(text)
+                if not ja and not zh:
+                    txt = "\n".join(t for _s, t, _t in lines)
+                else:
+                    txt = "\n".join(ja + zh)
         else:
+            is_dual = _dual_line_layout(lines[0][0], lines[0][2]) is not None
             txt = lines[0][1]
-        cues.append((key[0], key[1], txt, merged_pos))
+        if is_dual:
+            # 预览渲染用：逐行保留 (原样式, 文本, 是否行内 \an8)，便于四行按上下轨分别定位。
+            cues.append((key[0], key[1], txt, merged_pos,
+                         [(st, tx, bool(top)) for st, tx, top in lines]))
+        else:
+            cues.append((key[0], key[1], txt, merged_pos))
     return cues
 
 
@@ -645,6 +658,45 @@ def parse_subtitle_file(path: Path) -> list[tuple[str, str, str]]:
     if ext == ".srt":
         return parse_srt_text(s)
     return []
+
+
+def _dual_line_layout(style: str, top_align: bool = False):
+    """双轨 ASS 的样式→(预览语言, 上/下轨)；兼容用户原样式与旧版自造样式。"""
+    st = str(style or "").strip()
+    if st in ("DefaultTop", "ASRJA"):
+        return "ja", "top"
+    if st in ("Default2", "OCRJA"):
+        return "ja", "bottom"
+    if st in ("ASRZH", "ASRZH_Top"):
+        return "zh", "top"
+    if st in ("Default1", "pink"):
+        return "zh", "bottom"
+    if st == "Default":
+        # 仅带行内 \an8 的 Default 属于双轨顶部中文；普通单轨 Default 不能算双轨
+        return ("zh", "top") if top_align else None
+    return None
+
+
+def _is_dual_ass(path: Path) -> bool:
+    """判断是否为双轨对比 ASS（对话实际使用双轨样式或 \\an8）。"""
+    try:
+        if Path(path).suffix.lower() != ".ass":
+            return False
+        txt = Path(path).read_text(encoding="utf-8-sig", errors="replace")
+    except Exception:
+        return False
+    for line in txt.splitlines():
+        if not line.startswith("Dialogue:"):
+            continue
+        parts = line.split(",", 9)
+        if len(parts) < 10:
+            continue
+        style = parts[3].strip()
+        if _dual_line_layout(style, False) is not None:
+            return True
+        if parts[9].lstrip().startswith("{\\an8}"):
+            return True
+    return False
 
 
 def pick_preferred_subtitle(cands):
@@ -4301,6 +4353,14 @@ class KoeSubGUI(tk.Tk):
         self.var_gal_backend = tk.StringVar(value="MOSS 精修")
         self.cb_gal_backend = ttk.Combobox(self.gal_box, textvariable=self.var_gal_backend, values=["MOSS 精修", "C2 高速"], state="readonly", width=18)
         self.cb_gal_backend.pack(side="left", padx=(10, 0))
+        lbl(self.gal_box, "对比方式", 0, 0, sticky="w").pack(side="left", padx=(18, 0))
+        self.var_gal_track = tk.StringVar(value="融合（二合一，单条字幕轨）")
+        self.cb_gal_track = ttk.Combobox(
+            self.gal_box, textvariable=self.var_gal_track,
+            values=["融合（二合一，单条字幕轨）", "中日双语-双轨对照", "单独日文对照", "中文对照", "中文对照（底部）"],
+            state="readonly", width=26)
+        self.cb_gal_track.pack(side="left", padx=(8, 0))
+        self.cb_gal_track.bind("<<ComboboxSelected>>", lambda _e: self._mode_changed())
 
         self.asr_hint = tk.Label(grid, text="C2 最快，MOSS 最准，MOSS 快速兼顾速度与质量。", bg=C_CARD, fg=C_MUTED, font=F(8))
         self.asr_hint.grid(row=4, column=0, columnspan=4, sticky="w", pady=(8, 0))
@@ -4454,7 +4514,21 @@ class KoeSubGUI(tk.Tk):
                 pass
         if mode == "galgame":
             self.gal_box.grid()
-            self.asr_hint.configure(text=i18("OCR 与语音识别互补，处理单个视频。"))
+            try:
+                self.cb_lang.configure(state="disabled")
+            except Exception:
+                pass
+            track_opt = self.var_gal_track.get()
+            if track_opt == "中日双语-双轨对照":
+                self.asr_hint.configure(text=i18("双轨对比（中日双语）：最多四行——每轨都是日文在上、中文在下；ASR 在顶部（DefaultTop/Default），OCR 在底部（Default2/Default1 原粉色），处理单个视频。"))
+            elif track_opt == "单独日文对照":
+                self.asr_hint.configure(text=i18("双轨对比（单独日文）：不翻译，只保留 ASR 日文在顶部（DefaultTop）+ OCR 日文在底部（Default2），处理单个视频。"))
+            elif track_opt == "中文对照":
+                self.asr_hint.configure(text=i18("双轨对比（中文对照）：只保留中文——ASR 中文在顶部，OCR 中文（原 Default1 粉色）在底部，处理单个视频。"))
+            elif track_opt == "中文对照（底部）":
+                self.asr_hint.configure(text=i18("双轨对比（中文对照·底部）：两条都在底部——ASR 用 Default、OCR 用 Default1（原粉色），重叠时 ASR 自动抬到 OCR 上方，处理单个视频。"))
+            else:
+                self.asr_hint.configure(text=i18("OCR 与语音识别互补融合成一条字幕，处理单个视频；要分开对比请在上方「对比方式」选择双轨选项。"))
         else:
             self.asr_hint.configure(text=i18("C2 最快，MOSS 最准，MOSS 快速兼顾速度与质量。"))
 
@@ -5740,17 +5814,38 @@ class KoeSubGUI(tk.Tk):
             txt = str(cue[2]).strip()
             if not txt:
                 continue
-            ja_, zh_ = split_cue_languages(txt)
-            key = (str(cue[0]), str(cue[1]))
-            ja_top = bool(ja_ and not zh_ and "zh" in pair_langs.get(key, set()))
-            lines = self._sub_cue_lines(txt, ja_top=ja_top)
-            if not lines:
-                continue
+            dual_meta = None
+            if len(cue) > 4 and cue[4]:
+                try:
+                    meta = cue[4]
+                    if txt == "\n".join(str(m[1]) for m in meta):
+                        dual_meta = []
+                        for style, ltext, top in meta:
+                            role = _dual_line_layout(style, top)
+                            lang, side = role if role else ("zh", "bottom")
+                            for subln in str(ltext).split("\n"):
+                                subln = subln.strip()
+                                if subln:
+                                    dual_meta.append((subln, lang, side))
+                except Exception:
+                    dual_meta = None
             pos = cue[3] if len(cue) > 3 else None
             if pos and (pos[0] is None or pos[1] is None):
                 pos = None
-            items.append((i, lines, pos))
-            sig_items.append((i, txt, tuple(pos) if pos else None, tuple(l[1] for l in lines)))
+            if dual_meta:
+                lines = [(tx_, lang_) for tx_, lang_, _side in dual_meta]
+                anchors = [side for _tx, _lang, side in dual_meta]
+            else:
+                ja_, zh_ = split_cue_languages(txt)
+                ja_top = bool(ja_ and not zh_ and "zh" in pair_langs.get(
+                    (str(cue[0]), str(cue[1])), set()))
+                lines = self._sub_cue_lines(txt, ja_top=ja_top)
+                anchors = None
+            if not lines:
+                continue
+            items.append((i, lines, pos, anchors))
+            sig_items.append((i, txt, tuple(pos) if pos else None,
+                              tuple(l[1] for l in lines), tuple(anchors) if anchors else None))
         if not items:
             _clear()
             return
@@ -5797,13 +5892,32 @@ class KoeSubGUI(tk.Tk):
 
         wrap = max(120, int(rw * 0.90))
         gap = max(2.0, rh * float(SUB_STYLES.get("gap", 10)) / 1080.0)
-        for idx, lines, pos in items:
+        for idx, lines, pos, anchors in items:
             prim_lang = "zh" if any(l == "zh" for _t, l in lines) else ("ja" if any(l == "ja" for _t, l in lines) else lines[0][1])
             prim_idx = next((ii for ii, (_t, l) in enumerate(lines) if l == prim_lang), 0)
             hs = [_h(_style(l)) for _t, l in lines]
             ys = []
             x_cols = []
-            if pos and len(lines) <= 1:
+            if anchors:
+                # 双轨 ASS 预览：按原来的上下轨位置画全部行，ASR 贴顶、OCR 贴底，
+                # 顶部/底部各自按原 Dialogue 顺序向下/向上堆叠，长行换行也不重叠。
+                cx = vx + vw / 2.0
+                y_top = vy + 20.0 * k
+                ys = [0.0] * len(lines)
+                for ii, side in enumerate(anchors):
+                    if side == "top":
+                        hh = hs[ii]
+                        ys[ii] = y_top + hh / 2.0
+                        y_top += hh + max(2.0, gap * 0.6)
+                y_bot = vy + vh - 30.0 * k
+                for ii in range(len(lines) - 1, -1, -1):
+                    if anchors[ii] != "top":
+                        hh = hs[ii]
+                        ys[ii] = y_bot - hh / 2.0
+                        y_bot -= hh + max(2.0, gap * 0.6)
+                x_cols = [1] * len(lines)
+                yb = sum(ys) / len(ys)
+            elif pos and len(lines) <= 1:
                 # 单语字幕拖动过：整块堆叠在 \pos 处；双语仍按“原文顶部、中文底部”定位
                 px, py = float(pos[0]), float(pos[1])
                 cx = rx + px / 1920.0 * rw
@@ -6680,7 +6794,8 @@ class KoeSubGUI(tk.Tk):
         if not auto and self._preview_loaded_path == sub and self.preview_cues:
             return
         raw = parse_subtitle_file(sub)
-        self.preview_cues = [list(c[:3]) + [c[3] if len(c) > 3 else None] for c in raw]
+        self.preview_cues = [list(c[:3]) + [c[3] if len(c) > 3 else None]
+                             + ([c[4]] if len(c) > 4 else []) for c in raw]
         self._undo_stack.clear()
         self._redo_stack.clear()
         self._dirty = False
@@ -8262,13 +8377,26 @@ class KoeSubGUI(tk.Tk):
             if ts_groups:
                 newest_ts = max(ts_groups)
                 group = ts_groups[newest_ts]
+                # 双轨运行会同时产出双轨 ASS 与 ASR-only SRT；预览必须优先双轨 ASS，
+                # 否则只剩中文，看不到顶部 ASR 日文和底部 OCR 日文。
+                dual_ass = [p for p in group if _is_dual_ass(p)]
                 # 本次运行的无语言后缀主文件通常是双语 SRT，优先选它
                 base_srt = next((p for p in group if p.name.lower() == f"{stem}-{newest_ts}.srt".lower()), None)
-                cands = [base_srt] if base_srt is not None else group
+                if dual_ass:
+                    cands = dual_ass
+                elif base_srt is not None:
+                    cands = [base_srt]
+                else:
+                    cands = group
             elif direct:
                 cands = direct
         cands = [p for p in set(cands) if p.is_file()]
-        if cands:
+        dual_cands = [p for p in cands if _is_dual_ass(p)]
+        if dual_cands:
+            chosen = max(dual_cands, key=lambda p: (p.parent == folder, p.stat().st_mtime))
+            self.last_subtitle = chosen
+            self.last_output_dir = chosen.parent
+        elif cands:
             chosen = pick_preferred_subtitle(cands)
             self.last_subtitle = chosen
             self.last_output_dir = chosen.parent
@@ -10952,12 +11080,24 @@ class KoeSubGUI(tk.Tk):
             if self.var_force.get():
                 args += ["--force"]
         else:
+            track_opt = self.var_gal_track.get()
+            dual_layout = {
+                "中日双语-双轨对照": "bi",
+                "单独日文对照": "source",
+                "中文对照": "zh",
+                "中文对照（底部）": "zh_bottom",
+            }.get(track_opt)
+            dual = dual_layout is not None
+            mode_cn = "双轨对比" if dual else "融合"
             if Path(target).is_dir():
-                messagebox.showwarning("KoeSub", "Galgame 融合模式一次处理一个视频文件，请选择具体视频。")
+                messagebox.showwarning("KoeSub", f"Galgame {mode_cn}模式一次处理一个视频文件，请选择具体视频。")
                 return None
             script = INIT / "galgame_combo.py"
             backend = "moss" if self.var_gal_backend.get().startswith("MOSS") else "cohere"
-            args = [target, "--backend", backend, "--mode", "fuse", "--mt", mt, "--preset", "11"]
+            args = [target, "--backend", backend, "--mode", "dual" if dual else "fuse",
+                    "--mt", mt, "--preset", "11"]
+            if dual:
+                args += ["--dual-layout", dual_layout]
             if self.var_force.get():
                 args += ["--fresh"]
         if not script.exists():

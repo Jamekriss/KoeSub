@@ -12,7 +12,7 @@
 约定：
 - 单轨模式（OCR+语音融合、单独屏幕字 OCR）：四类都从同一条中文主字幕 + 日文原句派生。
 - 双轨模式（OCR+MOSS/C2 双轨对比）：
-    * ASS 简体/繁体 = 双轨对比本体（Default=语音中文，Default1=OCR中文，OCR 超30字换行）；
+    * ASS 简体/繁体 = 双轨对比本体（最多 4 行：顶部 ASR 日文/中文用原有 DefaultTop/Default，底部 OCR 日文/中文用原有 Default2/Default1；OCR 中文沿用全局粉色 Default1，OCR 超30字换行）；
     * SRT 及 简日双语/繁日双语 = 以 Default 语音轨为主的标准单轨（日文+中文双语时中/日各一行）；
     * OCR 独立轨仍保存在工作输出目录的 .ocr.zh.srt / .ocr.ja.srt 里。
 - 只有 ASR 的“全部语言”（--mo 6 / all）才走分类目录；单选简体/繁体/简日/繁日/日语时保持视频同目录 flat 同名输出。
@@ -24,6 +24,30 @@ import os
 import re
 import shutil
 from pathlib import Path
+
+try:
+    from out_ts import file_suffix as _out_file_suffix, folder_suffix as _out_folder_suffix
+except Exception:
+    try:
+        from .out_ts import file_suffix as _out_file_suffix, folder_suffix as _out_folder_suffix
+    except Exception:
+        def _out_file_suffix(): return ""
+        def _out_folder_suffix(): return ""
+
+
+def _ts_file_suffix() -> str:
+    try:
+        return str(_out_file_suffix() or "")
+    except Exception:
+        return ""
+
+
+def _ts_folder_suffix() -> str:
+    try:
+        return str(_out_folder_suffix() or "")
+    except Exception:
+        return ""
+
 
 PROJECT_NAME = "KoeSub AI翻译"
 CATEGORIES = ("简体", "繁体", "简日双语", "繁日双语")
@@ -47,8 +71,18 @@ MT_MODEL_LABELS = {
     "qwen3vl8b": "Qwen3-VL-8B-Instruct-Q4",
 }
 
-DUAL_STYLE_DEFAULT = "Style: Default,方正准圆_GBK,63,&HFFFFFF,&H000000,&H000000,&H000000,1,0,0,0,100,100,1,0,1,1,1,2,10,10,20,1"
-DUAL_STYLE_DEFAULT1 = "Style: Default1,方正准圆_GBK,63,&H00FFFFFF,&H00FFFFFF,&H008E4EFE,&H00000000,0,0,0,0,100,100,2,0,1,3,0,2,15,15,30,1"
+# 双轨对比沿用用户原有样式（全局模板 init/ass_global_styles.txt 优先，这里只是缺失时的兜底）。
+# 布局：顶部 ASR 日文→中文用 DefaultTop / Default；底部 OCR 日文→中文用 Default2 / Default1。
+# 不再自造 ASRJA/ASRZH/ASRZH_Top/OCRJA/pink；OCR 的粉色就是原 Default1。
+DUAL_STYLE_BASE = [
+    "Style: Default,方正准圆_GBK,63,&HFFFFFF,&H000000,&H000000,&H000000,1,0,0,0,100,100,1,0,1,1,1,2,10,10,20,1",
+    "Style: Default1,方正准圆_GBK,63,&H00FFFFFF,&H00FFFFFF,&H008E4EFE,&H00000000,0,0,0,0,100,100,2,0,1,3,0,2,15,15,30,1",
+    "Style: Default2,方正准圆_GBK,55,&HFFFFFF,&H000000,&H000000,&H000000,1,0,0,0,100,100,1,0,1,1,1,2,10,10,20,1",
+    "Style: DefaultTop,方正准圆_GBK,63,&H00FFFFFF,&H00000000,&H00000000,&H00000000,-1,0,0,0,100,100,1,0,1,1,0,8,10,10,20,1",
+]
+# 兼容旧导入名（仅兜底展示，均为用户原样式）
+DUAL_STYLE_DEFAULT = DUAL_STYLE_BASE[0]
+DUAL_STYLE_DEFAULT1 = DUAL_STYLE_BASE[1]
 DUAL_ASS_HEAD = """[Script Info]
 Title: {title}
 ScriptType: v4.00+
@@ -60,12 +94,20 @@ PlayResY: 1080
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-{style_default}
-{style_default1}
+{styles}
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 """
+
+
+def _dual_ass_styles() -> str:
+    """读全局 ASS 模板，双轨直接沿用 Default/Default1/Default2/DefaultTop 原样式。"""
+    try:
+        from ass_style import merge_ass_styles
+    except Exception:
+        from .ass_style import merge_ass_styles  # type: ignore
+    return "\n".join(merge_ass_styles(DUAL_STYLE_BASE))
 
 
 def safe_folder_part(text: str) -> str:
@@ -134,30 +176,105 @@ def wrap_ass_line(text: str, max_len: int = 30) -> str:
     return "\\N".join(x for x in out if x.strip())
 
 
-def write_dual_ass(asr_zh, ocr_zh, path: Path, title: str, ocr_max_len: int = 30):
-    """写双轨对比 ASS：Default=ASR 中文，Default1=OCR 中文（超长按 ocr_max_len 自动换行）。"""
+def write_dual_ass(asr_zh, ocr_zh, path: Path, title: str, ocr_max_len: int = 30,
+                   asr_ja=None, ocr_ja=None, layout: str = "bi"):
+    """写双轨对比 ASS（全部沿用用户原有样式）。
+
+    样式映射（不新增样式名）：
+      - ASR 日文：DefaultTop（顶部，原样式 Alignment=8）
+      - ASR 中文：Default + 行内 {\\an8}（字体/颜色/描边保持原 Default，仅顶部对齐）
+      - OCR 日文：Default2（底部，原样式）
+      - OCR 中文：Default1（底部，用户原有粉色/描边样式，原样不动）
+
+    layout:
+      - "bi"（默认）：每轨日文在上、中文在下，共最多 4 行：
+          顶部 ASR 日文 → ASR 中文，底部 OCR 日文 → OCR 中文（Default1）。
+      - "zh"：中文对照 2 行；顶部 ASR 中文（Default+\\an8），底部 OCR 中文（Default1）。
+      - "zh_bottom"：中文对照（底部）2 行；ASR 中文用 Default、OCR 中文用 Default1，
+          两条都贴底部；若同一时间重叠，Default 临时抬高到 Default1 上方避免叠字。
+      - "source"：只写原文 2 行；顶部 ASR 日文（DefaultTop），底部 OCR 日文（Default2）。
+    OCR 行超过 ocr_max_len 自动插入 \\N；ASR 行保持原样。
+    """
     import sub as S
+    layout = str(layout or "bi").strip().lower()
+    if layout not in ("bi", "zh", "zh_bottom", "source"):
+        layout = "bi"
+    asr_ja = list(asr_ja) if asr_ja is not None else []
+    ocr_ja = list(ocr_ja) if ocr_ja is not None else []
+    asr_zh = list(asr_zh or [])
+    ocr_zh = list(ocr_zh or [])
+    TOP_ALIGN = "{\\an8}"
+
+    def _txt(seg, wrap=False):
+        t = wrap_ass_line(seg.get("text", ""), max_len=ocr_max_len) if wrap else str(seg.get("text", ""))
+        t = S._ass_escape(t)
+        nlines = max(1, len(t.split("\\N")))
+        return t, nlines
+
+    def _add(events, seg, layer, style, wrap=False, margin_v: int = 0, top_align: bool = False):
+        txt, nlines = _txt(seg, wrap=wrap)
+        if not txt.strip():
+            return 0
+        if top_align:
+            txt = TOP_ALIGN + txt
+        events.append((float(seg.get("start", 0)), float(seg.get("end", 0)), layer, style,
+                       txt, int(margin_v or 0)))
+        return nlines
+
     events = []
-    for s in asr_zh:
-        txt = S._ass_escape(s.get("text", ""))
-        if not txt.strip():
-            continue
-        events.append((float(s.get("start", 0)), float(s.get("end", 0)), 0, "Default", txt))
-    for s in ocr_zh:
-        txt = wrap_ass_line(s.get("text", ""), max_len=ocr_max_len)
-        txt = S._ass_escape(txt)
-        if not txt.strip():
-            continue
-        events.append((float(s.get("start", 0)), float(s.get("end", 0)), 1, "Default1", txt))
+    if layout == "zh":
+        for s in asr_zh:
+            _add(events, s, 0, "Default", top_align=True)
+        for s in ocr_zh:
+            _add(events, s, 1, "Default1", wrap=True)
+    elif layout == "zh_bottom":
+        # 用户原有 BAT 风格：Default=ASR 翻译、Default1=OCR 翻译，两条都放底部。
+        # 先算出 OCR 每句的折行数；ASR 与 OCR 时间重叠时，把 ASR 抬到 OCR 上方（仍在底部区域）。
+        ocr_blocks = []
+        for s in ocr_zh:
+            t, n = _txt(s, wrap=True)
+            if t.strip():
+                ocr_blocks.append((float(s.get("start", 0)), float(s.get("end", 0)), n))
+            _add(events, s, 1, "Default1", wrap=True)
+        for s in asr_zh:
+            a_s, a_e = float(s.get("start", 0)), float(s.get("end", 0))
+            overlap_heights = [n for o_s, o_e, n in ocr_blocks if a_s < o_e and o_s < a_e]
+            mv = (30 + max(overlap_heights) * 78 + 12) if overlap_heights else 20
+            _add(events, s, 0, "Default", margin_v=mv)
+    elif layout == "source":
+        for s in (asr_ja or asr_zh):
+            _add(events, s, 0, "DefaultTop")
+        for s in (ocr_ja or ocr_zh):
+            _add(events, s, 1, "Default2", wrap=True)
+    else:  # bi：四行（缺哪轨就少哪行）；按下方实际折行数动态抬高上方样式，避免长行重叠
+        asr_ja_lines = {}
+        for s in asr_ja:
+            n = _add(events, s, 0, "DefaultTop")
+            if n:
+                asr_ja_lines[(float(s.get("start", 0)), float(s.get("end", 0)))] = n
+        for s in asr_zh:
+            key = (float(s.get("start", 0)), float(s.get("end", 0)))
+            n_j = asr_ja_lines.get(key, 0)
+            mv = (20 + n_j * 78 + 8) if n_j else 20
+            _add(events, s, 1, "Default", margin_v=mv, top_align=True)
+        ocr_zh_lines = {}
+        for s in ocr_zh:
+            t, n = _txt(s, wrap=True)
+            if t.strip():
+                key = (float(s.get("start", 0)), float(s.get("end", 0)))
+                ocr_zh_lines[key] = n
+            _add(events, s, 3, "Default1", wrap=True)
+        for s in ocr_ja:
+            key = (float(s.get("start", 0)), float(s.get("end", 0)))
+            n_zh = ocr_zh_lines.get(key, 0)
+            mv = (30 + n_zh * 78 + 12) if n_zh else 30
+            _add(events, s, 2, "Default2", wrap=True, margin_v=mv)
+
     events.sort(key=lambda x: (x[0], x[2], x[1]))
     with open(path, "w", encoding="utf-8-sig") as f:
-        f.write(DUAL_ASS_HEAD.format(
-            title=title,
-            style_default=DUAL_STYLE_DEFAULT,
-            style_default1=DUAL_STYLE_DEFAULT1,
-        ))
-        for st, en, _, style, txt in events:
-            f.write(f"Dialogue: 0,{S.ts_ass(st)},{S.ts_ass(en)},{style},,0,0,0,,{txt}\n")
+        f.write(DUAL_ASS_HEAD.format(title=title, styles=_dual_ass_styles()))
+        for st, en, layer, style, txt, mv in events:
+            f.write(f"Dialogue: {layer},{S.ts_ass(st)},{S.ts_ass(en)},{style},,0,0,{mv},,{txt}\n")
     return len(events)
 
 
@@ -269,12 +386,13 @@ def publish_single_track(video, zh_segs, ja_segs, log_fn=None, model_tag: str = 
     return paths
 
 
-def publish_dual_track(video, asr_zh, ocr_zh, asr_ja, ocr_max_len: int = 30, log_fn=None,
-                       model_tag: str = "", asr_model_tag: str = ""):
+def publish_dual_track(video, asr_zh, ocr_zh, asr_ja, ocr_ja=None, ocr_max_len: int = 30,
+                       layout: str = "bi", log_fn=None, model_tag: str = "", asr_model_tag: str = ""):
     """OCR+语音双轨对比：双轨 ASS 用 OCR+ASR 标签；纯 ASR 的 SRT/双语 ASS 用 ASR-only 标签。
 
-    - model_tag：双轨 ASS 简体/繁体（Default=语音, Default1=OCR）的模型链，包含 OCR+ASR+翻译
+    - model_tag：双轨 ASS 简体/繁体（ASR 顶部 DefaultTop/Default，OCR 底部 Default2/Default1）的模型链，包含 OCR+ASR+翻译
     - asr_model_tag：纯语音的 SRT / 简日繁日双语 ASS 的模型链，只包含 ASR+翻译（不写 OCR）
+    - layout：bi=每轨日上中下最多 4 行；zh=中文对照 2 行（ASR 顶、OCR 底）；zh_bottom=中文对照（底部，Default=ASR、Default1=OCR）；source=原文 2 行
     """
     import sub as S
     dual_paths = category_paths(video, model_tag=model_tag)
@@ -288,9 +406,11 @@ def publish_dual_track(video, asr_zh, ocr_zh, asr_ja, ocr_max_len: int = 30, log
     ocr_s = make_simp(ocr_zh)
     ocr_t = make_trad(ocr_s)
 
-    # 简体 / 繁体 ASS：双轨对比本体（Default=语音, Default1=OCR）→ OCR+ASR 标签目录
-    write_dual_ass(asr_s, ocr_s, dual_paths[("ASS", "简体")], title=stem, ocr_max_len=ocr_max_len)
-    write_dual_ass(asr_t, ocr_t, dual_paths[("ASS", "繁体")], title=stem, ocr_max_len=ocr_max_len)
+    # 简体 / 繁体 ASS：双轨对比本体（ASR 顶部 / OCR 粉色底部）→ OCR+ASR 标签目录
+    write_dual_ass(asr_s, ocr_s, dual_paths[("ASS", "简体")], title=stem, ocr_max_len=ocr_max_len,
+                   asr_ja=asr_ja, ocr_ja=ocr_ja, layout=layout)
+    write_dual_ass(asr_t, ocr_t, dual_paths[("ASS", "繁体")], title=stem, ocr_max_len=ocr_max_len,
+                   asr_ja=asr_ja, ocr_ja=ocr_ja, layout=layout)
 
     # 简体 / 繁体 SRT：Default 语音轨中文 → ASR-only 标签目录
     S.write_srt(asr_s, asr_paths[("SRT", "简体")])
@@ -305,7 +425,7 @@ def publish_dual_track(video, asr_zh, ocr_zh, asr_ja, ocr_max_len: int = 30, log
 
     if log_fn:
         log_fn(f"[分类输出] 双轨文件已按分类目录写字幕：")
-        log_fn(f"  双轨 ASS（Default=语音 / Default1=OCR）→ {_project_prefix(model_tag)}[ASS] 简体/繁体")
+        log_fn(f"  双轨 ASS（ASR 顶部 / OCR 粉色底部，layout={layout}）→ {_project_prefix(model_tag)}[ASS] 简体/繁体")
         for cat in ("简体", "繁体"):
             log_fn(f"    {dual_paths[('ASS', cat)]}")
         log_fn(f"  纯语音 SRT/双语 → {_project_prefix(asr_model_tag or model_tag)}[SRT]/[ASS] 简体/繁体/简日双语/繁日双语")
@@ -313,7 +433,7 @@ def publish_dual_track(video, asr_zh, ocr_zh, asr_ja, ocr_max_len: int = 30, log
             log_fn(f"    {asr_paths[('SRT', cat)]}")
         for cat in ("简日双语", "繁日双语"):
             log_fn(f"    {asr_paths[('ASS', cat)]}")
-        log_fn("  说明：双轨模式 ASS 简体/繁体=双轨对比(Default语音/Default1 OCR)；SRT 与 ASR 双语文件以 Default 语音轨为主，归入 ASR 识别标签目录。")
+        log_fn("  说明：双轨 ASS 简体/繁体=顶部 ASR、底部 OCR（粉色），每轨日文在上中文在下；SRT 与 ASR 双语文件以语音轨为主，归入 ASR 识别标签目录。")
     return asr_paths
 
 

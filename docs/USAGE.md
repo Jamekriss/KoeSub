@@ -194,17 +194,18 @@
 	3. 画面没文字只有语音：保留 ASR 文本。
 	4. 输出仍是一个 ASS/SRT（不是双轨）；「Default」 样式写最终文本。
 
-【6.2 OCR + ASR 双轨（「24」 / 「25」）怎么看？】
+【6.2 OCR + ASR 双轨（「24」 / 「25」 / GUI「Galgame：OCR + ASR 融合」→ 对比方式选「双轨对比」）怎么看？】
 
-同一条时间轴同时写两条 Dialogue，互不干扰：
+同一条时间轴同时写两条轨道，互不干扰；双轨对比不会互补择优：
 
-	1. 「Default」 样式：MOSS 或 C2 的语音识别结果（中文 / 日文）
-	2. 「Default1」 样式：FlowOCR 的屏幕字结果（中文 / 日文）
-	3. OCR 文本超过 30 字会自动按 「--linebreak 30」 换行
-	4. 双轨输出分目录：双轨 ASS 简体/繁体进「[百度飞桨PP-OCRv6识别+ASR识别+翻译][ASS]」；纯语音 SRT 与简日/繁日双语 ASS 进「[ASR识别+翻译][SRT]」或「[ASS]」，不写 OCR。
-	5. 视频旁同名「<视频名>.ass」是双轨简体 ASS 的副本。
+	1. 顶部：ASR 语音识别（MOSS 或 C2），日文在上、中文在下；日文用原样式「DefaultTop」，中文用原样式「Default」+ 行内 \an8 顶部对齐。
+	2. 底部：OCR 画面文字（FlowOCR），日文在上、中文在下；日文用原样式「Default2」，OCR 中文直接沿用原样式「Default1」（用户原有粉色/描边样式，不再自造 pink）。
+	3. GUI「对比方式」直接五选一：「融合（二合一，单条字幕轨）」「中日双语-双轨对照」（最多 4 行：ASR 日/中 + OCR 日/中）、「单独日文对照」（2 行日文原文，不翻译）、「中文对照」（2 行中文：ASR 顶部、OCR 底部 Default1）、「中文对照（底部）」（2 行中文都在底部：OCR 用 Default1、ASR 用 Default；两轨时间重叠时 ASR 自动抬到 OCR 上方）。
+	4. OCR 文本超过 30 字会自动按 「--linebreak 30」 换行；上方样式会按下方实际折行数自动抬高，避免长行重叠。
+	5. 双轨输出分目录：双轨 ASS 简体/繁体进「[百度飞桨PP-OCRv6识别+ASR识别+翻译][ASS]」；纯语音 SRT 与简日/繁日双语 ASS 进「[ASR识别+翻译][SRT]」或「[ASS]」，不写 OCR。
+	6. 视频旁同名「<视频名>.ass」是双轨简体 ASS 的副本；GUI 自动预览优先加载双轨 ASS，避免只显示 ASR-only 中文 SRT。
 
-用播放器（PotPlayer / MPV）或 Aegisub 打开，切样式即可对比。「Default」 与 「Default1」 样式定义在 「init/ass_global_styles.txt」。
+用播放器（PotPlayer / MPV）或 Aegisub 打开即可看到上下两组对比；样式全部沿用「init/ass_global_styles.txt」里用户原有的 Default / Default1 / Default2 / DefaultTop，不新增双轨专用样式。命令行新增「--dual-layout auto|bi|zh|zh_bottom|source」：auto/bi=最多四行，zh=中文对照两行（ASR 顶部），zh_bottom=中文对照两行都在底部（OCR Default1、ASR Default），source=原文两行。
 
 【7. 常用命令行与参数】
 
