@@ -12,6 +12,13 @@ Local speech recognition (MOSS / Cohere), PP-OCRv6 hard-subtitle OCR, local LLM 
 
 ## Downloads (v0.7.3)
 
+> ⚡ **Recommended: Xunlei Cloud Drive (GitHub part uploads are slow)**
+>
+> - Link: <https://pan.xunlei.com/s/VP9zfq2_kaACfsf22YBTdezVA1>
+> - Extraction code: `nh7p`
+>
+> The cloud-drive copy is identical to the Release volumes. GitHub volumes are still uploading; use the Release links below if GitHub is fast for you.
+
 | Package | Files | Notes |
 | --- | --- | --- |
 | Main executable | `KoeSub.exe` (~85 MB) | For users who already have models / environments. |

@@ -41,6 +41,13 @@
 
 ## 下载（v0.7.3）
 
+> ⚡ **优先推荐：迅雷网盘下载（GitHub 分卷上传较慢）**
+>
+> - 链接：<https://pan.xunlei.com/s/VP9zfq2_kaACfsf22YBTdezVA1>
+> - 提取码：`nh7p`
+>
+> 网盘版与 Release 分卷内容一致；GitHub 分卷仍在陆续上传，能上 GitHub 的话也可以继续用下方 Release 链接。
+
 | 版本 | 文件 | 说明 |
 | --- | --- | --- |
 | **程序主文件** | [`KoeSub.exe`](https://github.com/Jamekriss/KoeSub/releases/download/v0.7.3/KoeSub.exe) | 约 85 MB，单文件双击启动；适合已有 KoeSub 目录 / 模型 / 运行环境的用户更新。 |
