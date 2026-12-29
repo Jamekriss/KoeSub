@@ -50,9 +50,9 @@
 
 | 版本 | 文件 | 说明 |
 | --- | --- | --- |
-| **程序主文件** | [`KoeSub.exe`](https://github.com/Jamekriss/KoeSub/releases/download/v0.7.3/KoeSub.exe) | 约 85 MB，单文件双击启动；适合已有 KoeSub 目录 / 模型 / 运行环境的用户更新。 |
-| **整合版（带核心模型）** | `KoeSub-v0.7.3-Integration-Pack-With-Models.7z.001` ~ `.009` | 解压即用：源码、启动脚本、`env` / `env_cohere`、MOSS、Whisper large-v3-turbo、Cohere C2 2.0、Sakura-Galtransl-7B-v3.7、llama.cpp Vulkan、PP-OCRv6 det/rec、FlowOCR 运行环境、术语词库与新版文档。 |
-| **无模型版** | `KoeSub-v0.7.3-No-Models.7z.001` ~ `.002` | 完整程序、依赖环境、脚本、词库与文档，不含 `init\models` 与 `init\flowocr_runtime` 大模型；解压后进「模型管理」按需下载。 |
+| **程序主文件** | [`KoeSub.exe`](https://github.com/Jamekriss/KoeSub/releases/download/v0.7.3/KoeSub.exe) | 约 125 MB，单文件双击启动；适合已有 KoeSub 目录 / 模型 / 运行环境的用户更新。 |
+| **整合版（带核心模型）** | `KoeSub-v0.7.3-Integration-Pack-With-Models.7z.001` 起的全部分卷（以 Release 资产列表为准） | 解压即用：源码、启动脚本、`env` / `env_cohere`、MOSS、Whisper large-v3-turbo、Cohere C2 2.0、Sakura-Galtransl-7B-v3.7、llama.cpp Vulkan、PP-OCRv6 det/rec、FlowOCR 运行环境、术语词库与新版文档。 |
+| **无模型版** | `KoeSub-v0.7.3-No-Models.7z.001` 起的全部分卷（以 Release 资产列表为准） | 完整程序、依赖环境、脚本、词库与文档，不含 `init\models` 与 `init\flowocr_runtime` 大模型；解压后进「模型管理」按需下载。 |
 
 > 分卷请**全部下载到同一个文件夹**，用 [7-Zip](https://www.7-zip.org/) 打开 `.001` 解压。缺一卷无法解压。压缩包不含旧日志、运行记录、字幕输出与测试素材；`config.json` 为干净默认配置；解压后的目录名可以随意改。
 
