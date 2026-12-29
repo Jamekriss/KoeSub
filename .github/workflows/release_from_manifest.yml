@@ -1,0 +1,68 @@
+name: Upload release packs from manifest
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  upload:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download chunks, verify and upload release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 - <<'PY'
+          import hashlib, json, os, shutil, subprocess, sys
+          REPO = "Jamekriss/KoeSub"
+          manifest = json.load(open("release_manifest.json", encoding="utf-8"))
+          tag = manifest["tag"]
+
+          def existing_assets():
+              out = subprocess.check_output(["gh", "api", f"repos/{REPO}/releases/tags/{tag}"]).decode()
+              rel = json.loads(out)
+              return rel["id"], {a["name"]: a for a in rel.get("assets", [])}
+
+          rel_id, have = existing_assets()
+          for asset in manifest["assets"]:
+              name = asset["name"]
+              cur = have.get(name)
+              if cur and cur.get("state") == "uploaded" and cur.get("size") == asset["size"]:
+                  print(f"SKIP {name} already uploaded size={asset['size']}", flush=True)
+                  continue
+              if cur:
+                  print(f"DELETE stale {name} id={cur['id']}", flush=True)
+                  subprocess.run(["gh", "api", "-X", "DELETE", f"repos/{REPO}/releases/assets/{cur['id']}"], check=True)
+
+              out_path = f"/tmp/{name}"
+              h = hashlib.sha256()
+              total = 0
+              with open(out_path, "wb") as w:
+                  for i, url in enumerate(asset["chunks"]):
+                      fn = f"/tmp/chunk_{i}"
+                      print(f"DOWNLOAD {name} chunk {i+1}/{len(asset['chunks'])}", flush=True)
+                      subprocess.run(["curl", "-fsSL", "--retry", "10", "--retry-all-errors",
+                                      "--connect-timeout", "30", "-o", fn, url], check=True)
+                      with open(fn, "rb") as r:
+                          while True:
+                              b = r.read(16 * 1024 * 1024)
+                              if not b:
+                                  break
+                              w.write(b)
+                              h.update(b)
+                              total += len(b)
+                      os.remove(fn)
+              if total != asset["size"]:
+                  raise SystemExit(f"SIZE MISMATCH {name}: {total} != {asset['size']}")
+              if h.hexdigest() != asset["sha256"]:
+                  raise SystemExit(f"SHA256 MISMATCH {name}: {h.hexdigest()} != {asset['sha256']}")
+              print(f"VERIFIED {name} size={total}", flush=True)
+              subprocess.run(["gh", "release", "upload", tag, out_path, "--repo", REPO, "--clobber"], check=True)
+              os.remove(out_path)
+              print(f"UPLOADED {name}", flush=True)
+          print("ALL RELEASE ASSETS UPLOADED", flush=True)
+          PY
