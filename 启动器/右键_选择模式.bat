@@ -47,10 +47,12 @@ echo     6  Galgame融合 = FlowOCR画面文字 + C2(Cohere2.0)语音识别 + 重叠择优(OCR
 echo     7  Galgame双轨对比 = FlowOCR画面文字 + MOSS精修语音识别（不互补，同时保留；Default=MOSS语音 / Default1=OCR，OCR超30字自动换行） + GalTransl
 echo     8  Galgame双轨对比 = FlowOCR画面文字 + C2(Cohere2.0)语音识别（不互补，同时保留；Default=C2语音 / Default1=OCR，OCR超30字自动换行） + GalTransl
 echo     9  OCR只识别 = FlowOCR画面文字，不翻译，直接在视频旁输出同名 .ass/.srt（格式可选）
+echo     G  GLM-OCR Q8测试（OCR+翻译） = 画面文字 OCR + GalTransl（默认日文底部+中文底部，可选顶部日文+底部中文）
+echo     H  GLM-OCR Q8测试（仅识别） = 画面文字 OCR，不翻译，视频旁输出同名 .ass/.srt
 :ASK_ENG
 set "ENG="
 set "FAST_DEFAULT="
-set /p "ENG=请选择引擎 [1-9，回车=2 MOSS；5/6=Galgame融合；7/8=Galgame双轨；9=OCR只识别；引擎号后加0=后面选项全部默认1，如10/20/30/40/70/90]："
+set /p "ENG=请选择引擎 [1-9，回车=2 MOSS；5/6=Galgame融合；7/8=Galgame双轨；9=OCR只识别；G/H=GLM-OCR测试；引擎号后加0=后面选项全部默认1，如10/20/30/40/70/90]："
 if not defined ENG set "ENG=2"
 set "ENG=%ENG: =%"
 if not "%ENG%"=="" if "%ENG:~-1%"=="0" if not "%ENG%"=="0" set "FAST_DEFAULT=1"
@@ -75,6 +77,8 @@ if "%ENG%"=="6" goto GAL_C2
 if "%ENG%"=="7" goto GAL_MOSS_DUAL
 if "%ENG%"=="8" goto GAL_C2_DUAL
 if "%ENG%"=="9" goto OCR_ONLY
+if /i "%ENG%"=="G" goto GLM_TR
+if /i "%ENG%"=="H" goto GLM_ONLY
 echo   输入无效，请重新选择。
 goto ASK_ENG
 :GAL_MOSS
@@ -564,6 +568,73 @@ if exist "%TARGET%\" (
     for %%A in ("%TARGET%") do set "OUTOPEN=%%~dpA屏幕字"
 )
 if defined OUTOPEN if exist "%OUTOPEN%" start "" explorer "%OUTOPEN%"
+pause
+exit /b %RC%
+
+REM ============================================================
+REM  GLM-OCR Q8 测试分支（独立，不影响原 PP-OCRv6 流程）
+REM ============================================================
+:GLM_TR
+set "SUBAUTO_TS=1"
+echo.
+echo   输出内容:
+echo     1  中日双语（日文底部 + 中文底部）【默认】
+echo     2  中日双语（顶部日文 + 底部中文）
+echo     0  取消
+set "GO="
+set /p "GO=请选择 [1-2，回车=1]："
+if not defined GO set "GO=1"
+set "GO=%GO: =%"
+if "%GO%"=="0" exit /b 0
+set "OO=bi"
+if "%GO%"=="2" set "OO=bi_tb"
+echo.
+echo ============================================
+echo   引擎: GLM-OCR Q8（OCR+翻译，固定 GalTransl 7B v3.7）   输出内容: %OO%
+echo   输出: 视频同目录\屏幕字\片名 + 分类目录；文件名带时间戳防覆盖
+echo ============================================
+set "PYTHONIOENCODING=gbk:replace"
+set "PYTHONUTF8=0"
+"%PY%" -X utf8 "%INIT%\flow_ocr.py" "%TARGET%" --ocr-engine glm --ocr-out %OO% --mt gal37vk
+set "RC=%ERRORLEVEL%"
+echo.
+if not "%RC%"=="0" (
+    echo [ERROR] GLM-OCR 任务失败，退出码 %RC%。请把上面的报错发给我。
+) else (
+    echo [OK] 完成：GLM-OCR 字幕已生成（见上方 产物 路径）。
+)
+pause
+exit /b %RC%
+
+:GLM_ONLY
+set "SUBAUTO_TS=1"
+echo.
+echo   输出内容:
+echo     1  中日双语（日文底部 + 中文底部）【默认】
+echo     2  中日双语（顶部日文 + 底部中文）
+echo     0  取消
+set "GO="
+set /p "GO=请选择 [1-2，回车=1]："
+if not defined GO set "GO=1"
+set "GO=%GO: =%"
+if "%GO%"=="0" exit /b 0
+set "OO=bi"
+if "%GO%"=="2" set "OO=bi_tb"
+echo.
+echo ============================================
+echo   引擎: GLM-OCR Q8（仅识别，不翻译）   输出内容: %OO%
+echo   输出: 视频同目录同名 .ass/.srt（文件名带时间戳防覆盖）
+echo ============================================
+set "PYTHONIOENCODING=gbk:replace"
+set "PYTHONUTF8=0"
+"%PY%" -X utf8 "%INIT%\flow_ocr.py" "%TARGET%" --ocr-engine glm --ocr-out %OO% --no-translate --flat --fmt "ass,srt"
+set "RC=%ERRORLEVEL%"
+echo.
+if not "%RC%"=="0" (
+    echo [ERROR] GLM-OCR 任务失败，退出码 %RC%。请把上面的报错发给我。
+) else (
+    echo [OK] 完成：GLM-OCR 原文已写到视频旁边。
+)
 pause
 exit /b %RC%
 

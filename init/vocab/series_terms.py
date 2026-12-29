@@ -402,6 +402,52 @@ def _safe(s: str) -> str:
     return s[:80] or "unknown"
 
 
+def _title_probe_variants(q: str) -> list[str]:
+    """把发布文件夹/文件名清洗成标题索引能命中的写法。
+
+    例：「[ばにぃうぉ～か～]OVA屈辱 [4K]」→「OVA 屈辱」→ 命中「屈辱」。
+    索引对连续拉丁+汉字（OVA屈辱）不友好，需要在中间补空格。
+    """
+    raw = str(q or "").strip()
+    if not raw:
+        return []
+    out: list[str] = []
+
+    def add(s: str) -> None:
+        s = re.sub(r"\s+", " ", str(s or "")).strip(" ._-")
+        if s and s not in out:
+            out.append(s)
+
+    add(raw)
+    s = raw
+    # 去掉字幕组/画质/年份等方括号、圆括号标签；保留括号外正文
+    s = re.sub(r"\[[^\]]*\]|【[^】]*】|\([^)]*\)|（[^）]*）", " ", s)
+    s = re.sub(r"[._]+", " ", s)
+    # 去掉常见资源后缀与集数尾标
+    s = re.sub(r"(?i)\b(1080p|720p|2160p|4k|8k|webrip|web-dl|webdl|bluray|bdrip|hevc|10bit|x265|x264|aac|flac)\b", " ", s)
+    s = re.sub(r"[＃#]\s*\d+\s*$", " ", s)
+    s = re.sub(r"\s+(?:第?\s*\d+\s*[集话話]?)\s*$", " ", s)
+    add(s)
+    # 拉丁/数字与 CJK 之间补空格（OVA屈辱 → OVA 屈辱；不改变纯中文标题）
+    s2 = re.sub(r"(?<=[A-Za-z0-9])(?=[\u3040-\u30ff\u3400-\u9fff])", " ", s)
+    s2 = re.sub(r"(?<=[\u3040-\u30ff\u3400-\u9fff])(?=[A-Za-z0-9])", " ", s2)
+    add(s2)
+    return out
+
+
+def _probe_has_title(q: str) -> bool:
+    """判断路径片段是否带有“可作为番名”的文字，避免把带明确标题但索引未收录的作品
+    拿去用字幕内容反推而误配到别的番。"""
+    s = re.sub(r"\[[^\]]*\]|【[^】]*】|\([^)]*\)|（[^）]*）", "", str(q or ""))
+    if re.search(r"[\u3040-\u30ff\u3400-\u9fff]", s):
+        return True
+    # 纯英文标题至少 3 个连续字母，且不是画质/格式词
+    words = [w for w in re.findall(r"[A-Za-z]{3,}", s)
+             if w.lower() not in ("video", "videos", "movie", "anime", "download", "output",
+                                  "webrip", "bluray", "bdrip", "hevc", "1080p", "720p", "2160p")]
+    return bool(words)
+
+
 def _find_entry(src: str, explicit: str | None = None, content_text: str | None = None):
     if not explicit:
         # 显式番名覆盖：<视频路径>.series.txt 第一行（例如“示例作品”）。
@@ -455,33 +501,37 @@ def _find_entry(src: str, explicit: str | None = None, content_text: str | None 
     if file_probe:
         probes.append(file_probe)
     for q in probes:
-        try:
-            cands = idx.lookup_title(q)
-        except AttributeError:
-            cands = idx.lookup(q)
-        if cands:
-            return cands[0], cands, f"auto:{q}"
-    # 内容反推：路径里完全没有番名（如 1\1.mp4）时，用同目录字幕/已识别台词里的全局唯一专名反推番剧
+        for vq in _title_probe_variants(q):
+            try:
+                cands = idx.lookup_title(vq)
+            except AttributeError:
+                cands = idx.lookup(vq)
+            if cands:
+                return cands[0], cands, f"auto:{vq}"
+    # 内容反推：仅在路径里确实没有可用番名（如 1\1.mp4、01.mp4）时才启用。
+    # 像「[组]OVA屈辱 [4K]」这种路径已有明确标题、只是索引没收录的作品，不能拿字幕里的
+    # 普通词去反推，否则会被误配到《海贼王》等完全无关的番（还会污染词库目录）。
     try:
-        import global_unique as _GU
-        _txt = content_text
-        if not _txt:
-            p0 = Path(str(src))
-            for ext in (".srt", ".ass", ".vtt", ".lrc"):
-                for cand in (p0.with_suffix(ext), p0.with_suffix(".zh" + ext), p0.with_suffix(".ja" + ext)):
-                    if cand.is_file():
-                        try:
-                            _txt = cand.read_text(encoding="utf-8-sig", errors="ignore")[:300000]
-                        except Exception:
-                            _txt = ""
-                        if _txt:
-                            break
-                if _txt:
-                    break
-        if _txt:
-            _ce = _GU.infer_series_from_text(_txt)
-            if _ce:
-                return _ce, [_ce], "content:" + ",".join(_ce.get("_content_names") or [])[:60]
+        if not any(_probe_has_title(q) for q in probes):
+            import global_unique as _GU
+            _txt = content_text
+            if not _txt:
+                p0 = Path(str(src))
+                for ext in (".srt", ".ass", ".vtt", ".lrc"):
+                    for cand in (p0.with_suffix(ext), p0.with_suffix(".zh" + ext), p0.with_suffix(".ja" + ext)):
+                        if cand.is_file():
+                            try:
+                                _txt = cand.read_text(encoding="utf-8-sig", errors="ignore")[:300000]
+                            except Exception:
+                                _txt = ""
+                            if _txt:
+                                break
+                    if _txt:
+                        break
+            if _txt:
+                _ce = _GU.infer_series_from_text(_txt)
+                if _ce:
+                    return _ce, [_ce], "content:" + ",".join(_ce.get("_content_names") or [])[:60]
     except Exception:
         pass
     # 本地词库目录名直接出现在父文件夹名里（没有联网索引的新番/里番，只要之前建过词表就能沿用）
@@ -967,6 +1017,63 @@ def ensure_vocab_files(folder: Path, name: str = "", fallback: bool = False) -> 
             pass
 
 
+def _export_bangumi_xlsx(series_dir: Path, cache_path: Path, series_name: str = ""):
+    """把 terms_bangumi.tsv 同步导出一份美观的 terms_bangumi.xlsx（运行时仍读 tsv，快且稳）。"""
+    try:
+        if not cache_path.exists():
+            return
+        xlsx_path = cache_path.with_suffix(".xlsx")
+        if xlsx_path.exists() and xlsx_path.stat().st_mtime >= cache_path.stat().st_mtime:
+            return
+        import openpyxl
+        from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
+        rows = []
+        for ln in cache_path.read_text(encoding="utf-8").splitlines():
+            if not ln.strip() or ln.lstrip().startswith("#"):
+                continue
+            parts = ln.split("\t")
+            while len(parts) < 6:
+                parts.append("")
+            rows.append(parts[:6])
+        wb = openpyxl.Workbook()
+        ws = wb.active
+        ws.title = "独立官方人名库"
+        ws.append([f"独立番人名库 · {series_name or series_dir.name}"])
+        ws.merge_cells("A1:F1")
+        ws["A1"].font = Font(name="Microsoft YaHei", size=14, bold=True, color="FFFFFF")
+        ws["A1"].fill = PatternFill("solid", fgColor="1F2630")
+        ws["A1"].alignment = Alignment(horizontal="center", vertical="center")
+        ws.row_dimensions[1].height = 28
+        headers = ["日文原文", "中文标准名", "错误中文写法", "错误日文写法", "类型", "备注"]
+        ws.append(headers)
+        thin = Side(style="thin", color="D9DEE7")
+        border = Border(left=thin, right=thin, top=thin, bottom=thin)
+        for c in range(1, 7):
+            cell = ws.cell(row=2, column=c)
+            cell.font = Font(name="Microsoft YaHei", size=10, bold=True, color="FFFFFF")
+            cell.fill = PatternFill("solid", fgColor="3B4757")
+            cell.alignment = Alignment(horizontal="center", vertical="center")
+            cell.border = border
+        ws.row_dimensions[2].height = 22
+        for i, r in enumerate(rows, start=3):
+            ws.append(r)
+            fill = PatternFill("solid", fgColor="F4F6F9" if i % 2 == 0 else "FFFFFF")
+            for c in range(1, 7):
+                cell = ws.cell(row=i, column=c)
+                cell.font = Font(name="Microsoft YaHei", size=10, color="1E2430")
+                cell.fill = fill
+                cell.border = border
+                cell.alignment = Alignment(vertical="center", wrap_text=(c == 6))
+            ws.row_dimensions[i].height = 20
+        for col, width in (("A", 24), ("B", 20), ("C", 26), ("D", 24), ("E", 12), ("F", 28)):
+            ws.column_dimensions[col].width = width
+        ws.freeze_panes = "A3"
+        ws.auto_filter.ref = f"A2:F{max(2, len(rows) + 2)}"
+        wb.save(xlsx_path)
+    except Exception as _e:
+        print(f"[词库] 人名库 xlsx 导出跳过：{_e}")
+
+
 def load_for_source(src: str, explicit: str | None = None, content_text: str | None = None):
     """识别番剧并加载术语；返回 entry 或 None。错误不阻断主流程。"""
     _dom = _infer_domain(src)
@@ -1084,6 +1191,7 @@ def load_for_source(src: str, explicit: str | None = None, content_text: str | N
                 print(f"[词库] 已生成独立番术语库 {len(rows)-2} 条：{bangumi_cache}")
             except Exception as _e:
                 print(f"[词库] 独立番术语库写入失败（继续）：{_e}")
+    _export_bangumi_xlsx(series_dir, bangumi_cache, str(entry.get("canonical") or entry.get("id") or ""))
     if how.startswith("auto:") and entry.get("id"):
         print(f"[人名] 已找到番名ID {entry.get('id')}，查找到对应番人名 {len(DNAME.SERIES_CHARS)} 个角色"
               f"（术语 {len(DNAME.SERIES_TERMS)} 条，全量索引 {central} 条）")

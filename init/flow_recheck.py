@@ -122,11 +122,36 @@ def main() -> int:
         for sec in samples:
             t = nearest_t(sec)
             boxes = obs.get(t, [])
+            # 跳过被整行大框包住的「半句」小框（打字机逐字出现时的中间态事件）：
+            # 放宽这个“半句”框会把后面已经出现的字一起读进来，造成「好呀好呀…」「这下子下子…」这类重复补字。
+            def _partial(b):
+                if not b.get("box"):
+                    return True
+                bt = (b.get("text") or "").strip()
+                bx1, by1, bx2, by2 = [int(v) for v in b["box"]]
+                for o in boxes:
+                    if o is b or not o.get("box"):
+                        continue
+                    ot = (o.get("text") or "").strip()
+                    if not ot:
+                        continue
+                    # 同一帧还有另一个不同的文本框，且两个框的文字都只是整句的一部分：
+                    # 这是打字机逐字出现时的中间态（两个半句框），不能拿任一半句去放宽重读整行。
+                    if ot != bt and ot in text and bt in text:
+                        return True
+                    ox1, oy1, ox2, oy2 = [int(v) for v in o["box"]]
+                    if (ox1 <= bx1 + 2 and oy1 <= by1 + 2 and ox2 >= bx2 - 2 and oy2 >= by2 - 2
+                            and len(ot) > len(bt) and bt in ot):
+                        return True
+                return False
+
             img = None
             for b in boxes:
                 if len(b["text"]) < 4 or not b["box"]:
                     continue
                 if b["text"] not in text:
+                    continue
+                if _partial(b):
                     continue
                 x1, y1, x2, y2 = [int(v) for v in b["box"]]
                 h = max(1, y2 - y1)
@@ -167,6 +192,9 @@ def main() -> int:
                     added = new[-grew:]
                 else:
                     continue
+                # 多出来的内容若本来就出现在原串里，是逐字残影/重复框造成的假补字
+                if len(added) >= 2 and added in old:
+                    continue
                 solid = [ch for ch in added if ch not in "~〜ー…‥・,.、。()（）「」“”\"'『』"]
                 if len(solid) < 2:
                     # 允许只补回行首/行尾引号（「」“”""『』）：det 框常把边界引号切掉
@@ -175,7 +203,7 @@ def main() -> int:
                 if (old, new) in done:      # 同一条 cue 的多个采样点别重复补同一处
                     continue
                 done.add((old, new))
-                text = text.replace(old, new)
+                text = text.replace(old, new, 1)
                 changed += 1
                 print(f"[回读] {sec:7.2f}s  {b['text']}  →  {new}")
         out_cues.append({"i": ci, "text": text})

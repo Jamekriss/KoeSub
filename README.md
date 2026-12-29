@@ -1,13 +1,13 @@
 > ✨ **如果这个项目帮到了你，欢迎 Star、在 B 站三连，或把新版界面截图分享给同样做字幕的朋友。艾莉西亚会在桌面等你回来。**
 
-# KoeSub · v0.7.3「V5 完全体」
+# KoeSub · v0.7.4「V5 完全体 · 稳定版」
 
 **本地 AI 字幕工作室 × 会陪你一整天的桌面萌宠艾莉西亚**
 
 「MOSS / Cohere 语音识别」「PP-OCRv6 硬字幕与画面文字」「本地大模型日译中」「视频预览 · 波形时间轴 · 逐句校对」「Galgame 双轨五模式」「11 位分身 + 14 个猫猫场景」「全程离线、不上传视频」
 
 [![Bilibili 演示视频](https://img.shields.io/badge/Bilibili-演示视频-BV1Ck2LzQEya-00A1D6?style=for-the-badge&logo=bilibili&logoColor=white)](https://www.bilibili.com/video/BV1Ck2LzQEya/)
-[![Release](https://img.shields.io/badge/Release-v0.7.3-FFB000?style=for-the-badge)](https://github.com/Jamekriss/KoeSub/releases/latest)
+[![Release](https://img.shields.io/badge/Release-v0.7.4-FFB000?style=for-the-badge)](https://github.com/Jamekriss/KoeSub/releases/latest)
 [![使用说明](https://img.shields.io/badge/Docs-使用说明-2F81F7?style=for-the-badge)](docs/USAGE.md)
 
 ## 🎬 先看片：KoeSub V5 宣传片
@@ -16,7 +16,7 @@
 
 > 全程只用真实界面实拍，不叠加任何生成文案或合成画面；轻声口语解说：生成页五种对比方式 → 生成 → 预览/波形 → 缩放 → 校对修改与自动保存 → 调轴 → 日志 → 桌面上的艾莉西亚。
 
-![KoeSub v0.7.3 V5 完全体](docs/images/hero_banner.png)
+![KoeSub v0.7.4 V5 完全体](docs/images/hero_banner.png)
 
 > **这次不是小修小补，是整条体验链路的跃迁。**  
 > 从「能用」到「一眼惊艳」：字幕、桌宠、陪伴、交互、校对、打包、文档全部重做。  
@@ -39,20 +39,20 @@
 
 ---
 
-## 下载（v0.7.3）
+## 下载（v0.7.4）
 
 > ⚡ **优先推荐：迅雷网盘下载（GitHub 分卷上传较慢）**
 >
-> - 链接：<https://pan.xunlei.com/s/VP9zfq2_kaACfsf22YBTdezVA1>
-> - 提取码：`nh7p`
+> - 链接：<https://pan.xunlei.com/s/VPA16iQs9-pJeQ2DKBCXwS-bA1?pwd=rr5m#>
+> - 提取码：`rr5m`
 >
 > 网盘版与 Release 分卷内容一致；GitHub 分卷仍在陆续上传，能上 GitHub 的话也可以继续用下方 Release 链接。
 
 | 版本 | 文件 | 说明 |
 | --- | --- | --- |
-| **程序主文件** | [`KoeSub.exe`](https://github.com/Jamekriss/KoeSub/releases/download/v0.7.3/KoeSub.exe) | 约 125 MB，单文件双击启动；适合已有 KoeSub 目录 / 模型 / 运行环境的用户更新。 |
-| **整合版（带核心模型）** | `KoeSub-v0.7.3-Integration-Pack-With-Models.7z.001` 起的全部分卷（以 Release 资产列表为准） | 解压即用：源码、启动脚本、`env` / `env_cohere`、MOSS、Whisper large-v3-turbo、Cohere C2 2.0、Sakura-Galtransl-7B-v3.7、llama.cpp Vulkan、PP-OCRv6 det/rec、FlowOCR 运行环境、术语词库与新版文档。 |
-| **无模型版** | `KoeSub-v0.7.3-No-Models.7z.001` 起的全部分卷（以 Release 资产列表为准） | 完整程序、依赖环境、脚本、词库与文档，不含 `init\models` 与 `init\flowocr_runtime` 大模型；解压后进「模型管理」按需下载。 |
+| **程序主文件** | [`KoeSub.exe`](https://github.com/Jamekriss/KoeSub/releases/download/v0.7.4/KoeSub.exe) | 约 125 MB，单文件双击启动；适合已有 KoeSub 目录 / 模型 / 运行环境的用户更新。 |
+| **整合版（带核心模型）** | `[261230-001639] KoeSub v0.7.4-Integration-Pack-With-Models.7z.001` 起的全部分卷（以 Release 资产列表为准） | 解压即用：源码、启动脚本、`env` / `env_cohere`、MOSS、Whisper large-v3-turbo、Cohere C2 2.0、Sakura-Galtransl-7B-v3.7、llama.cpp Vulkan、PP-OCRv6 det/rec、FlowOCR 运行环境、术语词库与新版文档。 |
+| **无模型版** | `[261230-001639] KoeSub v0.7.4-No-Models.7z.001` 起的全部分卷（以 Release 资产列表为准） | 完整程序、依赖环境、脚本、词库与文档，不含 `init\models` 与 `init\flowocr_runtime` 大模型；解压后进「模型管理」按需下载。 |
 
 > 分卷请**全部下载到同一个文件夹**，用 [7-Zip](https://www.7-zip.org/) 打开 `.001` 解压。缺一卷无法解压。压缩包不含旧日志、运行记录、字幕输出与测试素材；`config.json` 为干净默认配置；解压后的目录名可以随意改。
 
@@ -245,16 +245,15 @@
 
 ---
 
-## v0.7.3 更新清单（本轮重点）
+## v0.7.4 更新清单（稳定版）
 
-- **Galgame 中文对照（底部）**：沿用 `Default`（ASR 中文）与 `Default1`（OCR 中文）原样式，两条都在底部；时间重叠时 ASR 上移避让；GUI 双轨预览优先加载双轨 ASS。
-- **桌宠 14 场景 + 三猫道具**：抱橘猫、摸奶牛猫和布偶猫、高举布偶猫和橘猫、头顶橘猫、被三只猫环绕、森林小鸟与布偶猫、海边沙滩与猫咪，以及城堡 / 图书馆 / 海洋 / 地下城 / 学校 / 森林 / 黄昏海滩；所有分身通过透明道具动态合成同步支持。
-- **偷看重做**：左右两款立绘重绘；取消悬停缩回，必须点击抓住；每次只说一句台词。
-- **时间关怀**：早上好 / 下午好 / 晚上好 + 忙什么呢 / 干什么呢；早饭 / 午饭 / 晚饭提醒；23 点后注意身体、早休息。
-- **韩语转中文**：Whisper large-v3-turbo（默认）/ large-v3 / MOSS / C2 / C2 Nano × Sakura / GalTransl / Hy-MT3 / Qwen3-VL；输出中文 SRT、韩中双语 SRT / ASS；新增 `26.韩语转中文【可选识别+翻译】.bat`。
-- **预览校对细节**：12.5% 档位缩放、逐句修改即时应用、自动保存状态提示、`Ctrl+I` 调轴对话框、运行日志页。
-- **发布**：`KoeSub.exe` 最新版；带核心模型整合包（9 卷，约 17 GB）；无模型包（2 卷，约 2.7 GB）；本 README、docs/USAGE.md 与全部界面截图重做。
-
+- **GLM-OCR 识别净化**：收窄顶部字幕裁切区域（y 0~14%、x 20~88%），新增幻觉与 Staff 职员表过滤，清除 `markdown`、`#講師`、`#高校体育部` 及「撮影監督 / 小野寺正明」等误入字幕。
+- **OCR + 翻译接入人名学习**：翻译前注入官方人名与术语，翻译后强制人名一致；OCR 路径也会把识别出的新人名沉淀回 `terms_bangumi.tsv`，与 ASR 使用同一套术语库。
+- **人名库双格式**：每份 `terms_bangumi.tsv` 自动同步生成 `terms_bangumi.xlsx` 可视化人名表（深色表头、列宽、冻结窗格、筛选）；TSV 供程序读取，XLSX 供人工查看。
+- **艾莉西亚染发修复**：扩展金色头发识别（发髻、阴影、鬓发），用双眼虹膜连通域精确定位并保护脸部肤色，黑发保留高光，消除整头死黑与假发感。
+- **全员集合不重叠**：11 位分身按屏幕尺寸自动排布并避开主宠与已占位置，支持 X/Y 双轴归位，1080p / 768p / 1440p 均不重叠。
+- **右键菜单统一暗黑半透明**：主宠、分身与大肥鱼菜单统一暗黑扁平风格与金色高亮。
+- **发布**：最新 `KoeSub.exe`；整合包（带核心模型）与无模型包（不含模型与 FlowOCR 运行时）均按日期前缀命名，旧版分卷已清理。
 ---
 
 ## 目录结构

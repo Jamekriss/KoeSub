@@ -1,29 +1,29 @@
-# KoeSub · v0.7.3 "V5 Complete Edition"
+# KoeSub · v0.7.4 "V5 Complete Edition · Stable"
 
 **A local AI subtitle studio × Alicia, a desktop mascot who keeps you company all day**
 
 Local speech recognition (MOSS / Cohere), PP-OCRv6 hard-subtitle OCR, local LLM Japanese→Chinese translation, video preview + waveform timeline + cue-by-cue proofreading, five Galgame dual-track modes, 11 clone personas, 14 cat / scenery scenes — fully offline, no video uploads.
 
 [![Bilibili Demo](https://img.shields.io/badge/Bilibili-Demo-BV1Ck2LzQEya-00A1D6?style=for-the-badge&logo=bilibili&logoColor=white)](https://www.bilibili.com/video/BV1Ck2LzQEya/)
-[![Release](https://img.shields.io/badge/Release-v0.7.3-FFB000?style=for-the-badge)](https://github.com/Jamekriss/KoeSub/releases/latest)
+[![Release](https://img.shields.io/badge/Release-v0.7.4-FFB000?style=for-the-badge)](https://github.com/Jamekriss/KoeSub/releases/latest)
 [![Usage Guide](https://img.shields.io/badge/Docs-Usage-2F81F7?style=for-the-badge)](docs/USAGE.md)
 
-![KoeSub v0.7.3](docs/images/hero_banner.png)
+![KoeSub v0.7.4](docs/images/hero_banner.png)
 
-## Downloads (v0.7.3)
+## Downloads (v0.7.4)
 
 > ⚡ **Recommended: Xunlei Cloud Drive (GitHub part uploads are slow)**
 >
-> - Link: <https://pan.xunlei.com/s/VP9zfq2_kaACfsf22YBTdezVA1>
-> - Extraction code: `nh7p`
+> - Link: <https://pan.xunlei.com/s/VPA16iQs9-pJeQ2DKBCXwS-bA1?pwd=rr5m#>
+> - Extraction code: `rr5m`
 >
 > The cloud-drive copy is identical to the Release volumes. GitHub volumes are still uploading; use the Release links below if GitHub is fast for you.
 
 | Package | Files | Notes |
 | --- | --- | --- |
 | Main executable | `KoeSub.exe` (~125 MB) | For users who already have models / environments. |
-| Integration Pack (with core models) | all `KoeSub-v0.7.3-Integration-Pack-With-Models.7z.001`+ volumes listed on the Release | Source, launchers, envs, MOSS, Whisper large-v3-turbo, Cohere C2 2.0, Sakura-Galtransl-7B-v3.7, llama.cpp Vulkan, PP-OCRv6 + FlowOCR runtime, vocab packs. |
-| No-Models Pack | all `KoeSub-v0.7.3-No-Models.7z.001`+ volumes listed on the Release | Full app and environments without `init\models` / `init\flowocr_runtime`; download models from the GUI. |
+| Integration Pack (with core models) | all `[261230-001639] KoeSub v0.7.4-Integration-Pack-With-Models.7z.001`+ volumes listed on the Release | Source, launchers, envs, MOSS, Whisper large-v3-turbo, Cohere C2 2.0, Sakura-Galtransl-7B-v3.7, llama.cpp Vulkan, PP-OCRv6 + FlowOCR runtime, vocab packs. |
+| No-Models Pack | all `[261230-001639] KoeSub v0.7.4-No-Models.7z.001`+ volumes listed on the Release | Full app and environments without `init\models` / `init\flowocr_runtime`; download models from the GUI. |
 
 Download **all volumes** into one folder, then open `.001` with 7-Zip. Personal configs, logs, output subtitles and test media are not included.
 

@@ -11,6 +11,18 @@ import time
 import tkinter as tk
 from pathlib import Path
 
+
+def _dark_menu(parent):
+    """统一暗黑半透明风格右键菜单（深灰底、亮字、金色高亮、无系统立体边框）。"""
+    try:
+        return tk.Menu(parent, tearoff=0, bg="#17191f", fg="#e9ecf2",
+                       activebackground="#c9a227", activeforeground="#141414",
+                       disabledforeground="#8b909c", relief="flat", bd=0,
+                       font=("Microsoft YaHei UI", 9))
+    except Exception:
+        return tk.Menu(parent, tearoff=0)
+
+
 try:
     from PIL import Image, ImageOps, ImageTk
 except Exception:  # pragma: no cover
@@ -422,7 +434,7 @@ class CompanionPet:
                 self._set_clip("shy", dur=2.2)
 
     def _menu(self, ev):
-        m = tk.Menu(self.win, tearoff=0)
+        m = _dark_menu(self.win)
         m.add_command(label="和艾莉西亚一起玩", command=self._ask_together)
         m.add_command(label="大肥鱼自己玩", command=self.start_wander)
         m.add_separator()

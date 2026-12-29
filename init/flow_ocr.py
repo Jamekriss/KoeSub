@@ -324,6 +324,15 @@ def _line_lang(text: str) -> str:
     return ""
 
 
+# 中文句子高频虚词/特征字（简繁都收）。日文汉字人名/职员表（如 小池竜暉、須賀達郎）通常一个都不含，
+# 用于“顶部日文+底部中文”模式下把底部中文行与底部日文汉字署名区分开。
+_ZH_HINT_RE = re.compile(
+    r"[的了吗嘛呢吧啊呀哦啦这這那哪谁誰们們你我他她它是还没沒不就都也还還很太把被让讓给給"
+    r"和与與到从從对對为為说說看想要会會能可别別再又只才已经經過着著得地怎么麼什么什麼"
+    r"将將但卻因所以而且或者如果虽然雖无無有在去来來去说說話时時後后里裡上下来來出进進]"
+)
+
+
 def split_bilingual_cues(cues: list[dict], log=print):
     """把「日文行 + 中文行」上下排列的双语硬字幕拆成两条独立字幕（同一时间轴：日文一条、中文一条）。
 
@@ -335,7 +344,9 @@ def split_bilingual_cues(cues: list[dict], log=print):
         if len(lines) <= 1:
             d = dict(c)
             if d.get("lang") not in ("ja", "zh"):
-                d["lang"] = _line_lang(d.get("text") or (lines[0] if lines else "")) or None
+                txt = d.get("text") or (lines[0] if lines else "")
+                # 日语 OCR 里纯英文行（Hurray hurray / Play ball / show your sun）属于日文原文轨
+                d["lang"] = _line_lang(txt) or ("ja" if re.search(r"[A-Za-z]", txt) else None)
             d.pop("_raw_lines", None)
             out.append(d)
             continue
@@ -343,6 +354,8 @@ def split_bilingual_cues(cues: list[dict], log=print):
         last = None
         for ln in lines:
             k = _line_lang(ln)
+            if not k and re.search(r"[A-Za-z]", ln):
+                k = "ja"          # 纯英文歌词/夹英文行归到日文原文
             if k == "ja":
                 ja_lines.append(ln); last = "ja"
             elif k == "zh":
@@ -359,11 +372,13 @@ def split_bilingual_cues(cues: list[dict], log=print):
             cj.pop("_raw_lines", None); _merge_name_line(cj)
             if np and not cj["text"].startswith(np):
                 cj["text"] = np + _wrap_quote(cj["text"])
-            cz = dict(c); cz.pop("_np", None); cz["lines"] = zh_lines; cz["text"] = " ".join(zh_lines); cz["lang"] = "zh"
+            cz = dict(c); cz.pop("_np", None); cz["lines"] = zh_lines
+            cz["text"] = "\n".join(zh_lines) if len(zh_lines) > 1 else zh_lines[0]; cz["lang"] = "zh"
             cz.pop("_raw_lines", None)
             out.extend([cj, cz]); n_split += 1
         elif zh_lines:
-            d = dict(c); d["lines"] = zh_lines; d["text"] = " ".join(zh_lines); d["lang"] = "zh"
+            d = dict(c); d["lines"] = zh_lines
+            d["text"] = "\n".join(zh_lines) if len(zh_lines) > 1 else zh_lines[0]; d["lang"] = "zh"
             d.pop("_raw_lines", None); out.append(d)
         else:
             d = dict(c); d["lines"] = ja_lines; d["text"] = " ".join(ja_lines); d["lang"] = "ja"
@@ -434,7 +449,12 @@ def filter_main_scene_ui(cues: list[dict], tracks_path: Path, log=print) -> list
             tc = tcs[idx]
         else:
             tc = min(tcs, key=lambda x: abs(x.get("t_start", 0) / 1e6 - float(c.get("start", 0))))
-        ce = [evs[i] for i in (tc.get("events") or []) if i in evs and (evs[i].get("text") or "").strip()]
+        # FlowOCR 会明确标出同一行里被重复检出的半句小框（如整行事件 244 同时带
+        # hide/partial=[245]）。这些事件不能参与拼句，否则整行 + 半句会被拼成重复句。
+        tc_hide = set(tc.get("hide") or []) | set(tc.get("partial") or [])
+        ce = [evs[i] for i in (tc.get("events") or [])
+              if i in evs and i not in tc_hide and (evs[i].get("text") or "").strip()]
+        ce = _dedupe_ocr_events(ce)
         if not ce:
             out.append(c)
             continue
@@ -455,18 +475,52 @@ def filter_main_scene_ui(cues: list[dict], tracks_path: Path, log=print) -> list
         if dropped:
             drop_all.extend(dropped)
         if keep:
-            c["_ocr_events"] = [e for _, e in keep]
-            if dropped or len(keep) > 1:
-                kept_lines = []
-                for tx, _e in keep:
-                    kept_lines.extend(x.strip() for x in str(tx).splitlines() if x.strip())
-                c["text"] = " ".join(kept_lines)
-                # 同步 lines/_raw_lines：否则后续 split_bilingual_cues 会从旧的
-                # _raw_lines 把已经过滤掉的 OSD（AUTO REVERSE / REC 等）重新拼回来，
-                # 并因无假名被误判成日文轨，造成中文条重复与屏幕字混入。
-                c["lines"] = kept_lines
-                c["_raw_lines"] = kept_lines
-            out.append(c)
+            kept_events = _dedupe_ocr_events([e for _, e in keep])
+            # 同一轨 cue 里可能包含「先出现一行、随后又叠加另一行」的事件：
+            # 例如 12:58.93 先只有下行「这样的话…」，13:02.4 上行「旧一些…」才出现，
+            # 13:04.72 下行消失、上行单独留到 13:08.3。旧逻辑直接取所有事件拼成一条
+            # 并从最早开始时间一直放到最晚结束时间，导致 12:58 就多出上行文字，后面又重复一条。
+            # 这里按事件起止边界切段：每段只包含该时刻真正在屏幕上的事件。
+            bounds = sorted({round(float(e.get(k, 0)) / 1e6, 4)
+                             for e in kept_events for k in ("t_start", "t_end")
+                             if float(e.get(k, 0) or 0) > 0})
+            segs = []
+            for a, b in zip(bounds, bounds[1:]):
+                if b - a < 0.04:
+                    continue
+                active = [e for e in kept_events
+                          if float(e.get("t_start", 0)) / 1e6 <= a + 0.003
+                          and float(e.get("t_end", 0)) / 1e6 >= b - 0.003]
+                if not active:
+                    continue
+                row_lines, last_cy, last_h = [], None, None
+                for e in _dedupe_ocr_events(active):
+                    tx = str(e.get("text") or "").strip()
+                    if not tx:
+                        continue
+                    bx = e.get("box") or [0, 0, 0, 0]
+                    cy = (float(bx[1]) + float(bx[3])) / 2.0
+                    hh = max(1.0, float(bx[3]) - float(bx[1]))
+                    if row_lines and last_cy is not None and abs(cy - last_cy) <= max(4.0, 0.5 * min(hh, last_h or hh)):
+                        row_lines[-1] = row_lines[-1] + " " + tx
+                    else:
+                        for ln in tx.splitlines():
+                            if ln.strip():
+                                row_lines.append(ln.strip())
+                    last_cy, last_h = cy, hh
+                if not row_lines:
+                    continue
+                segs.append((a, b, "\n".join(row_lines), row_lines, active))
+            if not segs:
+                continue
+            for a, b, seg_text, seg_lines, active in segs:
+                nc = dict(c)
+                nc["start"], nc["end"] = a, b
+                nc["text"] = seg_text
+                nc["lines"] = list(seg_lines)
+                nc["_raw_lines"] = list(seg_lines)
+                nc["_ocr_events"] = active
+                out.append(nc)
     if drop_all:
         log("[区域过滤] 去掉场景/OSD 非字幕文字 %d 处：%s" % (
             len(drop_all), " / ".join(dict.fromkeys(drop_all))[:160]))
@@ -478,7 +532,7 @@ def filter_main_scene_ui(cues: list[dict], tracks_path: Path, log=print) -> list
             same = _norm(c.get("text", "")) == _norm(pv.get("text", ""))
             near = float(c.get("start", 0)) - float(pv.get("end", 0)) <= 0.35
             if same and near:
-                pv["end"] = max(float(pv.get("end", 0)), float(c.get("end", 0)))
+                pv["end"] = max(float(pv["end"]), float(c.get("end", 0)))
                 if len(c.get("text", "")) > len(pv.get("text", "")):
                     pv["text"] = c["text"]
                     pv["lines"] = list(c.get("lines") or [c["text"]])
@@ -488,6 +542,153 @@ def filter_main_scene_ui(cues: list[dict], tracks_path: Path, log=print) -> list
                 continue
         merged.append(c)
     return merged
+
+
+def top_bottom_bilingual_cues(tracks_path: Path, log=print) -> list[dict]:
+    """专用「顶部日文 + 底部中文」双语识别模式。
+
+    直接从 OCR 全部事件按画面区域筛选，不受主轨/场景文字混入影响：
+      - 顶部日文：含假名，位于画面上部（中心 y <= 38%H）、居中、宽度足够；
+        且必须与底部中文在时间上重叠才保留（排除球衣名字、招牌、OP 职员表等误识别）。
+      - 底部中文：无假名、含汉字，位于画面下部（中心 y >= 68%H）、居中、宽度足够。
+    然后按每个事件自己的起止时间切段，保证某一行还没出现时不会被提前拼进字幕。"""
+    if not tracks_path.exists():
+        return []
+    try:
+        d = json.loads(tracks_path.read_text(encoding="utf-8"))
+    except Exception:
+        return []
+    W, H = (d.get("size") or [1920, 1080])[:2]
+    W, H = float(W or 1920), float(H or 1080)
+    ja_cands, zh_cands = [], []
+    for e in d.get("events", []):
+        tx = (e.get("text") or "").strip()
+        bx = e.get("box") or []
+        if not tx or len(bx) < 4:
+            continue
+        x0, y0, x1, y1 = [float(v) for v in bx[:4]]
+        w, h = x1 - x0, y1 - y0
+        cx, cy = (x0 + x1) / 2.0, (y0 + y1) / 2.0
+        if w < 0.14 * W or abs(cx - W / 2.0) > 0.22 * W:
+            continue
+        t0 = float(e.get("t_start", 0) or 0) / 1e6
+        t1 = float(e.get("t_end", 0) or 0) / 1e6
+        if t1 <= t0:
+            t1 = t0 + 0.05
+        ee = dict(e, _t0=t0, _t1=t1)
+        _en_phrase = bool(re.search(r"[A-Za-z]{2,}[^\nA-Za-z]+[A-Za-z]{2,}", tx))
+        if cy <= 0.38 * H and len(tx) >= 2 and (_has_kana(tx) or _en_phrase):
+            ja_cands.append(ee)
+        elif _ZH_HINT_RE.search(tx) and re.search(r"[\u3400-\u9fff]", tx):
+            if cy >= 0.68 * H:
+                zh_cands.append(ee)
+
+    def _overlap_dur(a, b):
+        return min(a["_t1"], b["_t1"]) - max(a["_t0"], b["_t0"])
+
+    def _event_rows(evs):
+        rows = []
+        for e in evs:
+            for ln in str(e.get("text") or "").splitlines():
+                ln = ln.strip()
+                if ln and (not rows or _norm(ln) != _norm(rows[-1])):
+                    rows.append(ln)
+        return rows
+
+    # 顶部日文逐条找与它重叠最久的底部中文进行配对；单独出现的顶部场景字全部丢弃
+    pair_cues, used_zh, used_ja = [], set(), set()
+    for je in ja_cands:
+        best, best_ov = -1, 0.0
+        for i, ze in enumerate(zh_cands):
+            ov = _overlap_dur(je, ze)
+            if ov > best_ov:
+                best, best_ov = i, ov
+        if best < 0 or best_ov < 0.10:
+            continue
+        ze = zh_cands[best]
+        used_zh.add(best)
+        used_ja.add(id(je))
+        rows = _event_rows([je, ze])
+        if not rows:
+            continue
+        pair_cues.append({"start": min(je["_t0"], ze["_t0"]),
+                          "end": max(je["_t1"], ze["_t1"]),
+                          "text": "\n".join(rows), "lines": list(rows), "_raw_lines": list(rows),
+                          "_ocr_events": [je, ze]})
+    # 顶部纯英文歌词（Hurray hurray / Play ball 等，没有对应中文或日文假名）也保留在日文原文轨
+    for je in ja_cands:
+        if id(je) in used_ja:
+            continue
+        tx = str(je.get("text") or "").strip()
+        if _has_kana(tx):
+            continue
+        if not re.search(r"[A-Za-z]{2,}[^\nA-Za-z]+[A-Za-z]{2,}", tx):
+            continue
+        rows = _event_rows([je])
+        if not rows:
+            continue
+        pair_cues.append({"start": je["_t0"], "end": je["_t1"],
+                          "text": "\n".join(rows), "lines": list(rows), "_raw_lines": list(rows),
+                          "_ocr_events": [je]})
+
+    # 未配对日文的底部中文（含普通对话/OVA 那类两行先后变化的硬字幕）按事件边界切段，
+    # 取每段中点真正活跃的事件，避免下一行还没出现就被拼进来。
+    rest = [z for i, z in enumerate(zh_cands) if i not in used_zh]
+    rest_cues = []
+    if rest:
+        bounds = sorted({round(t, 2) for e in rest for t in (e["_t0"], e["_t1"])})
+        for a, b in zip(bounds, bounds[1:]):
+            if b - a < 0.04:
+                continue
+            mid = (a + b) / 2.0
+            active = [e for e in rest if e["_t0"] <= mid < e["_t1"]]
+            if not active:
+                continue
+            active = _dedupe_ocr_events(active)
+            rows, last_cy, last_h = [], None, None
+            for e in active:
+                tx = str(e.get("text") or "").strip()
+                if not tx:
+                    continue
+                bx = e.get("box") or [0, 0, 0, 0]
+                cy = (float(bx[1]) + float(bx[3])) / 2.0
+                hh = max(1.0, float(bx[3]) - float(bx[1]))
+                if rows and last_cy is not None and abs(cy - last_cy) <= max(4.0, 0.5 * min(hh, last_h or hh)):
+                    rows[-1] = rows[-1] + " " + tx
+                else:
+                    for ln in tx.splitlines():
+                        if ln.strip():
+                            rows.append(ln.strip())
+                last_cy, last_h = cy, hh
+            if not rows:
+                continue
+            rest_cues.append({"start": a, "end": b, "text": "\n".join(rows),
+                              "lines": list(rows), "_raw_lines": list(rows), "_ocr_events": active})
+
+    out = sorted(pair_cues + rest_cues, key=lambda c: (c["start"], c["end"]))
+    # 合并相邻同文本/子集碎片段（事件起止相差 0.1~0.4s 时会产生碎片）
+    final = []
+    for c in out:
+        if final:
+            pv = final[-1]
+            p_lines = {_norm(x) for x in (pv.get("text") or "").splitlines() if _norm(x)}
+            c_lines = {_norm(x) for x in (c.get("text") or "").splitlines() if _norm(x)}
+            near = c["start"] - pv["end"] <= 0.20
+            if near and p_lines and c_lines:
+                if p_lines == c_lines:
+                    pv["end"] = max(pv["end"], c["end"])
+                    continue
+                if p_lines <= c_lines:
+                    pv["end"] = max(pv["end"], c["end"])
+                    pv["text"], pv["lines"], pv["_raw_lines"] = c["text"], list(c["lines"]), list(c["_raw_lines"])
+                    pv["_ocr_events"] = c.get("_ocr_events") or pv.get("_ocr_events")
+                    continue
+                if c_lines <= p_lines:
+                    pv["end"] = max(pv["end"], c["end"])
+                    continue
+        final.append(c)
+    log("[双语顶部] 识别顶部日文 %d 条、底部中文 %d 条，切分后 %d 条" % (len(ja_cands), len(zh_cands), len(final)))
+    return final
 
 
 def balance_ocr_quotes(cues: list[dict], log=print) -> list[dict]:
@@ -530,6 +731,13 @@ def normalize_ocr_quotes(t: str) -> str:
         if t.endswith("「"):
             t = t[:-1] + "」"
     return t
+
+
+def _fix_ja_ascii_paren(t: str) -> str:
+    """日文行里夹英文注释（如「信じれば（show your sun)」）统一成半角括号，并在前面保留一个空格。"""
+    if not t or not re.search(r"[\u3040-\u30ff]", t):
+        return t
+    return re.sub(r"([^\s])\s*[（(]\s*([A-Za-z][^（）()]*?)\s*[）)]", r"\1 (\2)", t)
 
 
 def _dedup_key(c: dict):
@@ -580,10 +788,51 @@ def enforce_non_overlap(cues: list[dict], log=print, min_gap: float = 0.02) -> l
     return out
 
 
+def _collapse_duplicate_text(text: str) -> str:
+    """兜底去掉句内被重复拼接的片段（如 `A B B` / `A B B B` / `BB`）。
+
+    只折叠「相邻完全相同的 4 字以上片段」，不会碰 哈哈哈、不要不要 这类短重复；
+    覆盖整行框 + 半句框拼接造成的 `琉璃江和奈琴 都藏着重大的秘密 都藏着重大的秘密`。
+    """
+    s = str(text or "").strip()
+    if len(s) < 8:
+        return text
+    changed = 0
+    while changed < 4:
+        before = s
+        # 1) 以空白分隔的尾部重复：`前缀 B B` 或 `B B`
+        m = re.match(r"^(.*?)(?:\s+)(\S{4,})(?:\s+)\2$", s, flags=re.S)
+        if m:
+            b = m.group(2)
+            # 英文/数字重复（hurray hurray、Don't Shake）可能是原歌词，不折叠；只折叠中日文重复
+            if re.search(r"[\u3040-\u30ff\u3400-\u9fff]", b):
+                pre = m.group(1).strip()
+                s = (pre + " " + b).strip() if pre else b
+        if s == before:
+            # 2) 无空格尾部重复：`前缀BB`，从长到短找完全相同后缀
+            max_l = min(80, len(s) // 2)
+            for L in range(max_l, 3, -1):
+                if s[-2 * L:-L] == s[-L:] and re.search(r"[\u3040-\u30ff\u3400-\u9fff]", s[-L:]):
+                    s = s[:-L].rstrip()
+                    break
+        if s == before:
+            break
+        changed += 1
+    return s if s else text
+
+
 def dedupe_ocr_cues(cues: list[dict], log=print) -> list[dict]:
     """去掉同一时间码、仅引号/标点写法不同的重复 OCR 条（保留文字更完整的一条）。"""
     out, seen, removed = [], {}, 0
+    collapsed = 0
     for c in sorted(cues, key=lambda x: (float(x.get("start", 0.0)), float(x.get("end", 0.0)))):
+        old_tx = str(c.get("text") or "")
+        new_tx = _collapse_duplicate_text(old_tx)
+        if new_tx != old_tx:
+            c["text"] = new_tx
+            if c.get("lines"):
+                c["lines"] = _collapse_duplicate_text(" ".join(c["lines"])).splitlines()
+            collapsed += 1
         k = _dedup_key(c)
         if not k[2]:
             continue
@@ -595,6 +844,8 @@ def dedupe_ocr_cues(cues: list[dict], log=print) -> list[dict]:
             continue
         seen[k] = c
         out.append(c)
+    if collapsed:
+        log("[去重] 折叠句内重复片段 %d 处" % collapsed)
     if removed:
         log("[去重] 去掉重复 OCR 条 %d 条" % removed)
     return out
@@ -605,11 +856,12 @@ _WIDE_RE = re.compile(r"[\u3400-\u9fff]")
 _OCR_PUNCT_OK = set("，。！？、；：…—「」『』（）《》〈〉“”‘’·,.!?~～-－\"'")
 
 
-def _ocr_glyph_boxes(roi, strict=False):
-    """在一行字幕裁剪里找「白字 + 黑描边」的字符外框（按列投影）。
+def _ocr_glyph_boxes(roi, strict=False, use_rim=True):
+    """在一行字幕裁剪里找字符外框（按列投影）。
 
-    - 亮白 & 紧邻深色描边 才算是字：明亮背景（白衣服/灯光）没有黑描边，不会混进来；
-    - 列投影按「有 ≥1 个像素」算，细横笔画（「一」）不会整字被吞掉而制造假空隙。
+    - use_rim=False 时直接用「高亮白字填充」做列投影：白字本身是纯白，背景/描边比它暗就能干净切开，
+      不受彩色/红色描边影响（彩色描边灰度不低，原来的深色描边条件会让半行字直接消失）。
+    - use_rim=True 是旧做法（亮白 & 紧邻深色描边），用作白底/白色背景场景的兜底；
     - strict=True 时提高白字阈值：白底/浅色背景会把相邻字的白色连成一块，需要更严的纯白阈值。
     返回 (glyphs, h) 或 None。"""
     import numpy as np
@@ -623,9 +875,11 @@ def _ocr_glyph_boxes(roi, strict=False):
         th = max(165.0, min(245.0, p99 - 8.0))
     else:
         th = max(165.0, min(238.0, p99 - 35.0))
-    k = max(3, int(round(h * 0.10)) | 1)
-    rim = cv2.dilate((gray < 95).astype(np.uint8), np.ones((k, k), np.uint8)) > 0
-    mask = (mn > th) & rim
+    mask = mn > th
+    if use_rim:
+        k = max(3, int(round(h * 0.10)) | 1)
+        rim = cv2.dilate((gray < 95).astype(np.uint8), np.ones((k, k), np.uint8)) > 0
+        mask = mask & rim
     if int(mask.sum()) < 20:
         return None
     xs = np.where(mask.any(axis=0))[0]
@@ -654,8 +908,10 @@ def _glyph_segments_for_row(roi, n_wide, n_all=None, trim_front=False, trim_back
     两种阈值都凑不出严格 n_wide 个汉字字框就返回 None（整行放弃）。"""
     import numpy as np
     n_all = int(n_all or n_wide)
-    for strict in (False, True):
-        res = _ocr_glyph_boxes(roi, strict=strict)
+    # 先试「纯白字填充」掩码（不依赖深色描边），再回退旧的「白字+深色描边」掩码
+    for use_rim in (False, True):
+      for strict in (False, True):
+        res = _ocr_glyph_boxes(roi, strict=strict, use_rim=use_rim)
         if not res:
             continue
         runs, h = res
@@ -733,7 +989,227 @@ def _merge_split_glyphs(glyphs, pitch):
     return out
 
 
+_CTC_SPACE_MIN_P = 0.004
+_CTC_RUNTIME = {"tried": False, "sess": None, "labels": None, "iname": None}
+_WORD_CH_RE = re.compile(r"[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff]")
+# 参与“词/字间空格”判定的字符：假名、汉字，以及英文字母/数字。
+# 不能因为一行里夹了「G点」「3P」「2人」就把整行空格识别直接放弃。
+_SPACE_WORD_CH_RE = re.compile(r"[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaffA-Za-z0-9]")
+
+
+def _load_rec_labels(yml_path):
+    """读取 PP-OCRv6 rec 的 inference.yml 字表（格式同 FlowOCR recdecode.load_labels）。"""
+    txt = Path(yml_path).read_text(encoding="utf-8").splitlines()
+    i = next(k for k, ln in enumerate(txt) if ln.strip() == "character_dict:")
+    item = "  - "
+    chars = []
+    for ln in txt[i + 1:]:
+        if not ln.startswith(item):
+            break
+        v = ln[len(item):]
+        if len(v) >= 2 and v[0] == v[-1] and v[0] in "'\"":
+            v = v[1:-1].replace("''", "'")
+        chars.append(v)
+    return ("blank", *chars, " ")
+
+
+def _ctc_rec_runtime():
+    """加载 FlowOCR 自带的 rec 完整 logits 模型（不是 argmax2），用于读取空格类概率。"""
+    if _CTC_RUNTIME["tried"]:
+        return _CTC_RUNTIME
+    _CTC_RUNTIME["tried"] = True
+    try:
+        import onnxruntime as _ort
+        base = Path(RUNTIME)
+        cand = base / "models" / "PP-OCRv6_medium_rec_onnx"
+        onnx = cand / "inference.onnx"
+        if not onnx.is_file():
+            hits = sorted((base / "models").rglob("inference.onnx"))
+            hits = [p for p in hits if "rec" in str(p.parent).lower()]
+            if not hits:
+                return _CTC_RUNTIME
+            onnx = hits[0]
+            cand = onnx.parent
+        labels = _load_rec_labels(cand / "inference.yml")
+        sess = _ort.InferenceSession(str(onnx), providers=["CPUExecutionProvider"])
+        _CTC_RUNTIME.update(sess=sess, labels=labels, iname=sess.get_inputs()[0].name)
+    except Exception:
+        _CTC_RUNTIME.update(sess=None, labels=None, iname=None)
+    return _CTC_RUNTIME
+
+
+def _rec_chw(crop):
+    """把一行裁剪做成 PP-OCRv6 rec 输入：高压到 48、等比缩宽、右侧零填、[-1,1] 归一化。"""
+    import numpy as np
+    import math
+    import cv2 as _cv2
+    h, w = crop.shape[:2]
+    tw = min(3200, int(48 * max(320.0 / 48.0, w * 1.0 / h)))
+    rw = max(1, min(tw, int(math.ceil(48.0 * w / h))))
+    img = _cv2.resize(crop, (rw, 48), interpolation=_cv2.INTER_LINEAR)
+    arr = (img.astype(np.float32) / 255.0 - 0.5) / 0.5
+    x = np.zeros((1, 3, 48, tw), dtype=np.float32)
+    x[0, :, :, :rw] = arr.transpose(2, 0, 1)
+    return x
+
+
+def _ctc_spaces(text: str, cap, ev: dict):
+    """用识别模型自己的空格类概率判断原片是否有空格。
+
+    不依赖字色 / 描边 / 字体 / 背景：模型在裁剪图上逐时间步给出每个字符（含空格）的概率，
+    只要对齐出的两个相邻汉字之间存在空格峰值，就在原文对应位置补空格。
+    返回补好空格的文本；模型不可用或无法对齐时返回 None（由旧像素法兜底）。
+    """
+    if not text or len(text) < 4:
+        return None
+    # 不再按“只允许汉字+固定标点”整行拒绝：带英文/数字（G点、3P）、
+    # 音符/特殊符号的行同样能用 CTC 空格概率判断；真正的插入位置仍由
+    # _SPACE_WORD_CH_RE 限定在词字符之间，标点旁不会插。
+    if any(ch.isspace() for ch in text):
+        return None
+    rt = _ctc_rec_runtime()
+    sess, labels = rt.get("sess"), rt.get("labels")
+    if sess is None or not labels:
+        return None
+    box = ev.get("box")
+    if not box:
+        return None
+    t0 = float(ev.get("t_full_sampled") or ev.get("t_full") or ev.get("t_us") or 0) / 1e6
+    import cv2 as _cv2
+    ok, im = False, None
+    for dt in (0.05, 0.15, -0.05):
+        try:
+            cap.set(_cv2.CAP_PROP_POS_MSEC, max(0.0, t0 + dt) * 1000.0)
+            ok, im = cap.read()
+        except Exception:
+            ok = False
+        if ok and im is not None:
+            break
+    if not ok or im is None:
+        return None
+    try:
+        import numpy as np
+        x0, y0, x1, y1 = [int(v) for v in box]
+        pad_y = max(2, int(round((y1 - y0) * 0.04)))
+        x0 = max(0, x0)
+        y0 = max(0, y0 - pad_y)
+        x1 = min(im.shape[1], x1)
+        y1 = min(im.shape[0], y1 + pad_y)
+        crop = im[y0:y1, x0:x1]
+        if crop.size < 10:
+            return None
+        out = sess.run(None, {rt["iname"]: _rec_chw(crop)})[0][0]
+        if out.ndim != 2 or out.shape[1] != len(labels):
+            return None
+        # inference.onnx 已经带 softmax；万一是裸 logits 就补一次 softmax
+        if float(out.max()) > 1.01 or float(out.min()) < -0.001:
+            z = out - out.max(axis=1, keepdims=True)
+            e = np.exp(z)
+            out = e / e.sum(axis=1, keepdims=True)
+        ids = out.argmax(axis=-1)
+        keep = np.ones(len(ids), dtype=bool)
+        keep[1:] = ids[1:] != ids[:-1]
+        keep &= ids != 0
+        sel = np.nonzero(keep)[0]
+        if len(sel) < 2:
+            return None
+        space_id = len(labels) - 1
+        nonspace = []  # [timestep, char, space_before]
+        pending_space = False
+        for i in sel:
+            ch = labels[int(ids[i])]
+            if ch == " ":
+                pending_space = True
+            else:
+                nonspace.append((int(i), ch, pending_space))
+                pending_space = False
+        if len(nonspace) < 2:
+            return None
+        dec_ns = "".join(ch for _, ch, _ in nonspace)
+        target = text
+        # 对齐模型解出的字符 -> 原文下标（多数完全一致；标点/异体字用 SequenceMatcher）
+        mapping = {}
+        if dec_ns == target:
+            mapping = {j: j for j in range(len(target))}
+        else:
+            import difflib
+            sm = difflib.SequenceMatcher(None, dec_ns, target, autojunk=False)
+            for a, b, size in sm.get_matching_blocks():
+                for t in range(size):
+                    mapping[a + t] = b + t
+        spaces_at = set()
+        for j in range(len(nonspace) - 1):
+            if j not in mapping or (j + 1) not in mapping:
+                continue
+            ta, tb = mapping[j], mapping[j + 1]
+            if tb != ta + 1:
+                continue
+            if not (_SPACE_WORD_CH_RE.match(target[ta]) and _SPACE_WORD_CH_RE.match(target[tb])):
+                continue
+            has_space = nonspace[j + 1][2]
+            if not has_space:
+                # 模型没有把空格标成最高概率时，低峰值可能是窄字（如“入”“一”）留白
+                # 或解码字符不一致造成的对齐假峰；只在解码结果与原文完全一致且峰值
+                # 足够高时才采信，否则交给下面的字形几何判断。
+                if dec_ns != target:
+                    continue
+                i0, i1 = nonspace[j][0], nonspace[j + 1][0]
+                if i1 <= i0:
+                    continue
+                pk = float(out[i0:i1 + 1, space_id].max())
+                if pk < _CTC_SPACE_MIN_P:
+                    continue
+            spaces_at.add(tb)
+        if not spaces_at:
+            return text
+        res = target
+        for k in sorted(spaces_at, reverse=True):
+            if 0 < k < len(res):
+                res = res[:k] + " " + res[k:]
+        return res
+    except Exception:
+        return None
+
+
+def _space_boundaries(s, base_len):
+    """把带空格字符串的空格位置转成「第 n 个非空格字符之前」的边界下标。"""
+    out, n = set(), 0
+    for ch in s or "":
+        if ch == " ":
+            if 0 < n < base_len:
+                out.add(n)
+        else:
+            n += 1
+    return out
+
+
 def _pixel_spaces(text: str, cap, ev: dict) -> str:
+    """模型空格概率 + 字形几何双重判断，取两者共识/并集；都不确定就原样返回。
+
+    - CTC 模型：不依赖字体/颜色/描边，识别模型自己预测空格；
+    - 几何兜底：针对模型偶尔漏掉的小空格（粗体/宽描边），按字框真实缝隙补；
+    两者都只会在原文相邻汉字之间插入，不改字、不改标点。
+    """
+    if not text or " " in text:
+        return text
+    ct = _ctc_spaces(text, cap, ev)
+    lg = _pixel_spaces_legacy(text, cap, ev)
+    cands = set()
+    for v in (ct, lg):
+        if v and v.replace(" ", "") == text:
+            cands |= _space_boundaries(v, len(text))
+    if not cands:
+        return text
+    res = text
+    for k in sorted(cands, reverse=True):
+        if 0 < k < len(res) and not res[k - 1].isspace() and not res[k].isspace():
+            # 只在两个词字符之间插，标点旁不插
+            if _SPACE_WORD_CH_RE.match(res[k - 1]) and _SPACE_WORD_CH_RE.match(res[k]):
+                res = res[:k] + " " + res[k:]
+    return res
+
+
+def _pixel_spaces_legacy(text: str, cap, ev: dict) -> str:
     """按原片画面判断这一行原片是不是有意打了空格，只在有把握时补。
 
     做法：把一行字幕切成字符外框、量出排字步距 pitch。
@@ -745,12 +1221,12 @@ def _pixel_spaces(text: str, cap, ev: dict) -> str:
         return text
     if " " in text:
         return text
-    if not all(_WIDE_RE.match(ch) or ch in _OCR_PUNCT_OK for ch in text):
+    if not all(_WIDE_RE.match(ch) or ch in _OCR_PUNCT_OK or (ch.isascii() and ch.isalnum()) for ch in text):
         return text
     box = ev.get("box")
     if not box:
         return text
-    t0 = float(ev.get("t_full_sampled") or ev.get("t_full") or 0) / 1e6
+    t0 = float(ev.get("t_full_sampled") or ev.get("t_full") or ev.get("t_us") or 0) / 1e6
     ok = False
     im = None
     for dt in (0.05, 0.15, -0.05):
@@ -793,19 +1269,34 @@ def _pixel_spaces(text: str, cap, ev: dict) -> str:
         for i, w in enumerate(ws):
             if w < 0.45 * pitch or w > 1.35 * pitch:
                 return text
+        # 同一个镜头里大多数是紧排字，用这一行的「正常字缝中位数」当基线，
+        # 不再用固定 0.24*pitch：粗体宽描边字幕的正常字缝只有 3~5px，空格可能只有 8~10px，
+        # 固定门槛会把真空格全部拒掉；而偶尔因笔画宽窄产生的 6~7px 小缝又会被判成空格。
+        base_gaps = []
+        for i in range(len(dcs)):
+            if wide_idx[i + 1] == wide_idx[i] + 1:
+                base_gaps.append(glyphs[i + 1][0] - glyphs[i][1] - 1)
+        base_gap = float(np.median(base_gaps)) if base_gaps else 4.0
+        gw_med = float(np.median(ws)) if ws else 0.0
         cand = []
         for i, d in enumerate(dcs):
             # 中间夹着标点的两个汉字不参与判断（标点旁的间距会偏小/偏大）
             if wide_idx[i + 1] != wide_idx[i] + 1:
                 continue
             r = d / pitch
-            # 紧排的中心距≈1.0*pitch；半角/全角空格的额外间距约 0.2~1.0*pitch。
-            # 窄体字幕（如本片字宽 56px、字距 2~3px）的半个空格只有 1.25*pitch，
-            # 原来 1.35 的下限会把这类空格全部漏掉。
-            if 0.80 <= r <= 1.18:
+            gap = glyphs[i + 1][0] - glyphs[i][1] - 1
+            # 紧排的中心距≈1.0*pitch；空格≈1.15~2.6*pitch（窄体/粗体可能只到 1.15）。
+            # 中心距只作初筛，再用「明显大于本行正常字缝」确认，避免把紧排字误判成空格。
+            if 0.65 <= r <= 1.10:
                 continue
-            if 1.18 < r <= 2.60:
-                cand.append(i)
+            if 1.10 < r <= 2.60:
+                if (gap >= max(4.0, 0.20 * pitch)
+                        and gap >= 1.5 * max(base_gap, 1.0)
+                        and (gap - base_gap) >= max(3.0, 0.10 * pitch)
+                        and gw_med > 0
+                        and abs(ws[i] - gw_med) <= 0.20 * gw_med
+                        and abs(ws[i + 1] - gw_med) <= 0.20 * gw_med):
+                    cand.append(i)
                 continue
             return text
         if not cand:
@@ -822,6 +1313,60 @@ def _pixel_spaces(text: str, cap, ev: dict) -> str:
         return out
     except Exception:
         return text
+
+
+def _dedupe_ocr_events(evs: list[dict]) -> list[dict]:
+    """去掉同一行被重复检测出的「整框事件 + 半句小框事件」。
+
+    例：一整行「琉璃江和奈琴都藏着重大的秘密」（大框）同时又被检出右半句
+    「都藏着重大的秘密」（小框），若两框都参与拼句，就会拼成
+    「…秘密 都藏着重大的秘密」。只保留整框事件，半句小框丢弃。
+    """
+    def _norm(t):
+        return re.sub(r"\s+", "", str(t or ""))
+
+    def _area(e):
+        b = e.get("box") or [0, 0, 0, 0]
+        return max(0, b[2] - b[0]) * max(0, b[3] - b[1])
+
+    usable = [e for e in evs if isinstance(e, dict) and _norm(e.get("text"))]
+    kept = []
+    for e in sorted(usable, key=_area, reverse=True):
+        bx = e.get("box")
+        tx = _norm(e.get("text"))
+        dup = False
+        if bx and len(bx) >= 4:
+            for k in kept:
+                kb = k.get("box")
+                if not kb or len(kb) < 4:
+                    continue
+                inside = (kb[0] - 4 <= bx[0] and kb[1] - 4 <= bx[1]
+                          and bx[2] <= kb[2] + 4 and bx[3] <= kb[3] + 4)
+                if inside and tx in _norm(k.get("text")):
+                    dup = True
+                    break
+        if not dup:
+            kept.append(e)
+    # 同一行里的多个 OCR 片段按「行」聚合后再从左到右排：
+    # 不能直接按 box 顶边 y 排序——同一行的两个字框只要顶边差 2px（如「哟」y=979、
+    # 「琉璃江」y=977），就会把后半句排到前面，拼出「琉璃江 哟」这种倒序。
+    def _cy_h(e):
+        b = e.get("box") or [0, 0, 0, 0]
+        return (float(b[1]) + float(b[3])) / 2.0, max(1.0, float(b[3]) - float(b[1]))
+    rows = []
+    for e in sorted(kept, key=lambda x: _cy_h(x)[0]):
+        cy, h = _cy_h(e)
+        if rows and abs(cy - rows[-1]["cy"]) <= max(4.0, 0.5 * min(h, rows[-1]["h"])):
+            row = rows[-1]
+            row["items"].append(e)
+            row["cy"] = sum(_cy_h(x)[0] for x in row["items"]) / len(row["items"])
+            row["h"] = max(row["h"], h)
+        else:
+            rows.append({"cy": cy, "h": h, "items": [e]})
+    out = []
+    for row in rows:
+        out.extend(sorted(row["items"], key=lambda e: ((e.get("box") or [0, 0])[0], (e.get("box") or [0, 0])[2])))
+    return out
 
 
 def pixel_space_cues(cues: list[dict], video: Path, log=print) -> list[dict]:
@@ -841,7 +1386,9 @@ def pixel_space_cues(cues: list[dict], video: Path, log=print) -> list[dict]:
     n = 0
     try:
         for c in cues:
-            evs = c.get("_ocr_events") or []
+            evs = _dedupe_ocr_events(c.get("_ocr_events") or [])
+            if not evs:
+                continue
             if c.get("lang") == "ja" and evs:
                 # 双语硬字幕：日文行只能用含假名的日文事件；不能把中文行事件拼回日文行
                 kana_evs = [e for e in evs if _has_kana((e.get("text") or "").strip())]
@@ -859,41 +1406,64 @@ def pixel_space_cues(cues: list[dict], video: Path, log=print) -> list[dict]:
             if len(evs) == 1:
                 nt = _pixel_spaces(c.get("text", ""), cap, evs[0])
             else:
-                parts = []
+                rows, last_cy, last_h = [], None, None
                 for e in evs:
                     tx = (e.get("text") or "").strip()
                     if c.get("lang") != "zh":
                         tx = clean_ocr_ja(fix_ja_text(tx))
-                    parts.append(_pixel_spaces(tx, cap, e))
-                nt = " ".join(p for p in parts if p)
+                    tx = _pixel_spaces(tx, cap, e).strip()
+                    if not tx:
+                        continue
+                    bx = e.get("box") or [0, 0, 0, 0]
+                    cy = (float(bx[1]) + float(bx[3])) / 2.0
+                    hh = max(1.0, float(bx[3]) - float(bx[1]))
+                    if rows and last_cy is not None and abs(cy - last_cy) <= max(4.0, 0.5 * min(hh, last_h or hh)):
+                        rows[-1] = rows[-1] + " " + tx
+                    else:
+                        rows.append(tx)
+                    last_cy, last_h = cy, hh
+                nt = "\n".join(rows)
             if nt != c.get("text", ""):
                 c["text"] = nt
                 n += 1
     finally:
         cap.release()
     if n:
-        log(f"[空格] 按画面像素间隙给 {n} 条字幕补了空格")
+        log(f"[空格] 按识别模型空格概率给 {n} 条字幕补了空格")
     return cues
 
 
 def wrap_ocr_text(text: str, max_len: int = 30) -> str:
-    """OCR 字幕超过 max_len 个可见字符时自动换行（每 max_len 字断行）。"""
-    s = str(text or "").replace("\r", "").replace("\n", " ").strip()
-    if not s or not max_len or max_len <= 0:
-        return s
-    if len(s) <= max_len:
-        return s
+    """按 max_len 换行，但保留 OCR 原有的分行。
+    之前会把所有换行压成空格再硬切 30 字，导致原本上下两行（如
+    「旧一些的是我去世丈夫留下的钥匙」/「这样的话这把是屋子的万能钥匙」）
+    被拼成一句，并在「万能钥/匙」这种字中间断行，GUI 还会把第一行误当原文送到顶部。
+    现在：先按原换行逐行处理；单行超长时按行数均分，避免最后一行只剩一个字。"""
+    s = str(text or "").replace("\r\n", "\n").replace("\r", "\n")
+    paras = [p.strip() for p in s.split("\n") if p.strip()]
+    if not paras:
+        return ""
+    if not max_len or max_len <= 0:
+        return "\n".join(paras)
     closing = "」』）)】》〉、。，．,.!！?？…‥ー～〜"
-    lines = []
-    cur = ""
-    for ch in s:
-        if len(cur) >= max_len and not (ch in closing and len(cur) < max_len + 2):
-            lines.append(cur.rstrip())
-            cur = ""
-        cur += ch
-    if cur.strip():
-        lines.append(cur.rstrip())
-    return "\n".join(x for x in lines if x.strip())
+    out = []
+    for para in paras:
+        if len(para) <= max_len:
+            out.append(para)
+            continue
+        n_lines = (len(para) + max_len - 1) // max_len
+        target = (len(para) + n_lines - 1) // n_lines
+        cur = ""
+        for ch in para:
+            if len(cur) >= target and not (ch in closing and len(cur) < max_len):
+                if cur.strip():
+                    out.append(cur.rstrip())
+                cur = "" if ch == " " else ch
+            else:
+                cur += ch
+        if cur.strip():
+            out.append(cur.strip())
+    return "\n".join(x for x in out if x)
 
 
 def wrap_ocr_cues(cues: list[dict], max_len: int = 30) -> list[dict]:
@@ -1536,6 +2106,325 @@ def merge_models(video: Path, outdir: Path, stem: str, models: list[str]):
     log(f"[对比] {len(got)} 款译文 → {stem}-译文对比.txt")
 
 
+# ---------------- GLM-OCR Q8 引擎（llama.cpp Vulkan + mmproj） ----------------
+_GLM_MODEL_DIR = RUNTIME / "models" / "智普GLM-OCR-Q8"
+_GLM_GGUF = _GLM_MODEL_DIR / "[261207]GLM-OCR-Q8_0.gguf"
+_GLM_MMPROJ = _GLM_MODEL_DIR / "[261207]mmproj-GLM-OCR-Q8_0.gguf"
+_GLM_PORT = 18080
+_GLM_SERVER = None
+_GLM_HAS_CJK = re.compile(r"[\u3400-\u9fff]")
+_GLM_HAS_KANA = re.compile(r"[\u3040-\u30ff]")
+# GLM-OCR 在空白/无字裁剪区容易返回的英文占位词或 Markdown 幻觉（如 "markdown"、"# 講師"）。
+_GLM_HALLUC_WORDS = {
+    "markdown", "markdown format", "text", "ocr", "image", "output", "result",
+    "table", "json", "html", "code", "none", "null", "no text", "text recognition",
+}
+# 顶部/左侧职员表常见词：只在行很短且整行像职务/姓名时过滤，避免误伤正常对白。
+_GLM_STAFF_WORDS = (
+    "撮影監督", "監督", "編集", "CGディレクター", "ディレクター", "プロデューサー",
+    "制作", "製作", "音楽", "主題歌", "脚本", "絵コンテ", "演出", "作画", "美術",
+    "色彩", "撮影", "キャスト", "声の出演", "制作協力", "協力", "著作", "制作委員会",
+)
+
+
+def _glm_is_junk_line(ln: str, top: bool = False) -> bool:
+    """判断一行 GLM 输出是否是幻觉/职员表/异常符号，不应进入字幕。"""
+    s = str(ln or "").strip()
+    if not s or len(s) <= 1:
+        return True
+    if s.startswith("#") or s.startswith("```") or s.strip("| -:") == "":
+        return True
+    if s.count("|") >= 2:
+        return True
+    low = re.sub(r"\s+", " ", s).strip("`*_> ").lower()
+    if low in _GLM_HALLUC_WORDS or low.startswith("markdown"):
+        return True
+    if re.fullmatch(r"[\W_]+", s, flags=re.UNICODE):
+        return True
+    if top:
+        # 顶部裁切区要求像“日文原文”：必须含假名，或纯英文多词行；纯汉字短行（职员表/标签）直接丢弃。
+        has_kana = bool(_GLM_HAS_KANA.search(s))
+        has_latin = bool(re.search(r"[A-Za-z]", s))
+        has_cjk = bool(_GLM_HAS_CJK.search(s))
+        if not has_kana:
+            # 纯英文歌词（至少两个单词，如 Hurray hurray）允许；单个英文词多半是幻觉。
+            # 纯汉字短行（职员表姓名「小野寺正明」「撮影監督」、中文 UI 标签）不当作顶部日文，
+            # 避免顶部裁切里的职员表/中文标签混进日文轨。
+            if has_latin and not has_cjk and len(re.findall(r"[A-Za-z]+", s)) >= 2 and len(s) >= 4:
+                pass
+            else:
+                return True
+        # 职员表关键词：仅过滤长度 <= 14 的短行，避免挡掉正常长对白。
+        if len(s) <= 14 and any(w in s for w in _GLM_STAFF_WORDS):
+            return True
+    return False
+
+
+def glm_available():
+    return _GLM_GGUF.is_file() and _GLM_MMPROJ.is_file()
+
+
+def glm_server_bin():
+    for name in ("llamacpp-vk", "llamacpp"):
+        p = FFMPEG_DIR / name / "llama-server.exe"
+        if p.is_file():
+            return p
+    return None
+
+
+def _glm_ensure_server(log=print):
+    global _GLM_SERVER
+    if _GLM_SERVER is not None:
+        return _GLM_SERVER
+    binp = glm_server_bin()
+    if binp is None:
+        raise RuntimeError("找不到 llama-server.exe（init/models/runtime/llamacpp-vk）")
+    if not glm_available():
+        raise RuntimeError(f"找不到 GLM-OCR 模型：{_GLM_MODEL_DIR}")
+    import llama_srv
+    _GLM_SERVER = llama_srv.ensure_server(
+        str(binp), str(_GLM_GGUF), _GLM_PORT,
+        ["--mmproj", str(_GLM_MMPROJ), "-ngl", "99", "-c", "4096", "--no-warmup"],
+        timeout=180.0, log=log, tag="GLM-OCR")
+    return _GLM_SERVER
+
+
+def _glm_stop_server(log=print):
+    global _GLM_SERVER
+    if _GLM_SERVER is None:
+        return
+    try:
+        import llama_srv
+        llama_srv.stop_server(_GLM_SERVER, log=log, tag="GLM-OCR")
+    except Exception:
+        pass
+    _GLM_SERVER = None
+
+
+def _glm_clean_text(text):
+    if not text:
+        return ""
+    t = str(text).replace("\r\n", "\n").replace("\r", "\n")
+    lines = []
+    for ln in t.split("\n"):
+        ln = re.sub(r"[ \t]+", " ", ln).strip()
+        if not ln:
+            continue
+        if ln.upper() in ("[NO_TEXT]", "NO_TEXT", "无文字", "没有文字"):
+            continue
+        lines.append(ln)
+    return "\n".join(lines).strip().strip("`").strip()
+
+
+def _glm_filter_full(text):
+    out = []
+    for ln in (text or "").split("\n"):
+        ln = ln.strip()
+        if _glm_is_junk_line(ln, top=False):
+            continue
+        if not (_GLM_HAS_CJK.search(ln) or _GLM_HAS_KANA.search(ln) or re.search(r"[A-Za-z]", ln)):
+            continue
+        out.append(ln)
+    return "\n".join(out)
+
+
+def _glm_filter_top_ja(text):
+    out = []
+    for ln in (text or "").split("\n"):
+        ln = ln.strip()
+        if _glm_is_junk_line(ln, top=True):
+            continue
+        if not (_GLM_HAS_CJK.search(ln) or _GLM_HAS_KANA.search(ln) or re.search(r"[A-Za-z]", ln)):
+            continue
+        out.append(ln)
+    return "\n".join(out)
+
+
+def _glm_filter_bottom_zh(text):
+    out = []
+    for ln in (text or "").split("\n"):
+        ln = ln.strip()
+        if _glm_is_junk_line(ln, top=False):
+            continue
+        if _GLM_HAS_KANA.search(ln):
+            continue
+        if not _GLM_HAS_CJK.search(ln):
+            continue
+        if len(re.sub(r"\s+", "", ln)) < 4:
+            continue
+        out.append(ln)
+    return "\n".join(out)
+
+
+def _glm_ocr_img(img_bgr, timeout=120):
+    import base64
+    import cv2
+    import requests
+    ok, buf = cv2.imencode(".jpg", img_bgr, [int(cv2.IMWRITE_JPEG_QUALITY), 92])
+    if not ok:
+        raise RuntimeError("JPEG encode failed")
+    b64 = base64.b64encode(buf.tobytes()).decode("ascii")
+    payload = {
+        "model": "glm-ocr",
+        "messages": [{
+            "role": "user",
+            "content": [
+                {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + b64}},
+                {"type": "text", "text": "Text Recognition:"},
+            ],
+        }],
+        "temperature": 0.0,
+        "max_tokens": 256,
+    }
+    r = requests.post(f"http://127.0.0.1:{_GLM_PORT}/v1/chat/completions",
+                      json=payload, timeout=timeout)
+    r.raise_for_status()
+    data = r.json()
+    return ((data.get("choices") or [{}])[0].get("message", {}).get("content", "") or "").strip()
+
+
+def _glm_ocr_frame(frame, out_mode):
+    import cv2
+    h, w = frame.shape[:2]
+    if w > 960:
+        nh = max(1, int(round(h * 960.0 / w)))
+        frame = cv2.resize(frame, (960, nh), interpolation=cv2.INTER_AREA)
+        h, w = frame.shape[:2]
+    if out_mode == "bi_tb":
+        # 顶部日文只取屏幕上方居中区域：x 20%~88%，避开左上角竖排职员表（撮影監督/編集/CGディレクター等），
+        # 否则职员表会被当成“顶部日文”混进对白。底部中文只取下方居中字幕带。
+        top = frame[int(h * 0.0):int(h * 0.14), int(w * 0.20):int(w * 0.88)]
+        bot = frame[int(h * 0.82):int(h * 0.985), int(w * 0.22):int(w * 0.86)]
+        lines = []
+        if top.size:
+            lines.append(_glm_filter_top_ja(_glm_clean_text(_glm_ocr_img(top))))
+        if bot.size:
+            lines.append(_glm_filter_bottom_zh(_glm_clean_text(_glm_ocr_img(bot))))
+        return "\n".join(x for x in lines if x)
+    return _glm_filter_full(_glm_clean_text(_glm_ocr_img(frame)))
+
+
+def glm_extract_cues(video: Path, start: float, end: float, fps: float,
+                     out_mode: str, cache_path: Path, log=print):
+    """用 GLM-OCR Q8 抽帧识别，合并连续相同文本成 cues（返回 cue 列表）。"""
+    import cv2
+    _glm_ensure_server(log=log)
+    cap = cv2.VideoCapture(str(video))
+    if not cap.isOpened():
+        raise RuntimeError(f"打不开视频：{video}")
+    dur = max(0.0, end - start)
+    n_steps = max(1, int(round(dur * fps)))
+    timestamps = [start + i / fps for i in range(n_steps)]
+    log(f"[GLM-OCR] 抽帧 {len(timestamps)} 帧（{fps:g} fps，{dur:.1f}s）…")
+    frames = []
+    last_log = 0.0
+    prev_sig, prev_text, n_call, n_skip = None, "", 0, 0
+    import numpy as np
+    for idx, t in enumerate(timestamps):
+        cap.set(cv2.CAP_PROP_POS_MSEC, t * 1000.0)
+        ok, frame = cap.read()
+        if not ok or frame is None:
+            continue
+        # 静止画面（galgame 对话/静态字幕）不重复送 OCR，沿用上一帧文本；
+        # 字幕文字一变化，像素差会远超阈值，不会漏句。
+        sig = cv2.cvtColor(cv2.resize(frame, (160, 90)), cv2.COLOR_BGR2GRAY)
+        if prev_sig is not None:
+            diff = cv2.absdiff(sig, prev_sig)
+            frac = float(np.count_nonzero(diff > 12)) / float(diff.size)
+            if frac < 0.0015:
+                text = prev_text
+                n_skip += 1
+                frames.append({"t": round(t, 3), "text": text})
+                if t - last_log >= 5.0 or idx == len(timestamps) - 1:
+                    last_log = t
+                    preview = text.replace("\n", " / ") if text else "(空)"
+                    log(f"  [GLM] {idx + 1}/{len(timestamps)} {t:.1f}s  {preview}")
+                prev_sig = sig
+                continue
+        try:
+            text = _glm_ocr_frame(frame, out_mode)
+            n_call += 1
+        except Exception as e:
+            log(f"  [GLM] {t:.2f}s OCR 出错：{e}")
+            text = prev_text
+        prev_sig, prev_text = sig, text
+        frames.append({"t": round(t, 3), "text": text})
+        if t - last_log >= 5.0 or idx == len(timestamps) - 1:
+            last_log = t
+            preview = text.replace("\n", " / ") if text else "(空)"
+            log(f"  [GLM] {idx + 1}/{len(timestamps)} {t:.1f}s  {preview}")
+    cap.release()
+    log(f"[GLM-OCR] 抽帧完成：实际送识别 {n_call} 帧，静止复用 {n_skip} 帧")
+
+    def _key(x):
+        return re.sub(r"[\s\u3000]+", "", x or "")
+
+    raw_cues = []
+    cur = None
+    for fr in frames:
+        key = _key(fr["text"])
+        if cur is not None and key and key == cur["key"]:
+            cur["end"] = fr["t"] + 1.0 / fps
+            cur["n"] += 1
+            continue
+        if cur is not None and cur["key"]:
+            raw_cues.append(cur)
+        if key:
+            cur = {"key": key, "text": fr["text"], "start": fr["t"],
+                   "end": fr["t"] + 1.0 / fps, "n": 1}
+        else:
+            cur = None
+    if cur is not None and cur["key"]:
+        raw_cues.append(cur)
+
+    clean = []
+    for c in raw_cues:
+        s, e = max(start, c["start"]), min(end, c["end"])
+        if e - s < 0.2:
+            continue
+        if c["n"] <= 1 and (e - s) < 0.45:
+            continue
+        clean.append({"start": round(s, 3), "end": round(e, 3),
+                      "text": c["text"], "frames": c["n"]})
+
+    def _norm(t):
+        t = _key(t)
+        return (t.replace("（", "(").replace("）", ")")
+                 .replace("？", "?").replace("！", "!")
+                 .replace("～", "~").replace("〜", "~"))
+
+    merged = []
+    for c in clean:
+        if not merged:
+            merged.append(c)
+            continue
+        prev = merged[-1]
+        gap = c["start"] - prev["end"]
+        sim = difflib.SequenceMatcher(None, _norm(prev["text"]), _norm(c["text"])).ratio()
+        if gap <= 0.6 and sim >= 0.86:
+            if c["frames"] > prev["frames"]:
+                prev["text"] = c["text"]
+            prev["end"] = c["end"]
+            prev["frames"] += c["frames"]
+        else:
+            merged.append(c)
+
+    cues = []
+    for c in merged:
+        lines = [x.strip() for x in c["text"].split("\n") if x.strip()]
+        if not lines:
+            continue
+        cues.append({"start": c["start"], "end": c["end"],
+                     "text": "\n".join(lines), "lines": list(lines),
+                     "_raw_lines": list(lines)})
+    try:
+        cache_path.write_text(json.dumps({"fps": fps, "out_mode": out_mode, "cues": cues},
+                                         ensure_ascii=False, indent=1), encoding="utf-8")
+    except Exception:
+        pass
+    return cues
+
+
 def process_one(video: Path, args, rt, env) -> int:
     try:
         from out_ts import file_suffix as _ts_suffix, folder_suffix as _ts_folder
@@ -1585,7 +2474,10 @@ def process_one(video: Path, args, rt, env) -> int:
             child = [sys.executable, "-X", "utf8", str(Path(__file__).resolve()), str(video),
                      "--start", f"{start:g}", "--duration", f"{end - start:g}",
                      "--mt", k, "--quality", args.quality, "--small-text", args.small_text,
-                     "--device", args.device, "--outdir", str(outdir)]
+                     "--device", args.device, "--outdir", str(outdir),
+                     "--ocr-engine", str(getattr(args, "ocr_engine", "v6") or "v6"),
+                     "--ocr-out", str(getattr(args, "ocr_out", "auto") or "auto"),
+                     "--mode", str(getattr(args, "mode", "track") or "track")]
             if args.fps:
                 child += ["--fps", str(args.fps)]
             if args.rec_pad_x:
@@ -1606,61 +2498,94 @@ def process_one(video: Path, args, rt, env) -> int:
 
     obs_path = rawdir / f"{tag}.jsonl"
     tracks_path = rawdir / f"{tag}-tracks.json"
+    _engine = str(getattr(args, "ocr_engine", "v6") or "v6").lower()
+    _ocr_out0 = str(getattr(args, "ocr_out", "auto") or "auto").lower()
+    out_mode0 = _ocr_out0 if _ocr_out0 in ("bi", "bi_tb", "zh", "ja") else "bi"
 
-    cmd = command(rt, "ocr", [str(video), "--out", str(obs_path),
-                              "--start", f"{start:g}", "--end", f"{end:g}",
-                              "--quality", args.quality, "--device", args.device,
-                              "--workers", "1", "--progress-every", "60", "--ocr-lang", args.lang])
-    if args.fps:
-        cmd += ["--fps", str(args.fps)]
-    if args.small_text:
-        cmd += ["--small-text", args.small_text]
-    if args.rec_pad_x:
-        cmd += ["--rec-pad-x", str(args.rec_pad_x)]
-    if args.extra:
-        import shlex
-        cmd += shlex.split(args.extra)
-    # 主轨 SRT 有两个可能的名字（flowocr-export 版本差异）。
-    # 注意：必须在识别/导出之后再定 srt 指向——首次运行时两个都还不存在，
-    # 提前锁死成 main-full.srt 会导致识别明明成功却读不到 SRT、误报「没有识别到屏幕字」。
-    srt_main = rawdir / f"{tag}-main.srt"
-    srt_full = rawdir / f"{tag}-main-full.srt"
-    def pick_srt() -> Path:
-        for p in (srt_main, srt_full):
-            if p.exists() and p.stat().st_size > 0:
-                return p
-        return srt_main
-    reuse = bool(args.reuse) and obs_path.exists() and tracks_path.exists() and pick_srt().exists()
-    if reuse:
-        log("[识别] 复用已有 _raw 产物，跳过 OCR（--reuse）")
-        wall = 0.0
-    else:
-        t0 = time.time()
-        if run(cmd, env) != 0:
-            log("[失败] 识别阶段出错")
+    if _engine == "glm":
+        if args.mode == "page":
+            log("[失败] GLM-OCR 暂不支持整页模式（page），请改用对话/字幕轨道模式或切换 PP-OCRv6")
             return 1
-        wall = time.time() - t0
-
-    if not reuse:
-        if run(command(rt, "tracks", [str(obs_path), "--outdir", str(rawdir), "--tag", tag]), env) != 0:
-            log("[失败] 分轨阶段出错")
+        _glm_fps = float(args.fps) if args.fps else (2.0 if args.quality == "default" else 1.0)
+        cache = rawdir / f"{tag}-glm.json"
+        reuse = bool(args.reuse) and cache.exists()
+        if reuse:
+            log("[识别] 复用已有 GLM-OCR 缓存，跳过 OCR（--reuse）")
+            try:
+                cues = json.loads(cache.read_text(encoding="utf-8")).get("cues", [])
+            except Exception as e:
+                log(f"[失败] GLM 缓存读取失败：{e}")
+                return 1
+            wall = 0.0
+        else:
+            t0 = time.time()
+            try:
+                cues = glm_extract_cues(video, start, end, _glm_fps, out_mode0, cache, log=log)
+            except Exception as e:
+                log(f"[失败] GLM-OCR 识别出错：{e}")
+                _glm_stop_server(log=log)
+                return 1
+            wall = time.time() - t0
+            _glm_stop_server(log=log)
+        if not cues:
+            log("[失败] 没有识别到屏幕字")
             return 1
-
-        run(command(rt, "export", [str(tracks_path), "--outdir", str(rawdir), "--main"]), env)
-        run(command(rt, "render", [str(tracks_path), "--preset", "default",
-                                   "--outdir", str(rawdir), "--force"]), env, quiet=True)
-        run(command(rt, "timing", [str(tracks_path), "--json", str(rawdir / f"{tag}-timing.json")]), env, quiet=True)
-
-    srt = pick_srt()   # 识别/导出后再选，确保拿到这次真正生成的那份
-    if args.mode == "page":
-        cues = page_cues(obs_path)
+        srt = rawdir / f"{tag}-main.srt"
     else:
-        cues = parse_srt(srt)
-        if cues:
-            cues = attach_nameplates(cues, tracks_path)
-    if not cues:
-        log("[失败] 没有识别到屏幕字")
-        return 1
+        cmd = command(rt, "ocr", [str(video), "--out", str(obs_path),
+                                  "--start", f"{start:g}", "--end", f"{end:g}",
+                                  "--quality", args.quality, "--device", args.device,
+                                  "--workers", "1", "--progress-every", "60", "--ocr-lang", args.lang])
+        if args.fps:
+            cmd += ["--fps", str(args.fps)]
+        if args.small_text:
+            cmd += ["--small-text", args.small_text]
+        if args.rec_pad_x:
+            cmd += ["--rec-pad-x", str(args.rec_pad_x)]
+        if args.extra:
+            import shlex
+            cmd += shlex.split(args.extra)
+        # 主轨 SRT 有两个可能的名字（flowocr-export 版本差异）。
+        # 注意：必须在识别/导出之后再定 srt 指向——首次运行时两个都还不存在，
+        # 提前锁死成 main-full.srt 会导致识别明明成功却读不到 SRT、误报「没有识别到屏幕字」。
+        srt_main = rawdir / f"{tag}-main.srt"
+        srt_full = rawdir / f"{tag}-main-full.srt"
+        def pick_srt() -> Path:
+            for p in (srt_main, srt_full):
+                if p.exists() and p.stat().st_size > 0:
+                    return p
+            return srt_main
+        reuse = bool(args.reuse) and obs_path.exists() and tracks_path.exists() and pick_srt().exists()
+        if reuse:
+            log("[识别] 复用已有 _raw 产物，跳过 OCR（--reuse）")
+            wall = 0.0
+        else:
+            t0 = time.time()
+            if run(cmd, env) != 0:
+                log("[失败] 识别阶段出错")
+                return 1
+            wall = time.time() - t0
+
+        if not reuse:
+            if run(command(rt, "tracks", [str(obs_path), "--outdir", str(rawdir), "--tag", tag]), env) != 0:
+                log("[失败] 分轨阶段出错")
+                return 1
+
+            run(command(rt, "export", [str(tracks_path), "--outdir", str(rawdir), "--main"]), env)
+            run(command(rt, "render", [str(tracks_path), "--preset", "default",
+                                       "--outdir", str(rawdir), "--force"]), env, quiet=True)
+            run(command(rt, "timing", [str(tracks_path), "--json", str(rawdir / f"{tag}-timing.json")]), env, quiet=True)
+
+        srt = pick_srt()   # 识别/导出后再选，确保拿到这次真正生成的那份
+        if args.mode == "page":
+            cues = page_cues(obs_path)
+        else:
+            cues = parse_srt(srt)
+            if cues:
+                cues = attach_nameplates(cues, tracks_path)
+        if not cues:
+            log("[失败] 没有识别到屏幕字")
+            return 1
 
     entry = load_terms(video)
     _is_ja_ocr = args.lang in ("zh", "auto")     # zh 模型覆盖日文；ko/ru/th 走各自语言包
@@ -1669,7 +2594,7 @@ def process_one(video: Path, args, rt, env) -> int:
             c["text"] = clean_ocr_ja(fix_ja_text(c["text"]))
 
     # 回读补字：det 框把行首行尾切掉时（「そうとか」只读到「か」），放宽裁剪重读一遍
-    if _is_ja_ocr and not args.no_recheck and args.mode != "page":
+    if _is_ja_ocr and not args.no_recheck and args.mode != "page" and _engine != "glm":
         rc_out = rawdir / f"{tag}-recheck.json"
         rc_cmd = [str(rt[0]), "-X", "utf8", str(HERE / "flow_recheck.py"),
                   "--video", str(video), "--obs", str(obs_path), "--srt", str(srt), "--out", str(rc_out)]
@@ -1690,8 +2615,24 @@ def process_one(video: Path, args, rt, env) -> int:
         if _is_ja_ocr:
             c["text"] = clean_ocr_ja(c["text"])
 
+    # OCR 输出内容：bi=中日双语（日文底部+中文底部，同一画面/轨道）；bi_tb=专用“顶部日文+底部中文”双语识别；
+    # zh=中文单独；ja=日文单独；auto=兼容旧行为
+    _ocr_out = str(getattr(args, "ocr_out", "auto") or "auto").lower()
+    out_mode = _ocr_out if _ocr_out in ("bi", "bi_tb", "zh", "ja") else "auto"
     # 智能过滤场景/器材 OSD（不误伤自动检测到的底部/顶部/左右 CJK 字幕）
-    if args.mode != "page" and tracks_path.exists():
+    if out_mode == "bi_tb":
+        # 独立模式：只取“顶部日文 + 底部中文”，直接按全部 OCR 事件几何筛选，
+        # 不经过主轨拼接，避免场景名牌/OP 职员表被当成日文原文。
+        # GLM-OCR 在识别阶段已按顶部/底部双区域裁切并过滤，这里直接用其 cues。
+        if _engine != "glm":
+            cues = top_bottom_bilingual_cues(tracks_path, log=log) if args.mode != "page" else []
+        if not cues:
+            log("[失败] 没有识别到顶部日文 / 底部中文字幕")
+            return 1
+        if _is_ja_ocr:
+            for c in cues:
+                c["text"] = clean_ocr_ja(fix_ja_text(c["text"]))
+    elif args.mode != "page" and tracks_path.exists():
         cues = filter_main_scene_ui(cues, tracks_path, log=log)
         if not cues:
             log("[失败] 区域过滤后没有字幕")
@@ -1712,13 +2653,13 @@ def process_one(video: Path, args, rt, env) -> int:
     nfix = apply_ocr_fix(cues, load_ocr_fix(video))
     if nfix:
         log(f"[纠错表] 应用 {nfix} 处替换")
-    if args.mode != "page" and _is_ja_ocr:
+    if args.mode != "page" and _is_ja_ocr and _engine != "glm":
         cues = pixel_space_cues(cues, video, log=log)
     if _is_ja_ocr:
         for c in cues:
             # 引号规范必须覆盖中文行：双语硬字幕拆出的 zh 条此前被 continue 跳过，
             # 导致画面里的 “ ” 原样漏出且单边引号不补齐（应统一成「」）。
-            c["text"] = normalize_ocr_quotes(c["text"])
+            c["text"] = normalize_ocr_quotes(_fix_ja_ascii_paren(c["text"]))
         cues = balance_ocr_quotes(cues, log=log)
     cues = dedupe_ocr_cues(cues, log=log)
     cues = enforce_non_overlap(cues, log=log)
@@ -1726,17 +2667,14 @@ def process_one(video: Path, args, rt, env) -> int:
     ja_cues = [c for c in cues if c.get("lang") == "ja"]
     zh_ocr_cues = [c for c in cues if c.get("lang") == "zh"]
     bilingual = bool(ja_cues and zh_ocr_cues)
-    # OCR 输出内容：bi=中日双语（日文顶部+中文底部）；zh=中文单独；ja=日文单独；auto=兼容旧行为
-    _ocr_out = str(getattr(args, "ocr_out", "auto") or "auto").lower()
-    out_mode = _ocr_out if _ocr_out in ("bi", "zh", "ja") else "auto"
     ocr_only = bool(args.no_translate)
-    if ocr_only or out_mode == "auto":
+    if ocr_only or out_mode in ("auto", "bi_tb"):
         if out_mode == "zh":
             zh_only = [c for c in cues if c.get("lang") == "zh"]
             if zh_only:
                 cues = zh_only
                 ja_cues, zh_ocr_cues, bilingual = [], list(cues), False
-        elif out_mode == "bi":
+        elif out_mode in ("bi", "bi_tb"):
             jz = [c for c in cues if c.get("lang") in ("ja", "zh")]
             if jz:
                 cues = jz
@@ -1776,7 +2714,7 @@ def process_one(video: Path, args, rt, env) -> int:
             write_srt(ja_cues, outdir / f"{stem}.ja.srt")
             write_srt(zh_ocr_cues, outdir / f"{stem}.zh.ocr.srt")
     else:
-        _src_tag = "zh" if (_ocr_out == "zh" and zh_ocr_cues) else (args.lang if args.lang in ("ko", "ru", "th") else ("ja" if _ocr_out == "ja" else "ja"))
+        _src_tag = "zh" if (_ocr_out in ("zh", "bi_tb") and zh_ocr_cues and not ja_cues) else (args.lang if args.lang in ("ko", "ru", "th") else ("ja" if _ocr_out == "ja" else "ja"))
         write_srt(out_cues, outdir / f"{stem}.{_src_tag}.srt")
 
     # 同名直出（OCR 只识别模式）：在视频旁写 <视频名>.ass / <视频名>.srt
@@ -1817,6 +2755,15 @@ def process_one(video: Path, args, rt, env) -> int:
             tr = None
             try:
                 tr = Translator(k, jav=True)
+                # OCR+翻译也接入 ASR 同款番剧人名库流程：
+                # 译前用当前角色库/目录词库统一人名并把新定名写回本番独立词库；
+                # 译后再把译文里的异体写法/新人名沉淀回目录词库，后续集数继续复用。
+                try:
+                    import series_glossary as _SGN
+                    _SGN.resolve_names_before_translation(str(video), entry, src_cues, tr, log=log)
+                    _SGN.apply_translation_premise(tr, log=log)
+                except Exception as _ne:
+                    log(f"[人名] OCR 译前人名统一跳过：{_ne}")
                 zh = translate_segs(src_cues, tr)
                 for i, c in enumerate(zh):
                     c["start"], c["end"] = src_cues[i]["start"], src_cues[i]["end"]
@@ -1827,6 +2774,11 @@ def process_one(video: Path, args, rt, env) -> int:
                 n_tf = apply_trans_fix(src_cues, zh, trans_fixes)
                 if n_tf:
                     log(f"[译文纠错] {k}：修正 {n_tf} 句")
+                try:
+                    import series_glossary as _SGN2
+                    _SGN2.enforce_names_in_translation(src_cues, zh, entry, str(video), log=log)
+                except Exception as _ne2:
+                    log(f"[人名] OCR 译后人名统一跳过：{_ne2}")
                 zh_by_model[k] = zh
                 log(f"[翻译] {k} 完成，用时 {time.time() - t1:.0f}s")
             except Exception as e:
@@ -1850,7 +2802,7 @@ def process_one(video: Path, args, rt, env) -> int:
             write_srt(zh0, outdir / f"{stem}.zh.srt")
             write_bilingual_ass(src_cues, zh0, outdir / f"{stem}.双语.ass", probe_size(str(video)))
             try:
-                tag = make_model_tag(ocr=OCR_MODEL_LABEL, mt=mt_label(k0))
+                tag = make_model_tag(ocr=("智普GLM-OCR-Q8" if _engine == "glm" else OCR_MODEL_LABEL), mt=mt_label(k0))
                 if out_mode == "zh":
                     publish_single_track(video, zh0, src_cues, log_fn=log, model_tag=tag,
                                          cats=("简体", "繁体"), same_dir_cat="简体")
@@ -1945,8 +2897,10 @@ def main(argv=None):
     ap.add_argument("--extra", default="", help="透传给 FlowOCR 的额外参数，整串原样加在命令后面")
     ap.add_argument("--mode", default="track", choices=["track", "page"],
                     help="track=对话/字幕按出现时间成条（galgame）；page=整页成条（漫画气泡/说明页）")
-    ap.add_argument("--ocr-out", choices=["auto", "zh", "bi", "ja"], default="auto",
-                    help="OCR 输出内容：auto=自动；bi=中日双语（日文顶部+中文底部）；zh=中文单独；ja=日文单独")
+    ap.add_argument("--ocr-out", choices=["auto", "zh", "bi", "bi_tb", "ja"], default="auto",
+                    help="OCR 输出内容：auto=自动；bi=中日双语（日文底部+中文底部，同一画面/轨道）；bi_tb=双语识别（顶部日文+底部中文，独立区域筛选）；zh=中文单独；ja=日文单独")
+    ap.add_argument("--ocr-engine", choices=["v6", "glm"], default="v6",
+                    help="OCR 引擎：v6=PaddleOCR PP-OCRv6（默认，快）；glm=智普 GLM-OCR Q8（识别率/空格更好，较慢）")
     ap.add_argument("--no-recheck", action="store_true", help="关闭回读补字")
     args = ap.parse_args(argv)
 
@@ -1959,8 +2913,21 @@ def main(argv=None):
         log(f"[运行记录] {run.dir}")
 
     rt = resolve_runtime()
-    if len(rt) >= 2 and rt[2] == "module":
-        ensure_ocr_models(rt[1], args.lang)
+    if args.ocr_engine == "glm":
+        if not glm_available():
+            log(f"[错误] 找不到 GLM-OCR Q8 模型：{_GLM_MODEL_DIR}")
+            if run:
+                run.finish(1, "缺少 GLM-OCR 模型")
+            return 1
+        if glm_server_bin() is None:
+            log("[错误] 找不到 llama-server.exe（init/models/runtime/llamacpp-vk）")
+            if run:
+                run.finish(1, "缺少 llama-server")
+            return 1
+        log("[环境] OCR 引擎：智普 GLM-OCR Q8（llama.cpp Vulkan）")
+    else:
+        if len(rt) >= 2 and rt[2] == "module":
+            ensure_ocr_models(rt[1], args.lang)
     env = build_env(rt, args.device)
     log(f"[环境] 运行时：{rt[0]}")
     log(f"[环境] 模型：{rt[1]}")

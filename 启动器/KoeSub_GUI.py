@@ -119,7 +119,7 @@ PREVIEW_GRID_ROWS_DEFAULT = 5      # 下方字幕表默认固定露出 5 行（�
 
 PROGRESS_TRACK = "#4a4f58"   # 视频进度条轨道（深灰）
 PROGRESS_FILL = "#ff8a1e"    # 视频进度条已播放部分（亮橙，深色界面里很显眼）
-VERSION = "v0.7.3"
+VERSION = "v0.7.4"
 GUI_PREFS = {
     "font_family": UI_FONT,
     "font_size": 10,
@@ -444,9 +444,14 @@ MT_CHOICES = [
 OCR_MODES = [("对话 / 字幕轨道", "track"), ("整页识别（漫画 / 说明页）", "page")]
 OCR_FMTS = [("ASS", "ass"), ("SRT", "srt"), ("ASS + SRT", "ass,srt")]
 OCR_OUTPUTS = [
-    ("中日双语（日文顶部 + 中文底部）", "bi"),
+    ("中日双语（日文底部 + 中文底部）", "bi"),
+    ("中日双语（顶部日文 + 底部中文）", "bi_tb"),
     ("中文单独（只要中文翻译）", "zh"),
     ("日文单独（只要日文原文）", "ja"),
+]
+OCR_ENGINES = [
+    ("PP-OCRv6（默认，稳定快速）", "v6"),
+    ("GLM-OCR Q8（识别/空格更强，较慢）", "glm"),
 ]
 OCR_MT_CHOICES = [
     ("Sakura-Galtransl-7B-v3.7（Vulkan）", "gal37vk"),
@@ -1236,9 +1241,13 @@ def sub_lang_of_text(text: str) -> str:
 
 
 def _pair_code(label, pairs, default=None):
-    """把界面显示文本反查为内部代码；兼容翻译前中文与翻译后文本。"""
+    """把界面显示文本反查为内部代码；兼容任意语言下已翻译的显示文本。"""
+    if not isinstance(label, str):
+        return default
     for _name, _code in pairs:
         if label == _name or label == i18(_name):
+            return _code
+        if i18n is not None and label in i18n.all_translations(_name):
             return _code
     return default
 
@@ -1445,6 +1454,16 @@ def infer_cue_flags(text: str, assume_src_first: bool = True) -> list[int]:
             return [TRACK_TRANS, TRACK_SRC]
         if ka and kb:
             return [TRACK_SRC, TRACK_SRC]
+        ha, hb = bool(_HANGUL_RE.search(a)), bool(_HANGUL_RE.search(b))
+        if ha and not hb:
+            return [TRACK_SRC, TRACK_TRANS]
+        if hb and not ha:
+            return [TRACK_TRANS, TRACK_SRC]
+        # 两行都是中文且没有假名/韩文：这是“中文单独”字幕的多行（或自动换行），
+        # 不是“原文 + 中文翻译”。曾把第一行误标成原文轨并送到画面顶部，
+        # 剩余半句留在底部；这里两行都归中文轨，按底部多行整体绘制。
+        if _HAN_RE.search(a) and _HAN_RE.search(b):
+            return [TRACK_TRANS, TRACK_TRANS]
         return [TRACK_SRC, TRACK_TRANS] if assume_src_first else [TRACK_TRANS, TRACK_SRC]
     return [TRACK_SRC if _KANA_RE.search(ln) else TRACK_TRANS for ln in lines]
 
@@ -4160,11 +4179,11 @@ class KoeSubGUI(tk.Tk):
         except Exception:
             pass
         self._build_menu()
-        self._apply_language(self)
         try:
             self._mode_changed()
         except Exception:
             pass
+        self._apply_language(self)
         try:
             if hasattr(self, "var_status"):
                 self.var_status.set(i18("就绪"))
@@ -4191,6 +4210,15 @@ class KoeSubGUI(tk.Tk):
             pass
         try:
             self._refresh_model_status()
+        except Exception:
+            pass
+        try:
+            self._vocab_update_selector_summary()
+        except Exception:
+            pass
+        try:
+            if getattr(self, "_vocab_all", None) is not None and hasattr(self, "_vocab_render"):
+                self._vocab_render()
         except Exception:
             pass
 
@@ -4233,7 +4261,7 @@ class KoeSubGUI(tk.Tk):
                     pass
 
     def _apply_language(self, w=None):
-        """遍历控件树翻译界面文本（只翻译未被程序改写的静态文本，动态文本保持原样）。"""
+        """遍历控件树翻译界面文本（静态文本按源文案重译，动态文本遇到已收录文案也会刷新）。"""
         if i18n is None:
             return
         if w is None:
@@ -4241,6 +4269,12 @@ class KoeSubGUI(tk.Tk):
         if isinstance(w, tk.Menu):
             self._i18n_menu(w)
             return
+        # 自绘复选框/单选框：按保存的中文源文案重绘标签
+        if isinstance(w, NiceCheck):
+            try:
+                w._redraw()
+            except Exception:
+                pass
         try:
             opts = set(w.keys())
         except Exception:
@@ -4253,12 +4287,19 @@ class KoeSubGUI(tk.Tk):
                     src = getattr(w, "_i18n_src", None)
                     last = getattr(w, "_i18n_last", None)
                     if src is None:
-                        src = cur
+                        src = i18n.to_source(cur)
                         w._i18n_src = src
                     if cur == src or cur == last:
                         new = i18(src)
                         w._i18n_last = new
                         if new != cur:
+                            w.configure(text=new)
+                    else:
+                        # 动态改写过但仍能识别为已知界面文案（如“就绪”/“下载中…”）
+                        new = i18(i18n.to_source(cur))
+                        if new != cur:
+                            w._i18n_src = i18n.to_source(cur)
+                            w._i18n_last = new
                             w.configure(text=new)
             except Exception:
                 pass
@@ -4267,24 +4308,47 @@ class KoeSubGUI(tk.Tk):
                 raw = w.cget("values")
                 vals = [str(v) for v in (self.tk.splitlist(raw) if isinstance(raw, str) else raw)]
                 orig = getattr(w, "_i18n_vals_src", None)
+                last_vals = getattr(w, "_i18n_vals_last", None)
                 if orig is None:
-                    orig = list(vals)
+                    orig = [i18n.to_source(v) for v in vals]
                     w._i18n_vals_src = orig
-                if vals == orig or vals == [i18(v) for v in orig]:
-                    newvals = [i18(v) for v in orig]
+                newvals = [i18(v) for v in orig]
+                if vals == orig or vals == last_vals or vals == newvals:
                     if newvals != vals:
                         w.configure(values=newvals)
+                    w._i18n_vals_last = list(newvals)
                     try:
                         cur = str(w.get())
                     except Exception:
                         cur = ""
-                    idx = vals.index(cur) if cur in vals else -1
+                    idx = -1
+                    for seq in (vals, orig, last_vals or []):
+                        if cur in seq:
+                            idx = seq.index(cur)
+                            break
                     if 0 <= idx < len(newvals):
                         var = str(w.cget("textvariable"))
                         if var:
                             self.setvar(var, newvals[idx])
                         else:
                             w.set(newvals[idx])
+                else:
+                    # 程序按当前语言重设过选项：重新记录源文案与当前值
+                    w._i18n_vals_src = [i18n.to_source(v) for v in vals]
+                    w._i18n_vals_last = list(vals)
+            except Exception:
+                pass
+        if "textvariable" in opts and not skip and "values" not in opts:
+            # Label/Button 等通过 textvariable 显示的短文案（如“尚未加载字幕”“就绪”）
+            try:
+                var = str(w.cget("textvariable"))
+                if var:
+                    cur = str(self.getvar(var))
+                    if cur:
+                        src = i18n.to_source(cur)
+                        new = i18(src)
+                        if new != cur:
+                            self.setvar(var, new)
             except Exception:
                 pass
         if "columns" in opts and not skip:
@@ -4298,7 +4362,7 @@ class KoeSubGUI(tk.Tk):
                     if col not in heads:
                         if not cur:
                             continue
-                        heads[col] = cur
+                        heads[col] = i18n.to_source(cur)
                     if cur == heads[col] or cur == i18(heads[col]):
                         new = i18(heads[col])
                         if new != cur:
@@ -4490,6 +4554,18 @@ class KoeSubGUI(tk.Tk):
         self.cb_ocr_lang = ttk.Combobox(self.ocr_box, textvariable=self.var_ocr_lang, values=self._ocr_pack_labels, state="readonly", width=34)
         self.cb_ocr_lang.pack(side="left", padx=(10, 0))
 
+        self.ocr_model_box = tk.Frame(grid, bg=C_CARD)
+        self.ocr_model_box.grid(row=4, column=0, columnspan=4, sticky="w", pady=(8, 0))
+        lbl(self.ocr_model_box, "OCR 模型", 0, 0, sticky="w").pack(side="left")
+        self.var_ocr_engine = tk.StringVar(value=OCR_ENGINES[0][0])
+        self.cb_ocr_engine = ttk.Combobox(self.ocr_model_box, textvariable=self.var_ocr_engine,
+                                          values=[x[0] for x in OCR_ENGINES],
+                                          state="readonly", width=34)
+        self.cb_ocr_engine.pack(side="left", padx=(10, 0))
+        tk.Label(self.ocr_model_box,
+                 text="默认 PP-OCRv6；想测试更高识别率可选 GLM-OCR Q8（仅支持对话/字幕轨道，不支持整页模式）",
+                 bg=C_CARD, fg=C_MUTED, font=F(8)).pack(side="left", padx=(12, 0))
+
         # 多语言 ASR：源语言 / 目标语言 / 排布
         self.multi_box = tk.Frame(grid, bg=C_CARD)
         self.multi_box.grid(row=3, column=0, columnspan=4, sticky="w", pady=(8, 0))
@@ -4544,7 +4620,7 @@ class KoeSubGUI(tk.Tk):
         self.cb_gal_track.bind("<<ComboboxSelected>>", lambda _e: self._mode_changed())
 
         self.asr_hint = tk.Label(grid, text="C2 最快，MOSS 最准，MOSS 快速兼顾速度与质量。", bg=C_CARD, fg=C_MUTED, font=F(8))
-        self.asr_hint.grid(row=4, column=0, columnspan=4, sticky="w", pady=(8, 0))
+        self.asr_hint.grid(row=5, column=0, columnspan=4, sticky="w", pady=(8, 0))
 
         fcard = self._card(page, "全局词库文件显示选项", "隐藏 TXT / JSON 辅助文件；隐藏后也不再为词库生成无关的 TXT / JSON 文件")
         self.var_hide_txt_json = tk.BooleanVar(value=bool(GUI_PREFS.get("hide_txt_json", False)))
@@ -4592,7 +4668,7 @@ class KoeSubGUI(tk.Tk):
         if value in mp:
             return mp[value]
         for k, v in mp.items():
-            if i18(k) == value:
+            if i18(k) == value or (i18n is not None and value in i18n.all_translations(k)):
                 return v
         return default
 
@@ -4608,6 +4684,9 @@ class KoeSubGUI(tk.Tk):
     def _ocr_lang_code(self):
         return self._map_code("_ocr_pack_label_to_code", self.var_ocr_lang.get(), "zh")
 
+    def _ocr_engine_code(self):
+        return _pair_code(self.var_ocr_engine.get(), OCR_ENGINES, "v6")
+
     def _multi_eng_code(self):
         """把带优缺点备注的当前识别引擎显示文本反查为内部代码。"""
         lbl = self.var_eng.get()
@@ -4615,13 +4694,14 @@ class KoeSubGUI(tk.Tk):
         if lbl in mp:
             return mp[lbl]
         for shown, c in mp.items():
-            if i18(shown) == lbl:
+            if i18(shown) == lbl or (i18n is not None and lbl in i18n.all_translations(shown)):
                 return c
         return _pair_code(lbl, MULTI_ENGINES, "turbo")
 
-    def _refresh_multi_langs(self):
+    def _refresh_multi_langs(self, keep_mt_code: str | None = None):
         """按当前识别引擎刷新源语言；再按语言方向刷新可用翻译模型，避免选到不支持而报错。"""
-        mode = next((k for name, k, _ in ASR_MODES if name == self.var_mode_label.get()), "asr")
+        mode = next((k for name, k, _ in ASR_MODES
+                     if name == self.var_mode_label.get() or name == (i18n.to_source(self.var_mode_label.get()) if i18n else self.var_mode_label.get())), "asr")
         if mode != "multi":
             return
         cur_eng = self._multi_eng_code()
@@ -4637,6 +4717,8 @@ class KoeSubGUI(tk.Tk):
         if cur not in codes:
             prefer = "ko" if "ko" in codes else ("en" if "en" in codes else codes[0])
             self.var_src_lang.set(i18(LS.asr_lang_label(prefer) if LS is not None else prefer))
+        else:
+            self.var_src_lang.set(i18(LS.asr_lang_label(cur) if LS is not None else cur))
         src = self._multi_src_code()
         dst = self._multi_dst_code()
         # 识别引擎下拉：保留当前引擎，显示对应源语言的优缺点备注
@@ -4649,40 +4731,68 @@ class KoeSubGUI(tk.Tk):
             mt_keys = LS.mt_models_for(src, dst)
         else:
             mt_keys = ["gal37vk", "qwen3vl8bvk"]
-        mt_labels = [i18(lb) for lb, key in MT_CHOICES if key in mt_keys]
+        mt_pairs = [(lb, key) for lb, key in MT_CHOICES if key in mt_keys]
+        mt_labels = [i18(lb) for lb, key in mt_pairs]
         self.cb_mt.configure(values=mt_labels)
-        if self.var_mt.get() not in mt_labels:
+        cur_mt_code = keep_mt_code or _pair_code(self.var_mt.get(), MT_CHOICES, None) or _pair_code(self.var_mt.get(), OCR_MT_CHOICES, None)
+        pick = next((i18(lb) for lb, key in mt_pairs if key == cur_mt_code), None)
+        if pick is None:
             # 默认用通用多语模型；日→简中优先保留 Sakura-Galtransl
             want = "qwen3vl8bvk" if "qwen3vl8bvk" in mt_keys else (mt_keys[0] if mt_keys else "")
-            for lb, key in MT_CHOICES:
-                if key == want:
-                    self.var_mt.set(i18(lb))
-                    break
+            pick = next((i18(lb) for lb, key in mt_pairs if key == want), mt_labels[0] if mt_labels else "")
+        self.var_mt.set(pick)
         # 翻译模型和目标语言始终允许选择；排布选“只要原文”时后端自动跳过翻译
         self.cb_mt.configure(state="readonly")
         self.cb_dst_lang.configure(state="readonly")
 
     def _mode_changed(self):
         label = self.var_mode_label.get()
-        mode = next((k for name, k, _ in ASR_MODES if name == label), "asr")
+        src_label = i18n.to_source(label) if i18n is not None else label
+        mode = next((k for name, k, _ in ASR_MODES if name == label or name == src_label), "asr")
         self.ocr_box.grid_remove()
+        if hasattr(self, "ocr_model_box"):
+            self.ocr_model_box.grid_remove()
         self.gal_box.grid_remove()
         if hasattr(self, "multi_box"):
             self.multi_box.grid_remove()
-        if hasattr(self, "cb_ocr_out"):
+
+        def apply_pairs(cb, var, pairs, default_code=None):
+            """按下拉内部代码保留当前选择，并把显示文本刷新为当前界面语言。"""
+            if cb is None:
+                return default_code
             try:
-                self.cb_ocr_out.configure(state="readonly", values=[x[0] for x in OCR_OUTPUTS])
-                if self.var_ocr_out.get() not in [x[0] for x in OCR_OUTPUTS]:
-                    self.var_ocr_out.set(OCR_OUTPUTS[0][0])
+                code = _pair_code(var.get(), pairs, default_code)
+                labels = [i18(lb) for lb, _ in pairs]
+                cb.configure(values=labels)
+                pick = next((i18(lb) for lb, c in pairs if c == code), labels[0] if labels else "")
+                var.set(pick)
+                return code
             except Exception:
-                pass
-        if hasattr(self, "cb_mt"):
-            try:
-                self.cb_mt.configure(values=[x[0] for x in MT_CHOICES])
-                if self.var_mt.get() not in [x[0] for x in MT_CHOICES]:
-                    self.var_mt.set(MT_CHOICES[0][0])
-            except Exception:
-                pass
+                return default_code
+
+        # 切换语言前先把旧语言下的当前选择还原成内部代码，避免重置成第一项或残留旧语言
+        _mt_code = (_pair_code(self.var_mt.get(), MT_CHOICES, None)
+                    or _pair_code(self.var_mt.get(), OCR_MT_CHOICES, None) or "gal37vk")
+        _out_code = _pair_code(self.var_ocr_out.get(), OCR_OUTPUTS, "bi")
+        _ocr_eng_code = _pair_code(self.var_ocr_engine.get(), OCR_ENGINES, "v6")
+        _eng_code = _pair_code(self.var_eng.get(), ENGINES, "cohere")
+        apply_pairs(getattr(self, "cb_ocr_out", None), getattr(self, "var_ocr_out", None), OCR_OUTPUTS, _out_code)
+        apply_pairs(getattr(self, "cb_ocr_engine", None), getattr(self, "var_ocr_engine", None), OCR_ENGINES, _ocr_eng_code)
+        apply_pairs(getattr(self, "cb_ocr_mode", None), getattr(self, "var_ocr_mode", None), OCR_MODES, "track")
+        apply_pairs(getattr(self, "cb_ocr_fmt", None), getattr(self, "var_ocr_fmt", None), OCR_FMTS, "ass,srt")
+        apply_pairs(getattr(self, "cb_lang", None), getattr(self, "var_lang", None), LANGS, "bi")
+        apply_pairs(getattr(self, "cb_fmt", None), getattr(self, "var_fmt", None), FMTS, "srt,ass")
+        try:
+            _ocr_lang_code = self._ocr_lang_code()
+            _raw_langs = list(getattr(self, "_ocr_pack_labels", []) or [])
+            _shown_langs = [i18(x) for x in _raw_langs]
+            self.cb_ocr_lang.configure(values=_shown_langs)
+            _pick_lang = next((i18(x) for x in _raw_langs
+                               if self._ocr_pack_label_to_code.get(x) == _ocr_lang_code), _shown_langs[0] if _shown_langs else "")
+            self.var_ocr_lang.set(_pick_lang)
+        except Exception:
+            pass
+
         if mode == "multi":
             cur_eng = self._multi_eng_code()
             self._multi_eng_label_to_code = {}
@@ -4695,7 +4805,7 @@ class KoeSubGUI(tk.Tk):
             for w in (self.cb_lang, self.chk_song):
                 w.configure(state="disabled")
             self.multi_box.grid()
-            self._refresh_multi_langs()
+            self._refresh_multi_langs(keep_mt_code=_mt_code)
             self.asr_hint.configure(text=i18("多语言：先选识别引擎（括号内已标注优缺点，Whisper 快但安静段/伴奏处可能幻听或重复），再选源语言/翻译到/排布；只要原文时会跳过翻译。"))
             return
         if mode == "ocr_tr":
@@ -4704,12 +4814,13 @@ class KoeSubGUI(tk.Tk):
                     w.configure(state="disabled")
                 except Exception:
                     pass
-            self.cb_mt.configure(values=[x[0] for x in OCR_MT_CHOICES], state="readonly")
-            if self.var_mt.get() not in [x[0] for x in OCR_MT_CHOICES]:
-                self.var_mt.set(OCR_MT_CHOICES[0][0])
-            self.cb_ocr_out.configure(values=[x[0] for x in OCR_OUTPUTS], state="readonly")
+            apply_pairs(self.cb_mt, self.var_mt, OCR_MT_CHOICES, _mt_code)
+            self.cb_mt.configure(state="readonly")
+            apply_pairs(self.cb_ocr_out, self.var_ocr_out, OCR_OUTPUTS, _out_code)
+            self.cb_ocr_out.configure(state="readonly")
             self.ocr_box.grid()
-            self.asr_hint.configure(text=i18("OCR 识别硬字幕/画面文字后翻译（适用于有日文对话框 + 中文翻译的视频）：『输出内容』选中日双语 → 日文顶部 + 中文底部；选中文单独 → 只出中文译文；选日文单独 → 只出日文原文、不翻译。"))
+            self.ocr_model_box.grid()
+            self.asr_hint.configure(text=i18("OCR 识别硬字幕/画面文字后翻译（适用于有日文对话框 + 中文翻译的视频）：『输出内容』选中日双语（日文底部 + 中文底部）→ 日文底部 + 中文底部；选中日双语（顶部日文 + 底部中文）→ 顶部日文 + 底部中文；选中文单独 → 只出中文译文；选日文单独 → 只出日文原文、不翻译。"))
             return
         if mode == "ocr":
             for w in (self.cb_eng, self.cb_lang, self.cb_fmt, self.cb_mt, self.chk_song):
@@ -4717,13 +4828,15 @@ class KoeSubGUI(tk.Tk):
                     w.configure(state="disabled")
                 except Exception:
                     pass
+            apply_pairs(self.cb_ocr_out, self.var_ocr_out, OCR_OUTPUTS, _out_code)
+            self.cb_ocr_out.configure(state="readonly")
             self.ocr_box.grid()
-            self.asr_hint.configure(text=i18("OCR 只识别硬字幕与画面文字，不翻译；适用于有日文对话框 + 中文翻译的画面：『输出内容』选中日双语（日文顶部 + 中文底部）、中文单独或日文单独；在视频旁输出同名 ASS / SRT 原文。"))
+            self.ocr_model_box.grid()
+            self.asr_hint.configure(text=i18("OCR 只识别硬字幕与画面文字，不翻译；适用于有日文对话框 + 中文翻译的画面：『输出内容』选中日双语（日文底部 + 中文底部）、中日双语（顶部日文 + 底部中文）、中文单独或日文单独；在视频旁输出同名 ASS / SRT 原文。"))
             return
-        vals = [i18(x[0]) for x in ENGINES]
-        self.cb_eng.configure(values=vals, state="readonly")
-        if self.var_eng.get() not in vals:
-            self.var_eng.set(vals[0])
+        apply_pairs(self.cb_eng, self.var_eng, ENGINES, _eng_code)
+        apply_pairs(self.cb_mt, self.var_mt, MT_CHOICES, _mt_code)
+        self.cb_eng.configure(state="readonly")
         for w in (self.cb_eng, self.cb_lang, self.cb_fmt, self.cb_mt, self.chk_song):
             try:
                 w.configure(state="readonly" if isinstance(w, ttk.Combobox) else "normal")
@@ -4735,7 +4848,9 @@ class KoeSubGUI(tk.Tk):
                 self.cb_lang.configure(state="disabled")
             except Exception:
                 pass
-            _track = dict(GAL_TRACK_CHOICES).get(self.var_gal_track.get(), "fuse")
+            apply_pairs(self.cb_gal_track, self.var_gal_track, GAL_TRACK_CHOICES, "fuse")
+            apply_pairs(self.cb_gal_backend, self.var_gal_backend, [("MOSS 精修", "moss"), ("C2 高速", "cohere")], "moss")
+            _track = _pair_code(self.var_gal_track.get(), GAL_TRACK_CHOICES, "fuse")
             if _track == "bi":
                 self.asr_hint.configure(text=i18("双轨对照（OCR / ASR 原文+译文）：最多四行——OCR 画面文字原文+译文、ASR 语音原文+译文各占一轨；ASR 在顶部，OCR 在底部，处理单个视频。"))
             elif _track == "source":
@@ -6224,14 +6339,16 @@ class KoeSubGUI(tk.Tk):
                 x_cols = [1] * len(lines)
             else:
                 # 未拖动：每一行独立按自己样式的 Alignment(小键盘 1~9) + MarginV 定位（日文默认 8 顶部、中文默认 2 底部）
-                for (_t, lang) in lines:
+                for li, (_t, lang) in enumerate(lines):
                     s_ = _style(lang)
                     al = _si(s_.get("align", 2), 2)
                     if al < 1 or al > 9:
                         al = 2
                     arow_i, acol_i = (al - 1) // 3, (al - 1) % 3
                     mv_i = float(s_.get("margin_v", 48)) * k
-                    hh = _h(s_)
+                    # 用整块排版后的真实高度（可能已折成多行/缩放），不能用单行高度；
+                    # 否则多行字幕会以单行中心为锚点上下同时溢出，顶行被推到画面顶部。
+                    hh = float(layouts[li][2]) if li < len(layouts) else _h(s_)
                     if arow_i == 0:
                         ys.append(vy + vh - mv_i - hh / 2.0)
                     elif arow_i == 1:
@@ -7063,7 +7180,7 @@ class KoeSubGUI(tk.Tk):
                 if iid in self._tree_map:
                     self.tree.selection_set(iid)
                     self.tree.focus(iid)
-            self.var_cue_count.set(f"共 {len(self.preview_cues)} 条" + (f" / 显示 {shown} 条" if q else ""))
+            self.var_cue_count.set((i18("共 %d 条") % len(self.preview_cues)) + ((i18(" / 显示 %d 条") % shown) if q else ""))
             self._tree_active_idx = None
         finally:
             self._quiet_select = False
@@ -7121,7 +7238,7 @@ class KoeSubGUI(tk.Tk):
         self._draw_timeline()
         self._update_time_label()
         self._update_overlay()
-        self.var_preview.set(f"文件：{sub}    共 {len(self.preview_cues)} 条（选中句子可校对，底部导出新文件）")
+        self.var_preview.set(i18("文件：%s    共 %d 条（选中句子可校对，底部导出新文件）") % (sub, len(self.preview_cues)))
 
     def _load_cue_into_editor(self, idx: int):
         if idx < 0 or idx >= len(self.preview_cues) or not hasattr(self, "var_edit_start"):
@@ -7527,19 +7644,38 @@ class KoeSubGUI(tk.Tk):
         self.var_status.set("已新增一条字幕，修改后按回车或切换字幕行自动保存")
 
     def _delete_cue(self):
-        idx = self._preview_selected
-        if idx is None or idx < 0 or idx >= len(self.preview_cues):
+        # 按字幕表当前选中的全部行批量删除：Ctrl 点选 / Shift 连选后按 Delete
+        # 或右键删除，都一次删掉所选字幕，而不是只删最后点中的那一条。
+        idxs = [i for i in self._selected_cue_indices() if 0 <= i < len(self.preview_cues)]
+        if not idxs:
             return
-        if not messagebox.askyesno("KoeSub", f"确定删除第 {idx + 1} 条字幕吗？（仅影响当前校对稿，导出前不改原文件）"):
+        try:
+            self._commit_pending_edit()
+        except Exception:
+            pass
+        n = len(idxs)
+        if n == 1:
+            msg = f"确定删除第 {idxs[0] + 1} 条字幕吗？（仅影响当前校对稿，导出前不改原文件）"
+        else:
+            msg = (f"确定删除选中的 {n} 条字幕吗？（第 {idxs[0] + 1}–{idxs[-1] + 1} 条等，"
+                   f"仅影响当前校对稿，导出前不改原文件）")
+        if not messagebox.askyesno("KoeSub", msg):
             return
         self._push_undo()
-        self.preview_cues.pop(idx)
+        anchor = idxs[0]
+        for i in reversed(idxs):
+            self.preview_cues.pop(i)
         self._preview_selected = None
         self._render_preview()
-        self._clear_editor()
+        if self.preview_cues:
+            # 删完把选中落到原位置的下一条（没有则最后一条），方便继续校对
+            self._select_idx(min(anchor, len(self.preview_cues) - 1), seek=False)
+        else:
+            self._clear_editor()
         self._draw_timeline()
         self._update_overlay()
-        self.var_status.set("已删除一条字幕（导出后写入新文件）")
+        self.var_status.set((f"已删除 {n} 条字幕（导出后写入新文件）" if n > 1
+                             else "已删除一条字幕（导出后写入新文件）"))
 
     def _copy_selected_cue(self, _event=None):
         idx = self._preview_selected
@@ -8962,7 +9098,7 @@ class KoeSubGUI(tk.Tk):
         total_slots = 6  # 3 核心 + ASR 二选一(1) + OCR det/rec(2)
         all_ok = core_ok + (1 if asr_ok else 0) + ocr_ok
         if hasattr(self, "pill_model"):
-            self.pill_model.configure(text=f"必装 {core_ok}/3 · 全部 {all_ok}/{total_slots}")
+            self.pill_model.configure(text=f"{i18('必装')} {core_ok}/3 · {i18('全部')} {all_ok}/{total_slots}")
             try:
                 if core_ok < 3:
                     self.pill_model.configure(bg=C_DANGER_BG, fg=C_BAD, highlightbackground=C_BAD)
@@ -8973,7 +9109,7 @@ class KoeSubGUI(tk.Tk):
             except Exception:
                 pass
         if hasattr(self, "var_path_hint"):
-            self.var_path_hint.set(f"当前有效 models：{mr}\n当前有效 flowocr_runtime：{fr}")
+            self.var_path_hint.set(f"{i18('当前有效 models：')}{mr}\n{i18('当前有效 flowocr_runtime：')}{fr}")
         if hasattr(self, "var_model_summary"):
             tasks = missing_download_tasks()
             miss = [name for name in core if not st.get(name, False)]
@@ -8985,22 +9121,22 @@ class KoeSubGUI(tk.Tk):
             if not st.get("FlowOCR 运行环境", False):
                 miss.append("FlowOCR 运行环境")
             if not tasks:
-                self.var_model_summary.set(f"全部 {total_slots} 项就绪（{mr}）")
+                self.var_model_summary.set(f"{i18('全部')} {total_slots} {i18('项就绪')}（{mr}）")
             else:
-                summary = f"目录 {mr} 中缺失 {len(miss)} 项 · 待下载：{' / '.join(tasks)}"
+                summary = f"{i18('目录')} {mr} {i18('中缺失')} {len(miss)} {i18('项')} · {i18('待下载：')}{' / '.join(tasks)}"
                 if st.get("FlowOCR 运行环境", False):
-                    summary += " · FlowOCR 就绪"
+                    summary += f" · {i18('FlowOCR 就绪')}"
                 self.var_model_summary.set(summary)
         if hasattr(self, "btn_dl_missing"):
             try:
                 tasks_now = missing_download_tasks()
                 if self.dl_busy:
-                    self.btn_dl_missing.configure(text="下载中…", state="disabled", bg=C_BUTTON, fg=C_MUTED, cursor="arrow")
+                    self.btn_dl_missing.configure(text=i18("下载中…"), state="disabled", bg=C_BUTTON, fg=C_MUTED, cursor="arrow")
                 elif tasks_now:
-                    self.btn_dl_missing.configure(text=f"下载缺失项（{len(tasks_now)}）", state="normal",
+                    self.btn_dl_missing.configure(text=f"{i18('下载缺失项')}（{len(tasks_now)}）", state="normal",
                                                   bg=C_ACCENT, fg=C_ON_ACCENT, cursor="hand2")
                 else:
-                    self.btn_dl_missing.configure(text="全部就绪", state="disabled", bg=C_BUTTON, fg=C_MUTED, cursor="arrow")
+                    self.btn_dl_missing.configure(text=i18("全部就绪"), state="disabled", bg=C_BUTTON, fg=C_MUTED, cursor="arrow")
             except Exception:
                 pass
 
@@ -10357,15 +10493,15 @@ class KoeSubGUI(tk.Tk):
         if det:
             disp = meta.get(det, det)
             vis = det in (self._vocab_visible_series or [])
-            txt = "当前番剧：" + disp + ("" if vis else "（已隐藏）")
+            txt = i18("当前番剧：") + disp + ("" if vis else i18("（已隐藏）"))
         else:
             vis = [x for x in (self._vocab_visible_series or []) if x]
             if vis:
-                txt = "未加载视频 · 已选：" + meta.get(vis[0], vis[0])
+                txt = i18("未加载视频 · 已选：") + meta.get(vis[0], vis[0])
                 if len(vis) > 1:
-                    txt += " 等 %d 部" % len(vis)
+                    txt += i18(" 等 %d 部").replace("%d", str(len(vis)))
             else:
-                txt = "未加载视频 · 请手动选择"
+                txt = i18("未加载视频 · 请手动选择")
         try:
             var.set(txt[:90])
         except Exception:
@@ -11151,13 +11287,13 @@ class KoeSubGUI(tk.Tk):
                 pass
         total = getattr(self, "_vocab_full_total", len(self._vocab_all)) if is_big else len(self._vocab_all)
         if q_terms:
-            msg = "搜索「%s」匹配 %d%s 行（共 %d 行）" % (q_raw, len(view), "+" if len(view) > lim else "", total)
+            msg = (i18("搜索「%s」匹配 %d%s 行（共 %d 行）") % (q_raw, len(view), "+" if len(view) > lim else "", total))
         else:
-            msg = "共 %d 行" % total
+            msg = i18("共 %d 行") % total
             if is_big:
-                msg += "（预览前 %d 行，输入关键词可检索全文件）" % len(self._vocab_all)
+                msg += i18("（预览前 %d 行，输入关键词可检索全文件）") % len(self._vocab_all)
         if len(view) > lim:
-            msg += "，当前只显示前 %d 行" % lim
+            msg += i18("，当前只显示前 %d 行") % lim
         if getattr(self, "_vocab_readonly_note", ""):
             msg = self._vocab_readonly_note + ("  |  " + msg if msg else "")
         if getattr(self, "_vocab_dirty", False):
@@ -11912,16 +12048,26 @@ class KoeSubGUI(tk.Tk):
             om = _pair_code(self.var_ocr_mode.get(), OCR_MODES, OCR_MODES[0][1])
             of = _pair_code(self.var_ocr_fmt.get(), OCR_FMTS, OCR_FMTS[2][1])
             oo = _pair_code(self.var_ocr_out.get(), OCR_OUTPUTS, OCR_OUTPUTS[0][1])
+            oe = self._ocr_engine_code()
+            if oe == "glm" and om == "page":
+                messagebox.showwarning("KoeSub", "GLM-OCR 暂不支持「整页识别」模式。请把字幕位置改为「对话 / 字幕轨道」，或把 OCR 模型改回 PP-OCRv6。")
+                return None
             mt = _pair_code(self.var_mt.get(), OCR_MT_CHOICES, "gal37vk")
             args = [target, "--fmt", of, "--mode", om,
-                    "--ocr-out", oo, "--lang", self._ocr_lang_code(), "--mt", mt]
+                    "--ocr-out", oo, "--ocr-engine", oe,
+                    "--lang", self._ocr_lang_code(), "--mt", mt]
         elif mode == "ocr":
             script = INIT / "flow_ocr.py"
             om = _pair_code(self.var_ocr_mode.get(), OCR_MODES, OCR_MODES[0][1])
             of = _pair_code(self.var_ocr_fmt.get(), OCR_FMTS, OCR_FMTS[2][1])
             oo = _pair_code(self.var_ocr_out.get(), OCR_OUTPUTS, OCR_OUTPUTS[0][1])
+            oe = self._ocr_engine_code()
+            if oe == "glm" and om == "page":
+                messagebox.showwarning("KoeSub", "GLM-OCR 暂不支持「整页识别」模式。请把字幕位置改为「对话 / 字幕轨道」，或把 OCR 模型改回 PP-OCRv6。")
+                return None
             args = [target, "--no-translate", "--flat", "--fmt", of, "--mode", om,
-                    "--ocr-out", oo, "--lang", self._ocr_lang_code()]
+                    "--ocr-out", oo, "--ocr-engine", oe,
+                    "--lang", self._ocr_lang_code()]
         elif mode == "multi":
             script = INIT / "full_multilang.py"
             eng = self._multi_eng_code()
@@ -11947,7 +12093,7 @@ class KoeSubGUI(tk.Tk):
                 args += ["--force"]
         else:
             track_opt = self.var_gal_track.get()
-            dual_layout = dict(GAL_TRACK_CHOICES).get(track_opt)
+            dual_layout = _pair_code(track_opt, GAL_TRACK_CHOICES, "fuse")
             dual = dual_layout not in (None, "fuse")
             mode_cn = "双轨对比" if dual else "融合"
             if Path(target).is_dir():

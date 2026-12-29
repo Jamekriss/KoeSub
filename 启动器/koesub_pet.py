@@ -44,12 +44,18 @@ except Exception:  # pragma: no cover
     CompanionPet = None
 try:
     from koesub_clones import (ClonePet, PERSONAS as CLONE_PERSONAS, PERSONA_ORDER as CLONE_ORDER,
+                               CORE_PERSONA_ORDER as CLONE_CORE_ORDER, MAX_ACGN_PERSONAS,
+                               MAX_ACTIVE_CLONES, prune_acgn_personas,
                                make_acgn_persona, CLONE_LEGWEAR as PET_LEGWEAR,
                                apply_legwear_to_image)
 except Exception:  # pragma: no cover
     ClonePet = None
     CLONE_PERSONAS = {}
     CLONE_ORDER = []
+    CLONE_CORE_ORDER = []
+    MAX_ACGN_PERSONAS = 8
+    MAX_ACTIVE_CLONES = 14
+    prune_acgn_personas = None
     make_acgn_persona = None
     PET_LEGWEAR = {"none": "原样"}
     apply_legwear_to_image = None
@@ -1167,6 +1173,8 @@ class PetController:
             self._do_pat()
             return
         if state == "sleep":
+            self.busy = False
+            self._state_end = None
             self._enter("sleep")
             self._say(random.choice(TALK["sleep"]), 1.6)
             return
@@ -1266,9 +1274,23 @@ class PetController:
         return (self.state == "idle" and not self.busy and self._special is None
                 and bool(self.prefs.get("pet_walk", True)))
 
+    def _user_ready(self) -> bool:
+        """主人主动点菜单时的统一入口：工作中/打盹/特殊演出都立刻让位，绝不静默吞点击。"""
+        if self.state in ("drag", "fall"):
+            return False
+        if self._special is not None:
+            self._end_special(silent=True)
+        if self.busy or self.state in ("work", "sleep"):
+            self.busy = False
+            self._state_end = None
+            self._touch(silent=True)
+            self._enter("idle")
+            self._next_walk_at = time.monotonic() + random.uniform(4, 9)
+        return True
+
     def start_tea(self):
         """喝茶：切换成捧茶杯立绘，冒热气，播放「休息一下」语音。"""
-        if self.busy or self.state in ("drag", "fall", "work"):
+        if not self._user_ready():
             return
         if self._special:
             self._end_special(silent=True)
@@ -1277,7 +1299,7 @@ class PetController:
 
     def start_coffee(self):
         """喝咖啡：捧咖啡杯，冒热气，提醒主人别太困。"""
-        if self.busy or self.state in ("drag", "fall", "work"):
+        if not self._user_ready():
             return
         if self._special:
             self._end_special(silent=True)
@@ -1286,7 +1308,7 @@ class PetController:
 
     def start_eat(self):
         """吃东西：捧草莓蛋糕，开心地补充能量。"""
-        if self.busy or self.state in ("drag", "fall", "work"):
+        if not self._user_ready():
             return
         if self._special:
             self._end_special(silent=True)
@@ -1295,7 +1317,7 @@ class PetController:
 
     def start_scene(self, key: str):
         """猫咪/城堡/图书馆等意境场景：切换专用透明立绘并配一句台词。"""
-        if key not in SCENE_DEFS or self.busy or self.state in ("drag", "fall", "work"):
+        if key not in SCENE_DEFS or not self._user_ready():
             return
         if self._special:
             self._end_special(silent=True)
@@ -1336,7 +1358,7 @@ class PetController:
         """换上指定服装：保持 minutes 分钟并写入配置，跨重启也继续穿着。"""
         if key not in OUTFITS:
             return False
-        if self.busy or self.state in ("drag", "fall", "work"):
+        if not self._user_ready():
             return False
         if self._special:
             self._end_special(silent=True)
@@ -1392,7 +1414,7 @@ class PetController:
 
     def start_pajama(self):
         """换睡衣：换上蓝白睡衣，抱枕头打哈欠（服装保持 20 分钟）。"""
-        if self.busy or self.state in ("drag", "fall", "work"):
+        if not self._user_ready():
             return
         if self._special:
             self._end_special(silent=True)
@@ -1402,7 +1424,7 @@ class PetController:
 
     def start_look(self):
         """东张西望：左右转头看看主人在哪。"""
-        if self.busy or self.state in ("drag", "fall", "work", "sleep"):
+        if not self._user_ready():
             return
         if self._special:
             self._end_special(silent=True)
@@ -1413,7 +1435,7 @@ class PetController:
 
     def play_action(self, idx: int):
         """播放动作/表情目录里的第 idx 个节目（共 101 个）。"""
-        if self.busy or self.state in ("drag", "fall", "work", "sleep"):
+        if not self._user_ready():
             return
         if not (0 <= int(idx) < len(ACTION_CATALOG)):
             return
@@ -1582,7 +1604,7 @@ class PetController:
 
     def start_swim(self, manual: bool = False):
         """换装：蓝白泳装 + 海边玩水（服装保持 20 分钟，不会走两步就变回去）。"""
-        if self.busy or self.state in ("drag", "fall", "work"):
+        if not self._user_ready():
             return
         if self._special:
             self._end_special(silent=True)
@@ -1592,13 +1614,13 @@ class PetController:
 
     def wear_classic(self):
         """换回蓝白洋装（并播放提裙小礼）。"""
-        if self.busy or self.state in ("drag", "fall", "work"):
+        if not self._user_ready():
             return
         self.select_outfit("classic", play_anim=True)
 
     def start_play(self):
         """自己去玩：说一句然后小跑 / 散步到屏幕另一处。"""
-        if self.busy or self.state in ("drag", "fall", "work", "sleep"):
+        if not self._user_ready():
             return
         if self._special:
             self._end_special(silent=True)
@@ -1611,7 +1633,7 @@ class PetController:
 
     def start_naughty(self):
         """淘气整活：原地蹦跳、冒爱心和音符。"""
-        if self.busy or self.state in ("drag", "fall", "work", "sleep"):
+        if not self._user_ready():
             return
         if self._special:
             self._end_special(silent=True)
@@ -1685,10 +1707,108 @@ class PetController:
         if make_acgn_persona is None:
             return None
         try:
-            key = make_acgn_persona()
+            mk = make_acgn_persona
+            try:
+                key = mk(active_keys=tuple(self._clones.keys()))
+            except TypeError:
+                key = mk()
         except Exception:
             return None
         return self.spawn_clone(key)
+
+    def _on_clone_kind_change(self, old_kind: str, new_kind: str):
+        """分身右键换人格后，主控表同步改键，避免社交/收回/再次召唤对不上。"""
+        cp = self._clones.pop(old_kind, None)
+        if cp is None:
+            return
+        existing = self._clones.get(new_kind)
+        if existing is not None and existing is not cp:
+            try:
+                existing.hide()
+            except Exception:
+                pass
+        self._clones[new_kind] = cp
+
+    def _drop_one_clone_for_capacity(self):
+        """同屏分身达到上限时，优先收回最旧的随机 ACGN 分身，其次最久没互动的分身。"""
+        if not self._clones:
+            return False
+        acgn = [k for k in self._clones if CLONE_PERSONAS.get(k, {}).get("is_acgn")]
+        victim = acgn[0] if acgn else next(iter(self._clones))
+        self.dismiss_clone(victim)
+        self._say("分身有点多啦，先让一位回去休息，免得卡住～", 2.8)
+        return True
+
+    def _main_pet_rect(self):
+        return (float(self.win_x), float(self.win_y),
+                float(self.win_x + self._win_w), float(self.win_y + self._win_h))
+
+    def _clone_slots(self, w, h, avoid_rects, count):
+        """生成互不重叠的候选格子，按离艾莉西亚由近到远排序；排除主宠和已有分身占用的区域。"""
+        sw = max(640, int(self.master.winfo_screenwidth()))
+        sh = max(480, int(self.master.winfo_screenheight()))
+        gap = 16
+        margin_x, top_m, bottom_m = 10, 34, 40
+        step_x = max(60, int(w + gap))
+        step_y = max(60, int(h + gap))
+        cols = max(1, int((sw - margin_x * 2 + gap) // step_x))
+        rows = max(1, int((sh - top_m - bottom_m + gap) // step_y))
+        # 让整体网格尽量在屏幕上水平居中
+        grid_w = cols * step_x - gap
+        off_x = max(margin_x, (sw - grid_w) // 2)
+        off_y = top_m
+        cx0 = self.win_x + self._win_w / 2.0
+        cy0 = self.win_y + self._win_h * 0.60
+        slots = []
+        for r in range(rows):
+            for c in range(cols):
+                x = off_x + c * step_x
+                y = off_y + r * step_y
+                rect = (x, y, x + w, y + h)
+                hit = False
+                for ar in avoid_rects:
+                    if rect[0] < ar[2] + 8 and rect[2] > ar[0] - 8 and rect[1] < ar[3] + 8 and rect[3] > ar[1] - 8:
+                        hit = True
+                        break
+                if hit:
+                    continue
+                d = ((x + w / 2.0 - cx0) ** 2 + (y + h / 2.0 - cy0) ** 2) ** 0.5
+                slots.append((d, y, x))
+        slots.sort()
+        out = [(x, y) for _d, y, x in slots[:max(1, count)]]
+        # 不够格子（极小分辨率）时退化为全屏等分，确保不会叠在一起
+        if len(out) < count:
+            for i in range(len(out), count):
+                col = i % cols
+                row = (i // cols) % rows
+                out.append((off_x + col * step_x, off_y + row * step_y))
+        return out
+
+    def _free_clone_anchor(self, w, h):
+        avoid = [self._main_pet_rect()]
+        for cp in self._clones.values():
+            if cp is not None and getattr(cp, "_alive", False):
+                avoid.append((float(cp.x), float(cp.y), float(cp.x + cp._win_w), float(cp.y + cp._win_h)))
+        slots = self._clone_slots(w, h, avoid, 1)
+        return slots[0] if slots else (float(self.win_x), float(self.win_y))
+
+    def _layout_clones_nonoverlap(self, move=True):
+        """给所有已召唤分身分配互不重叠的位置；全员集合/多分身同屏时不再叠成一团。"""
+        cps = [cp for cp in self._clones.values() if cp is not None and getattr(cp, "_alive", False)]
+        if not cps:
+            return []
+        w = max(int(getattr(cp, "_win_w", 160)) for cp in cps)
+        h = max(int(getattr(cp, "_win_h", 140)) for cp in cps)
+        slots = self._clone_slots(w, h, [self._main_pet_rect()], len(cps))
+        # 当前越靠左的分身分配越靠左的格子，减少交叉换位
+        cps_sorted = sorted(cps, key=lambda c: float(c.x))
+        slots_x = sorted(slots, key=lambda p: (p[0], p[1]))
+        for cp, (sx, sy) in zip(cps_sorted, slots_x):
+            try:
+                cp.set_home_target(sx, sy, move=move)
+            except Exception:
+                pass
+        return slots
 
     def spawn_clone(self, kind: str):
         """召唤一位不同发型/体型/性格的分身。"""
@@ -1701,20 +1821,20 @@ class PetController:
             except Exception:
                 pass
             return old
+        if len(self._clones) >= MAX_ACTIVE_CLONES:
+            self._drop_one_clone_for_capacity()
+            if len(self._clones) >= MAX_ACTIVE_CLONES:
+                return None
         info = CLONE_PERSONAS[kind]
-        offs = {"silver": 205, "twin": -185, "book": 330, "idol": -330,
-                "frost": 80, "sharp": -80, "tsundere": 430,
-                "lazy": -250, "calm": 270, "cold": -430, "warm": 500}
-        sw = self.master.winfo_screenwidth()
-        sh = self.master.winfo_screenheight()
-        ax = self.win_x + offs.get(kind, 220)
-        if ax < 10 or ax > sw - 140:
-            ax = self.win_x - offs.get(kind, 220)
-        ay = min(float(sh - 150), self.win_y + random.uniform(20, 90))
+        # 新分身挑一个不与主宠/其他分身重叠的空位，而不是固定偏移挤在一起
+        _w = max(80, int(round(self._size * 1.25)))
+        _h = max(64, int(round(self._size * 0.90))) + 26
+        ax, ay = self._free_clone_anchor(_w, _h)
         cp = ClonePet(self.master, self.roots, self._size, kind=kind,
                       on_say=lambda text, sec=4.0: self._say(text, sec),
                       anchor=(ax, ay), save_cb=self.save_cb,
-                      on_chat_done=self._on_clone_chat_done)
+                      on_chat_done=self._on_clone_chat_done,
+                      on_persona_change=self._on_clone_kind_change)
         if not cp.show():
             return None
         self._clones[kind] = cp
@@ -1726,10 +1846,11 @@ class PetController:
 
     def _on_clone_chat_done(self, kind: str, peer: str):
         """分身走到对象旁边聊完天后的回应：另一个分身/大肥鱼/艾莉西亚接话。"""
-        src = CLONE_PERSONAS.get(kind, {}).get("name", "分身")
+        src_cp = self._clones.get(kind)
+        src = (src_cp.p if src_cp is not None else CLONE_PERSONAS.get(kind, {})).get("name", "分身")
         if peer in self._clones:
             target = self._clones.get(peer)
-            tname = CLONE_PERSONAS.get(peer, {}).get("name", "分身")
+            tname = (target.p if target is not None else CLONE_PERSONAS.get(peer, {})).get("name", "分身")
             if target is not None and getattr(target, "_alive", False):
                 try:
                     resp = target.respond_to_chat(src)
@@ -1751,10 +1872,10 @@ class PetController:
         self._touch(silent=True)
 
     def _social_tick(self, now: float):
-        """分身和大肥鱼的自主社交：自己散步去找喜欢的对象聊天，不傻站着。"""
+        """分身和大肥鱼的自主社交：按性格找人聊天，活泼的会组团凑到一起，喜静的少凑热闹。"""
         if now < self._next_social_at:
             return
-        self._next_social_at = now + random.uniform(6.0, 11.0)
+        self._next_social_at = now + random.uniform(5.0, 9.0)
         sw = self.master.winfo_screenwidth()
         sh = self.master.winfo_screenheight()
         clones = [(k, cp) for k, cp in self._clones.items() if getattr(cp, "_alive", False)]
@@ -1769,11 +1890,21 @@ class PetController:
         peers.append({"key": "alicia", "name": "艾莉西亚",
                       "x": self.win_x + self._win_w / 2.0, "y": self.win_y + self._win_h * 0.55})
 
-        # 有分身：让一个空闲分身自己跑去和另一个角色聊天
-        candidates = [(k, cp) for k, cp in clones
-                      if cp._moving is None and cp._drag is None and cp._state in ("idle", "look")]
-        if candidates and random.random() < 0.72:
-            k, cp = random.choice(candidates)
+        # 有分身：让一个空闲分身自己跑去和另一个角色聊天（按人格社交倾向加权）
+        candidates = []
+        weights = []
+        for k, cp in clones:
+            if cp._moving is None and cp._drag is None and cp._state in ("idle", "look"):
+                try:
+                    soc = float(cp._profile().get("social", 0.5))
+                except Exception:
+                    soc = 0.5
+                candidates.append((k, cp))
+                weights.append(max(0.08, soc))
+        avg_social = (sum(weights) / len(weights)) if weights else 0.5
+        if candidates and random.random() < min(0.9, 0.35 + 0.55 * avg_social):
+            pick = random.choices(candidates, weights=weights, k=1)[0]
+            k, cp = pick
             targets = [p for p in peers if p["key"] != k]
             if targets:
                 # 每个人格有自己的偏好对象，优先去找喜欢的对象聊天
@@ -1782,13 +1913,30 @@ class PetController:
                 tgt = random.choice(pref) if (pref and random.random() < 0.65) else random.choice(targets)
                 side = random.choice((-1, 1))
                 gap = max(96.0, cp._win_w * 0.82)
-                tx = tgt["x"] + side * gap
-                if tx < 12 or tx > sw - cp._win_w - 12:
-                    tx = tgt["x"] - side * gap
-                tx = max(12.0, min(sw - cp._win_w - 12.0, tx))
-                ty = tgt["y"] + random.uniform(-26, 18)
-                ty = max(30.0, min(sh - cp._win_h - 24.0, ty))
+                tx = max(12.0, min(sw - cp._win_w - 12.0, tgt["x"] + side * gap))
+                ty = max(30.0, min(sh - cp._win_h - 24.0, tgt["y"] + random.uniform(-26, 18)))
                 cp.go_chat_with(tx, ty, tgt["name"])
+
+                # 活泼角色会顺路拉上 1~2 个同样爱热闹的空闲分身，组团围过去聊天
+                group_chance = max(0.0, (avg_social - 0.45)) * 0.9
+                if random.random() < group_chance:
+                    mates = []
+                    for kk, cc in candidates:
+                        if kk == k or cc._moving is not None:
+                            continue
+                        try:
+                            soc2 = float(cc._profile().get("social", 0.5))
+                        except Exception:
+                            soc2 = 0.5
+                        if soc2 >= 0.55:
+                            mates.append(cc)
+                    random.shuffle(mates)
+                    for idx, mc in enumerate(mates[:2], start=1):
+                        mside = 1 if idx == 1 else -1
+                        mgap = max(90.0, mc._win_w * 0.78)
+                        mx = max(12.0, min(sw - mc._win_w - 12.0, tgt["x"] + mside * mgap))
+                        my = max(30.0, min(sh - mc._win_h - 24.0, tgt["y"] + random.uniform(10, 42)))
+                        mc.go_chat_with(mx, my, tgt["name"])
                 return
 
         # 没分身或分身都在忙：让大肥鱼主动跑去找艾莉西亚/分身聊天
@@ -1811,34 +1959,34 @@ class PetController:
     def dismiss_clone(self, kind: str):
         cp = self._clones.pop(kind, None)
         if cp is not None:
+            name = cp.p.get("name", "分身")
             try:
                 cp.hide()
             except Exception:
                 pass
-            self._say(f"{CLONE_PERSONAS.get(kind, {}).get('name', '分身')}先回去休息啦～", 2.8)
+            self._say(f"{name}先回去休息啦～", 2.8)
 
     def dismiss_clones(self):
         for k in list(self._clones):
             self.dismiss_clone(k)
 
     def clone_rollcall(self):
-        """分身全员集合：七位不同人格分身一起到主人身边。"""
+        """分身全员集合：11 位常驻人格一起到主人身边（随机 ACGN 分身不参与全员集合，避免无限扩容）。"""
         if ClonePet is None:
             return
         self._touch(silent=True)
-        for k in CLONE_ORDER:
+        order = CLONE_CORE_ORDER or CLONE_ORDER
+        for k in order:
+            if len(self._clones) >= MAX_ACTIVE_CLONES:
+                break
             self.spawn_clone(k)
-        for cp in self._clones.values():
-            try:
-                cp.come_home()
-            except Exception:
-                pass
+        self._layout_clones_nonoverlap(move=True)
         self._say("分身们，集合啦！今天大家一起陪主人～", 4.6)
         self._spawn("heart", 5)
 
     def start_together(self, companion_initiated: bool = False):
         """艾莉西亚 + 大肥鱼一起玩：两只小可爱凑到一起，轮流做动作。"""
-        if self.busy or self.state in ("drag", "fall", "work", "sleep"):
+        if not self._user_ready():
             return
         if self._special:
             self._end_special(silent=True)
@@ -1942,7 +2090,7 @@ class PetController:
 
     def start_peek(self):
         """半头偷看：专属立绘——一只手扒住屏幕边缘，只露出半张脸和一只眼睛，反复探头、缩回、再偷看。"""
-        if self.busy or self.state in ("drag", "fall", "work", "sleep"):
+        if not self._user_ready():
             return
         if self._special:
             self._end_special(silent=True)

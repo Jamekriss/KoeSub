@@ -581,3 +581,188 @@ TR['en'].update({
     "中/日/韩/英 · 较稳；缺点：只支持这四种语言": "Chinese/Japanese/Korean/English · steadier; con: only these four languages",
     "多语言：先选识别引擎（括号内已标注优缺点，Whisper 快但安静段/伴奏处可能幻听或重复），再选源语言/翻译到/排布；只要原文时会跳过翻译。": "Multilingual: pick an ASR engine first (pros/cons are noted in parentheses: Whisper is fast but may hallucinate or repeat in silence/music), then source language / target / layout; translation is skipped for source-only output.",
 })
+
+# 补充主界面 / 下载页 / 模式卡片 / OCR 输出选项等常用文案；其他语种缺少译文时会自动回退到这里
+TR['en'].update({
+    'C2 Cohere Transcribe 2.0 语音模型（约 4GB）': 'C2 Cohere Transcribe 2.0 speech model (approx. 4 GB)',
+    'FlowOCR 屏幕字 OCR 运行环境（约 1.9GB，需 Python 3.12 / 3.13）': 'FlowOCR on-screen text OCR runtime (approx. 1.9 GB; requires Python 3.12 / 3.13)',
+    'Galgame：OCR + ASR 融合 / 对照': 'Galgame: OCR + ASR fusion / comparison',
+    'KoeSub - Python 环境损坏': 'KoeSub - Python environment damaged',
+    'MOSS 0.9B 语音模型（约 1.8GB）': 'MOSS 0.9B speech model (approx. 1.8 GB)',
+    'OCR 画面文字 + ASR 语音识别：可融合一条，也可原文+译文双轨对照': 'OCR on-screen text + ASR speech recognition: fuse into one track or compare original + translation on two tracks',
+    'PP-OCRv6 硬字幕 OCR（约 30MB，需 FlowOCR 环境）': 'PP-OCRv6 hard-subtitle OCR (approx. 30 MB; requires FlowOCR runtime)',
+    'Sakura-Galtransl-7B-v3.7 翻译模型（约 6.3GB）': 'Sakura-Galtransl-7B-v3.7 translation model (approx. 6.3 GB)',
+    'Whisper large-v3-turbo 语音模型（约 1.6GB，韩语转中文推荐）': 'Whisper large-v3-turbo speech model (approx. 1.6 GB; recommended for Korean → Chinese)',
+    '下载中…': 'Downloading…',
+    '不显示 TXT / JSON 文件（不再生成 先看我_词库修改.txt / meta.json）': 'Hide TXT / JSON files (also stop generating 先看我_词库修改.txt / meta.json)',
+    '不显示 TXT / JSON（不再生成）': 'Hide TXT / JSON (no longer generated)',
+    '不透明背景': 'Opaque background',
+    '中文单独（只要中文翻译）': 'Chinese only (translation only)',
+    '中日双语（日文底部 + 中文底部）': 'Chinese + Japanese bilingual (Japanese on bottom + Chinese on bottom)',
+    '中日双语（顶部日文 + 底部中文）': 'Chinese + Japanese bilingual (Japanese on top + Chinese on bottom, region-based)',
+    'PP-OCRv6（默认，稳定快速）': 'PP-OCRv6 (default, fast and stable)',
+    'GLM-OCR Q8（识别/空格更强，较慢）': 'GLM-OCR Q8 (better accuracy/spaces, slower)',
+    'OCR 模型': 'OCR model',
+    '默认 PP-OCRv6；想测试更高识别率可选 GLM-OCR Q8（仅支持对话/字幕轨道，不支持整页模式）': 'Default PP-OCRv6; choose GLM-OCR Q8 for higher accuracy/spaces (dialogue/subtitle track only, not full-page mode)',
+    '仅显示当前番剧': 'Show current anime only',
+    '从历史加载': 'Load from history',
+    '偏移量格式不对': 'Invalid offset format',
+    '先 OCR 识别原文，再本地翻译；单模型直出，或四款模型并排对照': 'Recognize the original with OCR first, then translate locally; use one model or compare four models side by side',
+    '全局词库文件显示选项': 'Global glossary file visibility',
+    '全部就绪': 'All ready',
+    '全部替换': 'Replace all',
+    '双语行距': 'Bilingual line spacing',
+    '双轨对照：OCR / ASR「原文 + 译文」': 'Dual-track comparison: OCR / ASR "Original + Translation"',
+    '双轨对照：OCR / ASR「只要原文」': 'Dual-track comparison: OCR / ASR "Original only"',
+    '双轨对照：OCR / ASR「只要译文·都在底部」': 'Dual-track comparison: OCR / ASR "Translation only · both at bottom"',
+    '双轨对照：OCR / ASR「只要译文」': 'Dual-track comparison: OCR / ASR "Translation only"',
+    '只做画面文字识别、不翻译；可选字幕轨/整页，输出 ASS / SRT 原文': 'Recognize on-screen text only, no translation; choose subtitle track or full page; outputs ASS / SRT original',
+    '只隐藏词库/词表导航里的 .txt、.json 项；不删除已有文件。勾选后后续自动建库也不再写说明 TXT 与 meta.json。': 'Only hides .txt / .json entries in the glossary/word-list navigation; existing files are not deleted. When checked, future auto-built glossaries also skip the TXT readme and meta.json.',
+    '右键菜单仅支持 Windows；当前系统请使用主界面或 启动器 内脚本。': 'The context menu is only supported on Windows; on this system, use the main window or scripts in 启动器.',
+    '四款模型并排对比（CSV + 译文对比.txt）': 'Compare four models side by side (CSV + 译文对比.txt)',
+    '多语言 ASR：原文识别 + 翻译': 'Multilingual ASR: original recognition + translation',
+    '字幕文本为空，仍然保存这一句吗？': 'The subtitle text is empty. Save this line anyway?',
+    '导入字幕文件': 'Import subtitle file',
+    '已有下载任务在进行。': 'A download task is already running.',
+    '帧数请输入数字，例如 24 或 -24': 'Enter a number of frames, e.g. 24 or -24',
+    '平移方式': 'Shift mode',
+    '应用': 'Apply',
+    '应用于': 'Apply to',
+    '当前有未保存的修改，先在外部软件打开文件可能导致修改丢失，继续？': 'There are unsaved changes; opening the file in external software may lose them. Continue?',
+    '当前有未保存的修改，重新加载将丢弃这些修改，继续？': 'There are unsaved changes; reloading will discard them. Continue?',
+    '当前没有检测到加载视频的番名；请先加载视频，或在列表里手动选择。': 'No anime title detected for the loaded video; load a video first or select one manually from the list.',
+    '当前番剧': 'Current anime',
+    '当前词表为只读预览（文件过大、二进制表格或代码文件），不能直接保存。': 'The current word list is a read-only preview (file too large, binary table, or code file) and cannot be saved directly.',
+    '恢复默认': 'Restore defaults',
+    '搜索番名 / 全局词表名；点任意一行任意位置即可切换显示/隐藏（Ctrl / Shift 可多选后批量操作）。加载视频后会自动显示当前番剧（★）。': 'Search anime titles / global word-list names; click anywhere on a row to toggle show/hide (Ctrl / Shift for multi-select). The current anime (★) is shown automatically after loading a video.',
+    '日文单独（只要日文原文）': 'Japanese only (original only)',
+    '时间格式 时:分:秒.百分秒，例如 0:00:00.80 = 0.8 秒（80 毫秒写作 0:00:00.08）': 'Time format H:MM:SS.hundredths, e.g. 0:00:00.80 = 0.8 s (80 ms is written 0:00:00.08)',
+    '时间格式不对，请输入 时:分:秒.百分秒，例如 0:00:00.80': 'Invalid time format; enter H:MM:SS.hundredths, e.g. 0:00:00.80',
+    '显示大肥鱼伙伴（和艾莉西亚一起玩）': 'Show Big Fat Fish companion (play with Alicia)',
+    '显示选中': 'Show selected',
+    '替换为': 'Replace with',
+    '术语库': 'Glossary',
+    '查找': 'Find',
+    '查找下一个': 'Find next',
+    '模型已全部就绪，无需下载。': 'All models are ready; nothing to download.',
+    '正片 ASR：原文识别 + 翻译': 'Main feature ASR: original recognition + translation',
+    '没有找到匹配的字幕文本': 'No matching subtitle text found',
+    '清除(C)': 'Clear (C)',
+    '番剧 / 全局词表': 'Anime / Global word lists',
+    '硬字幕 OCR：原文 + 翻译': 'Hard-subtitle OCR: original + translation',
+    '硬字幕 OCR：只识别原文': 'Hard-subtitle OCR: original only',
+    '类别': 'Category',
+    '融合：OCR + ASR 合成一条（原文 + 译文）': 'Fuse: merge OCR + ASR into one track (original + translation)',
+    '词库显示': 'Glossary visibility',
+    '词表导航': 'Word-list navigation',
+    '语音识别转写后接本地翻译；C2 快 / MOSS 准，直接输出双语字幕': 'Speech transcription followed by local translation; C2 is fast / MOSS is accurate, outputs bilingual subtitles directly',
+    '请先在列表中选择一项或多项（Ctrl / Shift 可多选）。': 'Select one or more items in the list first (Ctrl / Shift for multi-select).',
+    '请先在字幕表中选中至少一行字幕': 'Select at least one subtitle line in the table first',
+    '请先在表格里点选要删除的行（可按住 Ctrl / Shift 多选）。': 'Click the rows to delete in the table first (hold Ctrl / Shift for multi-select).',
+    '请先在表格里点选要编辑的行（双击行也可以直接编辑）。': 'Click the row to edit in the table first (or double-click a row to edit directly).',
+    '请先选择存在的视频文件或文件夹。': 'Select an existing video file or folder first.',
+    '请至少勾选一项要下载的内容。': 'Tick at least one item to download.',
+    '请输入要查找的内容': 'Enter the text to find',
+    '运行时 ffmpeg + llama.cpp（Windows，约 250MB）': 'Runtime ffmpeg + llama.cpp (Windows, approx. 250 MB)',
+    '运行时 ffmpeg + llama.cpp（非 Windows 请用系统包管理器安装）': 'Runtime ffmpeg + llama.cpp (on non-Windows, install via your system package manager)',
+    '还没有打开视频，无法定位视频文件夹。': 'No video is open yet; cannot locate the video folder.',
+    '选择目录': 'Choose folder',
+    '选择颜色': 'Choose color',
+    '遵循仓库 LICENSE；第三方模型归各自权利人所有。': 'Subject to the repository LICENSE; third-party models belong to their respective owners.',
+    '隐藏 TXT / JSON 辅助文件；隐藏后也不再为词库生成无关的 TXT / JSON 文件': 'Hide auxiliary TXT / JSON files; once hidden, no unrelated TXT / JSON files are generated for glossaries either',
+    '隐藏选中': 'Hide selected',
+    '韩语/英语/日语等：Whisper/Cohere/MOSS 识别，再翻译到目标语言': 'Korean/English/Japanese etc.: recognize with Whisper/Cohere/MOSS, then translate into the target language',
+    '预览': 'Preview',
+    '预览加载中…': 'Preview loading…',
+    '🔍 选择番剧 / 管理全局…': '🔍 Select anime / Manage global…',
+    '不显示 TXT / JSON 文件（不再生成 先看我_词库修改.txt / meta.json）': 'Hide TXT / JSON files (also stop generating the glossary readme TXT / meta.json)',
+    '输出内容': 'Output content',
+    'OCR 语种包': 'OCR language pack',
+    '对比方式': 'Comparison mode',
+    '适应': 'Fit',
+    '打开视频文件夹': 'Open video folder',
+    '模型路径与状态': 'Model paths & status',
+    'models 目录': 'models folder',
+    'FlowOCR 运行时目录': 'FlowOCR runtime folder',
+    '必装': 'Required',
+    '全部': 'All',
+    '当前有效 models：': 'Effective models folder: ',
+    '当前有效 flowocr_runtime：': 'Effective flowocr_runtime folder: ',
+    '项就绪': 'items ready',
+    '目录': 'Folder',
+    '中缺失': 'missing',
+    '项': 'item(s)',
+    '待下载：': 'To download: ',
+    'FlowOCR 就绪': 'FlowOCR ready',
+    '下载缺失项': 'Download missing',
+    '准备就绪': 'Ready',
+    '字幕识别与翻译工具': 'Subtitle recognition & translation tool',
+    '本地语音识别与硬字幕 OCR，配合本地模型完成翻译，导出 SRT / ASS。': 'Local speech recognition and hard-subtitle OCR, with local models for translation, exporting SRT / ASS.',
+    '下载最新版本': 'Download latest release',
+    '问题反馈 / Issues': 'Feedback / Issues',
+    'GitHub 项目主页': 'GitHub repository',
+    '使用文档': 'User guide',
+    '模型下载说明': 'Model download guide',
+    '番剧和全局词表都可单独显示/隐藏\n未加载视频时点上面搜索选择': 'Anime and global word lists can each be shown/hidden independently.\nWhen no video is loaded, search above to select.',
+    '表番术语（整句直译）': 'Mainstream terms (sentence translation)',
+    '表番/一般向整句直译术语；仅表番域加载，不会与NSFW混用。列：ja 日文 → zh 译文 → mode 生效方式。': 'Mainstream/general sentence-translation terms; loaded only for the mainstream domain and never mixed with NSFW. Columns: ja Japanese → zh translation → mode.',
+    '当前番剧：': 'Current anime: ',
+    '（已隐藏）': ' (hidden)',
+    '未加载视频 · 已选：': 'No video loaded · selected: ',
+    ' 等 %d 部': ' and %d more',
+    '未加载视频 · 请手动选择': 'No video loaded · select manually',
+    '字幕识别与翻译工具    v0.7.4': 'Subtitle recognition & translation tool    v0.7.3',
+    '共 %d 行': '%d rows',
+    '共 %d 条': '%d lines',
+    ' / 显示 %d 条': ' / showing %d lines',
+    '文件：%s    共 %d 条（选中句子可校对，底部导出新文件）': 'File: %s    %d lines (select a line to proofread; export a new file below)',
+    '搜索「%s」匹配 %d%s 行（共 %d 行）': 'Search "%s" matched %d%s rows (%d rows total)',
+    '（预览前 %d 行，输入关键词可检索全文件）': ' (previewing first %d rows; type a keyword to search the whole file)',
+    '，当前只显示前 %d 行': ', showing only the first %d rows',
+})
+
+_VARIANTS = None
+_REVERSE = None
+
+
+def _ensure_maps():
+    """构建“中文源文案 → 各语言译文集合 / 译文 → 中文源文案”反查表（懒加载）。"""
+    global _VARIANTS, _REVERSE
+    if _VARIANTS is not None:
+        return
+    variants = {}
+    reverse = {}
+    for table in TR.values():
+        if not isinstance(table, dict):
+            continue
+        for src, dst in table.items():
+            if not isinstance(src, str) or not isinstance(dst, str):
+                continue
+            variants.setdefault(src, set()).add(src)
+            variants[src].add(dst)
+            reverse.setdefault(dst, src)
+    _VARIANTS = variants
+    _REVERSE = reverse
+
+
+def all_translations(text):
+    """返回一段中文源文案在任意语言下的已收录译文集合，用于跨语言反查内部选项。"""
+    if not isinstance(text, str) or not text:
+        return {text}
+    _ensure_maps()
+    out = set(_VARIANTS.get(text) or ())
+    out.add(text)
+    if _S2T:
+        try:
+            out.add(_to_traditional(text))
+        except Exception:
+            pass
+    return out
+
+
+def to_source(text):
+    """尽量把任意语言下的已收录译文还原为中文源文案；未知文本原样返回。"""
+    if not isinstance(text, str) or not text:
+        return text
+    _ensure_maps()
+    return _REVERSE.get(text, text)

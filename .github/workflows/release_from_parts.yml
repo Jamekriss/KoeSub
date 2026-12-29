@@ -6,7 +6,7 @@ on:
       parts_release_id:
         description: Temporary release ID holding 32MiB parts
         required: true
-        default: '502094811'
+        default: ''
         type: string
       only_asset:
         description: Optional single asset name to assemble (empty = all)
@@ -187,6 +187,6 @@ jobs:
               print("staging release deleted", flush=True)
           except Exception as e:
               print("staging release delete warning:", repr(e), flush=True)
-          subprocess.run(["git", "push", "origin", ":refs/tags/v0.7.3-upload-parts"], check=False)
+          subprocess.run(["git", "push", "origin", ":refs/tags/v0.7.4-upload-parts"], check=False)
           print("ALL RELEASE ASSETS UPLOADED", flush=True)
           PY

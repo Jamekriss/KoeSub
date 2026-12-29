@@ -13,6 +13,18 @@ import tkinter as tk
 from tkinter import simpledialog
 from pathlib import Path
 
+
+def _dark_menu(parent):
+    """统一暗黑半透明风格右键菜单（深灰底、亮字、金色高亮、无系统立体边框）。"""
+    try:
+        return tk.Menu(parent, tearoff=0, bg="#17191f", fg="#e9ecf2",
+                       activebackground="#c9a227", activeforeground="#141414",
+                       disabledforeground="#8b909c", relief="flat", bd=0,
+                       font=("Microsoft YaHei UI", 9))
+    except Exception:
+        return tk.Menu(parent, tearoff=0)
+
+
 try:
     from PIL import Image, ImageTk
 except Exception:  # pragma: no cover
@@ -205,6 +217,96 @@ PERSONAS = {
     },
 }
 PERSONA_ORDER = ["silver", "twin", "book", "idol", "frost", "sharp", "tsundere", "lazy", "calm", "cold", "warm"]
+CORE_PERSONA_ORDER = list(PERSONA_ORDER)   # 11 位常驻人格（全员集合只召唤这 11 位，避免越点越卡）
+MAX_ACGN_PERSONAS = 8                      # 随机 ACGN 人设最多保留 8 位，超出自动淘汰最旧的
+MAX_ACTIVE_CLONES = 14                     # 同屏最多 14 个分身，防止 Tk 窗口过多卡死
+
+# 人格行为倾向：自主活动不再千篇一律，而是按性格决定打盹/去海边/去图书馆/找人聊天等
+PERSONA_BEHAVIOR = {
+    "silver":  {"nap": 0.10, "nap_gap": (50, 95), "nap_len": (8, 14), "scene": 0.22,
+                "scenes": ["castle", "beach_sunset", "cat_pat"], "action": 0.28,
+                "actions": ["tea", "pat", "look", "happy", "spin"], "move": 0.28, "run": 0.20, "social": 0.55},
+    "twin":    {"nap": 0.02, "nap_gap": (95, 160), "nap_len": (6, 10), "scene": 0.38,
+                "scenes": ["ocean", "cat_beach", "beach_sunset", "cat_around"], "action": 0.30,
+                "actions": ["happy", "spin", "wave", "eat", "cat_bird"], "move": 0.28, "run": 0.75, "social": 0.95},
+    "book":    {"nap": 0.16, "nap_gap": (35, 70), "nap_len": (10, 18), "scene": 0.28,
+                "scenes": ["library", "forest", "school", "cat_pat"], "action": 0.30,
+                "actions": ["tea", "coffee", "look", "pat", "cat_head"], "move": 0.16, "run": 0.05, "social": 0.35},
+    "idol":    {"nap": 0.05, "nap_gap": (70, 120), "nap_len": (7, 12), "scene": 0.26,
+                "scenes": ["castle", "beach_sunset", "cat_around", "ocean"], "action": 0.38,
+                "actions": ["spin", "happy", "wave", "tea", "cat_bird"], "move": 0.24, "run": 0.50, "social": 0.85},
+    "frost":   {"nap": 0.12, "nap_gap": (50, 90), "nap_len": (10, 16), "scene": 0.24,
+                "scenes": ["library", "forest", "cat_bird", "beach_sunset"], "action": 0.26,
+                "actions": ["look", "tea", "pat", "cat_pat", "cat_hug"], "move": 0.22, "run": 0.10, "social": 0.25},
+    "sharp":   {"nap": 0.04, "nap_gap": (65, 110), "nap_len": (7, 12), "scene": 0.20,
+                "scenes": ["cat_pat", "school", "dungeon", "castle"], "action": 0.32,
+                "actions": ["coffee", "look", "pat", "spin", "happy"], "move": 0.30, "run": 0.25, "social": 0.65},
+    "tsundere":{"nap": 0.04, "nap_gap": (65, 110), "nap_len": (7, 12), "scene": 0.24,
+                "scenes": ["cat_hug", "cat_around", "school", "beach_sunset"], "action": 0.34,
+                "actions": ["happy", "pat", "eat", "tea", "spin"], "move": 0.28, "run": 0.35, "social": 0.75},
+    "lazy":    {"nap": 0.34, "nap_gap": (18, 36), "nap_len": (14, 24), "scene": 0.22,
+                "scenes": ["library", "forest", "cat_pat", "cat_hug"], "action": 0.22,
+                "actions": ["tea", "look", "pat", "eat", "cat_pat"], "move": 0.08, "run": 0.0, "social": 0.18},
+    "calm":    {"nap": 0.08, "nap_gap": (50, 90), "nap_len": (9, 15), "scene": 0.22,
+                "scenes": ["library", "school", "beach_sunset", "forest"], "action": 0.30,
+                "actions": ["coffee", "tea", "look", "pat", "cat_pat"], "move": 0.24, "run": 0.10, "social": 0.45},
+    "cold":    {"nap": 0.04, "nap_gap": (65, 110), "nap_len": (8, 13), "scene": 0.24,
+                "scenes": ["dungeon", "forest", "castle", "ocean"], "action": 0.28,
+                "actions": ["wave", "pat", "coffee", "look", "spin"], "move": 0.34, "run": 0.50, "social": 0.30},
+    "warm":    {"nap": 0.10, "nap_gap": (45, 85), "nap_len": (9, 15), "scene": 0.24,
+                "scenes": ["forest", "beach_sunset", "school", "cat_pat"], "action": 0.30,
+                "actions": ["tea", "coffee", "eat", "pat", "look"], "move": 0.22, "run": 0.15, "social": 0.70},
+}
+
+
+def behavior_for(kind, persona=None):
+    """返回某人格的自主行为配置；随机 ACGN 人设按基础人格 + 性格词微调。"""
+    persona = persona or PERSONAS.get(kind, {})
+    base_kind = persona.get("base_kind", kind)
+    prof = dict(PERSONA_BEHAVIOR.get(base_kind, PERSONA_BEHAVIOR["silver"]))
+    prof["scenes"] = list(prof["scenes"])
+    prof["actions"] = list(prof["actions"])
+    if persona.get("is_acgn"):
+        words = f"{persona.get('personality', '')} {persona.get('dynamic', '')} {persona.get('pose', '')}"
+        if any(w in words for w in ("睡", "困", "慵懒", "懒", "安静", "文静")):
+            prof["nap"] = min(0.45, prof["nap"] + 0.14)
+            prof["nap_gap"] = (max(12, prof["nap_gap"][0] - 12), prof["nap_gap"][1])
+            prof["move"] = max(0.05, prof["move"] - 0.08)
+        if any(w in words for w in ("元气", "活泼", "跑", "跳", "热闹", "热情", "开朗")):
+            prof["social"] = min(1.0, prof["social"] + 0.25)
+            prof["scene"] = min(0.45, prof["scene"] + 0.08)
+            prof["move"] = min(0.4, prof["move"] + 0.06)
+            for _sc in ("ocean", "cat_beach", "beach_sunset"):
+                if _sc not in prof["scenes"]:
+                    prof["scenes"].insert(0, _sc)
+            prof["scenes"] = prof["scenes"][:5]
+    return prof
+
+
+def prune_acgn_personas(active_keys=(), keep=MAX_ACGN_PERSONAS):
+    """淘汰最旧且当前未出场的随机 ACGN 人设，防止菜单/分身无限膨胀。"""
+    active = set(active_keys or ())
+    acgn = [k for k in list(PERSONA_ORDER) if PERSONAS.get(k, {}).get("is_acgn")]
+    removable = [k for k in acgn if k not in active]
+    while len(acgn) > keep and removable:
+        victim = removable.pop(0)
+        try:
+            PERSONA_ORDER.remove(victim)
+        except ValueError:
+            pass
+        PERSONAS.pop(victim, None)
+        try:
+            acgn.remove(victim)
+        except ValueError:
+            pass
+    # 若全都在场上，也硬性限制存储数量（场上对象仍持有自己的 p 字典，不受影响）
+    while len(acgn) > keep:
+        victim = acgn.pop(0)
+        try:
+            PERSONA_ORDER.remove(victim)
+        except ValueError:
+            pass
+        PERSONAS.pop(victim, None)
 
 # 每位分身的瞳色/发型设定（AI 立绘按此生成，界面和台词也保持一致）
 _PERSONA_LOOK = {
@@ -330,11 +432,12 @@ def _acgn_tone_for(personality):
             return tone
     return random.choice(["silver", "twin", "book", "idol", "frost", "sharp", "tsundere", "lazy", "calm", "cold", "warm"])
 
-def make_acgn_persona():
+def make_acgn_persona(active_keys=()):
     """按 ACGN 枚举池随机组合一位新分身（发型/发色/服装/种族/性格/COS/100条语录）。"""
     global _ACGN_COUNT
     if not PERSONALITIES:
         return "silver"
+    prune_acgn_personas(active_keys, keep=MAX_ACGN_PERSONAS - 1)
     personality = random.choice(PERSONALITIES)
     tone = _acgn_tone_for(personality)
     base = PERSONAS.get(tone, PERSONAS["silver"])
@@ -482,7 +585,7 @@ def apply_legwear_to_image(im, key):
 class ClonePet:
     """一个分身：动态换发色 + 体型比例 + 性格台词。"""
 
-    def __init__(self, master, roots, scale_px, kind="silver", on_say=None, anchor=(400, 400), save_cb=None, on_chat_done=None):
+    def __init__(self, master, roots, scale_px, kind="silver", on_say=None, anchor=(400, 400), save_cb=None, on_chat_done=None, on_persona_change=None):
         self.master = master
         self.roots = [Path(r) for r in roots]
         self.scale_px = int(scale_px)
@@ -494,6 +597,7 @@ class ClonePet:
         self.on_say = on_say
         self.save_cb = save_cb
         self.on_chat_done = on_chat_done
+        self.on_persona_change = on_persona_change
         self._chat_peer = None
         # 分身自己的独立气泡窗口（显示在分身头顶，不再借用艾莉西亚主体的气泡）
         self._bub_win = None
@@ -520,6 +624,8 @@ class ClonePet:
         self.x, self.y = float(anchor[0]), float(anchor[1])
         self._moving = None
         self._next_act = time.monotonic() + random.uniform(2.5, 5.5)
+        self._behavior = behavior_for(self.kind, self.p)
+        self._next_nap_at = time.monotonic() + random.uniform(*self._behavior.get("nap_gap", (45, 90)))
         # 分身可见身高与艾莉西亚本体一致（约 0.90 × 布局尺寸），随“外观与布局”的大小同步缩放
         # custom_scale 是右键菜单“自定义人物大小”的个人倍率
         self.custom_scale = 1.0
@@ -540,18 +646,24 @@ class ClonePet:
     def _raw(self, sprite):
         scene = sprite if sprite in CLONE_SCENE_DEFS else None
         use_sprite = "idle" if scene else sprite
-        # 默认服装+默认发色：直接用 AI 按人物一致性生成的干净立绘，避免程序染发污染
-        ai_mode = (self.outfit == self.p.get("outfit") and self.hair_color == self.p.get("hair"))
+        outfit_active = self.outfit in CLONE_OUTFITS and self.outfit != "classic"
+        # 只有待机/场景底图才用 AI 人格立绘；happy/pat/sleep/tea/walk/run 等必须用动作帧，
+        # 否则分身穿默认服装时点所有动作都还是一样的站姿，看起来就像“点了没反应”。
+        plain_base = bool(scene) or use_sprite in ("idle", "blink", "look")
+        ai_mode = (plain_base and self.outfit == self.p.get("outfit")
+                   and self.hair_color == self.p.get("hair"))
         asset_kind = self.p.get("base_kind", self.kind)
         normal_key = (f"scene:{self.outfit}:{self.hair_color}:{self.legwear}:{scene}" if scene
-                      else (sprite if self.outfit == "classic" else f"{self.outfit}|{sprite}"))
+                      else f"{self.outfit}|{self.hair_color}|{self.legwear}|{sprite}")
         key = normal_key
         if ai_mode:
             key = f"__ai_{asset_kind}_{self.legwear}" + (f"_{scene}" if scene else "")
-        if key in self._sprite_cache:
-            return self._sprite_cache[key]
+        cached = self._sprite_cache.get(key)
+        if cached is not None:
+            return cached
         name = use_sprite
-        if self.outfit in CLONE_OUTFITS and self.outfit != "classic" and use_sprite not in ("tea", "coffee", "eat"):
+        # 服装贴图只替换待机/场景底图；动作帧优先保留动作本身，头发/袜类仍按人格叠加
+        if outfit_active and plain_base and use_sprite not in ("tea", "coffee", "eat"):
             name = CLONE_OUTFITS[self.outfit][1]
         elif name in ("walk", "climb"):
             name = "walk_a"
@@ -575,6 +687,8 @@ class ClonePet:
             if p is None and name != "idle":
                 p = self._find("idle")
         if p is None:
+            if len(self._sprite_cache) > 32:
+                self._sprite_cache.clear()
             self._sprite_cache[key] = None
             return None
         try:
@@ -624,6 +738,10 @@ class ClonePet:
                 im = self._compose_scene(im, scene)
             except Exception:
                 pass
+        if len(self._sprite_cache) >= 32:
+            # 服装×发色×袜类×动作组合很多，限制单分身缓存，避免越点越占内存
+            for old_key in list(self._sprite_cache.keys())[:16]:
+                self._sprite_cache.pop(old_key, None)
         self._sprite_cache[key] = im
         return im
 
@@ -732,52 +850,108 @@ class ClonePet:
         v = hsv[:, :, 2].astype(np.int16)
         H, W = h.shape
         yy = np.arange(H)[:, None]
-        # 金色头发：饱和发丝 + 高光/浅金发束都纳入；限定上半身/头部区域
-        zone = yy < H * (0.86 if self.kind != "book" else 0.95)
-        mask_core = (h >= 15) & (h <= 48) & (s >= 72) & (v >= 95) & zone
-        mask_light = (h >= 20) & (h <= 58) & (s >= 28) & (v >= 170) & zone
-        mask = mask_core | mask_light
-        # 保护眼睛：按睫毛/瞳孔暗色像素自动找左右眼位置，只圈住两颗眼睛，不挡住刘海
+        # 角色实际外框：只在“头部区域”识别头发，避免把法杖金饰、耳环、衣裙金边一起染黑。
         ys0, xs0 = np.where(alpha > 24)
-        if len(ys0) > 0:
-            y0, y1 = int(ys0.min()), int(ys0.max())
-            x0, x1 = int(xs0.min()), int(xs0.max())
-            bh0, bw0 = max(1, y1 - y0), max(1, x1 - x0)
-            Yg, Xg = np.ogrid[:H, :W]
-            dark = (alpha > 150) & (rgb.max(axis=2) < 95) & (Yg > y0 + bh0 * 0.20) & (Yg < y0 + bh0 * 0.44) & (Xg > x0 + bw0 * 0.12) & (Xg < x1 - bw0 * 0.12)
-            dys, dxs = np.where(dark)
-            eye_protect = np.zeros((H, W), dtype=bool)
-            if len(dxs) >= 10:
-                c1, c2 = np.percentile(dxs, [35, 65]).astype(np.float32)
-                lbl = None
-                for _ in range(8):
-                    lbl = np.abs(dxs - c1) <= np.abs(dxs - c2)
-                    if lbl.sum() < 3 or (~lbl).sum() < 3:
+        if len(ys0) == 0:
+            return im
+        y0, y1 = int(ys0.min()), int(ys0.max())
+        x0, x1 = int(xs0.min()), int(xs0.max())
+        bh0, bw0 = max(1, y1 - y0), max(1, x1 - x0)
+        Yg, Xg = np.ogrid[:H, :W]
+        zone = yy <= (y0 + bh0 * (0.56 if self.kind != "book" else 0.62))
+        # 金发包含高光（低饱和浅金）和阴影/发髻（更偏橙红、更暗的金），
+        # 旧范围只认 h15~58 的高亮金，右侧发髻/鬓发会漏成一块黄色，看起来像戴了黑假发。
+        mask_core = (h >= 4) & (h <= 62) & (s >= 68) & (v >= 90) & zone
+        mask_light = (h >= 6) & (h <= 68) & (s >= 24) & (v >= 150) & zone
+        mask = mask_core | mask_light
+        # 精确定位左右眼：取脸中部“饱和虹膜色（蓝/紫眼）+ 深色瞳孔/睫毛”连通块中最大的两块。
+        # 旧做法按暗像素分位数会把右侧鬓发算成右眼，眼部保护区过大，把鬓发扣成一条黄色。
+        eye_sep = 0.0
+        face_cx, eye_cy = (x0 + x1) / 2.0, y0 + bh0 * 0.325
+        eye_protect = np.zeros((H, W), dtype=bool)
+        try:
+            from scipy import ndimage as _ndi
+            eye_zone = (alpha > 150) & (Yg > y0 + bh0 * 0.20) & (Yg < y0 + bh0 * 0.43)
+            iris_col = ((h >= 110) & (h <= 190) & (s >= 40) & (v >= 55)) | (v < 85)
+            em = eye_zone & iris_col
+            em = _ndi.binary_opening(em, iterations=1)
+            elbl, en = _ndi.label(em)
+            blobs = []
+            if en:
+                objs = _ndi.find_objects(elbl)
+                for bi in range(1, en + 1):
+                    sl = objs[bi - 1]
+                    if sl is None:
+                        continue
+                    area = int((elbl[sl] == bi).sum())
+                    if area >= 60:
+                        cy_, cx_ = _ndi.center_of_mass(elbl == bi)
+                        blobs.append((area, float(cx_), float(cy_)))
+            blobs.sort(reverse=True)
+            # 只取同一水平带、相距明显的左右两块
+            pair = None
+            for i in range(min(len(blobs), 4)):
+                for j in range(i + 1, min(len(blobs), 5)):
+                    a1, x1_, y1_ = blobs[i]; a2, x2_, y2_ = blobs[j]
+                    if abs(y1_ - y2_) <= bh0 * 0.09 and abs(x1_ - x2_) >= bw0 * 0.10:
+                        pair = ((x1_, y1_), (x2_, y2_))
                         break
-                    nc1, nc2 = float(dxs[lbl].mean()), float(dxs[~lbl].mean())
-                    if abs(nc1 - c1) < 0.3 and abs(nc2 - c2) < 0.3:
-                        c1, c2 = nc1, nc2
-                        break
-                    c1, c2 = nc1, nc2
-                if lbl is not None:
-                    rx_eye = max(10.0, bw0 * 0.100)
-                    ry_eye = max(9.0, bh0 * 0.062)
-                    for cx_, sel in ((c1, lbl), (c2, ~lbl)):
-                        if sel is not None and sel.sum() >= 3:
-                            cy_ = float(dys[sel].mean())
-                            eye_protect |= (((Xg - cx_) / rx_eye) ** 2 + ((Yg - cy_) / ry_eye) ** 2) < 1.0
-            if not eye_protect.any():
-                eye_cx = (x0 + x1) / 2.0
-                eye_cy = y0 + bh0 * 0.325
-                eye_dx = max(4.0, bw0 * 0.14)
-                rx_eye = max(10.0, bw0 * 0.10)
-                ry_eye = max(9.0, bh0 * 0.06)
-                eye_protect = ((((Xg - (eye_cx - eye_dx)) / rx_eye) ** 2 + ((Yg - eye_cy) / ry_eye) ** 2) < 1.0) | \
-                              ((((Xg - (eye_cx + eye_dx)) / rx_eye) ** 2 + ((Yg - eye_cy) / ry_eye) ** 2) < 1.0)
-            mask &= ~eye_protect
-            # 脸部皮肤不参与染发（暖肤色：低中饱和、亮），只染头发区域
-            skin = (h >= 4) & (h <= 23) & (s >= 18) & (s <= 130) & (v >= 160) & (Yg > y0 + bh0 * 0.25)
-            mask &= ~skin
+                if pair:
+                    break
+            if pair:
+                (c1, cy1_), (c2, cy2_) = pair
+                face_cx = float((c1 + c2) / 2.0)
+                eye_cy = float((cy1_ + cy2_) / 2.0)
+                eye_sep = float(abs(c2 - c1))
+                rx_eye = max(10.0, eye_sep * 0.28)
+                ry_eye = max(9.0, eye_sep * 0.26)
+                for cx_, cy_ in pair:
+                    eye_protect |= (((Xg - cx_) / rx_eye) ** 2 + ((Yg - cy_) / ry_eye) ** 2) < 1.0
+        except Exception:
+            pass
+        if not eye_protect.any():
+            eye_dx = max(4.0, bw0 * 0.14)
+            rx_eye = max(10.0, bw0 * 0.10)
+            ry_eye = max(9.0, bh0 * 0.06)
+            eye_protect = ((((Xg - (face_cx - eye_dx)) / rx_eye) ** 2 + ((Yg - eye_cy) / ry_eye) ** 2) < 1.0) | \
+                          ((((Xg - (face_cx + eye_dx)) / rx_eye) ** 2 + ((Yg - eye_cy) / ry_eye) ** 2) < 1.0)
+            eye_sep = max(8.0, eye_dx * 2.0)
+        # 椭圆只圈住眼睛中心，用于“排除眼睛连通块”，不再直接扣掉主发区的刘海
+        # 脸部皮肤不参与染发：用双眼位置限定“下半张脸椭圆”，而不是全靠颜色阈值。
+        # 旧颜色阈值把深肤色/腮红/额前皮肤漏进来，染黑后整张脸/额头会发黑像黑头盔。
+        face_oval = ((((Xg - face_cx) / max(10.0, eye_sep * 0.65)) ** 2
+                      + ((Yg - (eye_cy + eye_sep * 0.55)) / max(10.0, eye_sep * 0.72)) ** 2) < 1.0)
+        skin = (h >= 2) & (h <= 34) & (s >= 10) & (s <= 172) & (v >= 115)
+        mask &= ~(face_oval & skin & (Yg > eye_cy - eye_sep * 0.10))
+        # 脖子/耳朵等脸部外的暖肤色也保护掉（只保护低饱和肤色，不误保护高饱和的橙金鬓发）
+        neck_skin = (h >= 3) & (h <= 26) & (s >= 12) & (s <= 92) & (v >= 145) & (Yg > y0 + bh0 * 0.25)
+        mask &= ~neck_skin
+        # 连通域过滤：头发是连在头顶主发区的一整片；眼睛、脸皮肤、法杖金饰等孤立暖色块不染。
+        # 但部分鬓发/发髻被耳廓/衣领隔开不与头顶相连，只要面积够大且中心在脸部椭圆外就保留。
+        try:
+            from scipy import ndimage as _ndi
+            lbl, n_lbl = _ndi.label(mask)
+            if n_lbl > 1:
+                seed = mask & (Yg < y0 + bh0 * 0.30)
+                keep = set(np.unique(lbl[seed]).tolist()) - {0}
+                objs = _ndi.find_objects(lbl)
+                for bi in range(1, n_lbl + 1):
+                    if bi in keep or objs[bi - 1] is None:
+                        continue
+                    sl = objs[bi - 1]
+                    comp = (lbl[sl] == bi)
+                    area = int(comp.sum())
+                    if area < 120:
+                        continue
+                    ys_c, xs_c = np.where(comp)
+                    cy_c = float(ys_c.mean()) + sl[0].start
+                    cx_c = float(xs_c.mean()) + sl[1].start
+                    if not face_oval[int(min(H - 1, max(0, cy_c))), int(min(W - 1, max(0, cx_c)))]:
+                        keep.add(bi)
+                if keep:
+                    mask = np.isin(lbl, list(keep))
+        except Exception:
+            pass
         # 只改较实像素，避免半透明抗锯齿边缘被染成杂色光边；残留的半透明边统一去色
         mask &= (alpha >= 150)
         hair = self.hair_color
@@ -788,7 +962,9 @@ class ClonePet:
         elif hair == "brown":
             h[mask] = 11; s[mask] = np.clip(s[mask] * 0.95, 70, 140); v[mask] = np.clip(v[mask] * 0.52, 30, 160)
         elif hair == "black":
-            h[mask] = 0; s[mask] = np.clip(s[mask] * 0.10, 4, 28); v[mask] = np.clip(v[mask] * 0.24, 12, 80)
+            # 保留明暗层次：旧版 v*0.24 上限 80 把整头压成一块死黑，像戴了黑头套；
+            # 改成 34~112 的深灰黑渐变，发丝高光仍能看见。
+            h[mask] = 0; s[mask] = np.clip(s[mask] * 0.10, 5, 22); v[mask] = np.clip(34 + v[mask] * 0.30, 34, 112)
         elif hair == "azure":
             h[mask] = 148; s[mask] = np.clip(s[mask] * 0.95, 85, 170); v[mask] = np.clip(v[mask] * 1.06, 0, 255)
         elif hair == "ice":
@@ -841,7 +1017,7 @@ class ClonePet:
         if abs(ang) > 0.1:
             im = im.rotate(ang, resample=Image.BICUBIC, expand=True)
         ph = ImageTk.PhotoImage(im)
-        if len(self._photo) > 140:
+        if len(self._photo) >= 32:
             self._photo.clear()
         self._photo[key] = ph
         return ph
@@ -1117,11 +1293,15 @@ class ClonePet:
 
     def play_action(self, act="wave"):
         if not self._alive:
-            return
+            return False
+        if act == "sleep":
+            self.start_nap()
+            return True
         dur = {"wave": 3.2, "happy": 3.2, "pat": 3.0, "tea": 6.0, "coffee": 6.0, "eat": 6.0,
-               "sleep": 5.5, "spin": 3.8, "look": 3.2}.get(act, 9.0 if act in CLONE_SCENE_DEFS else 3.0)
+               "spin": 3.8, "look": 3.2}.get(act, 9.0 if act in CLONE_SCENE_DEFS else 3.0)
         self._set_state(act, dur, facing=random.choice((-1, 1)))
         self._moving = None
+        self._next_nap_at = max(self._next_nap_at, time.monotonic() + 20.0)
         if act in ("wave", "happy"):
             self.speak_random("greet" if random.random() < 0.5 else "idle")
         elif act in ("tea", "coffee", "eat"):
@@ -1130,6 +1310,77 @@ class ClonePet:
             self.speak_random("pat")
         elif act in CLONE_SCENE_DEFS:
             self._say(random.choice(CLONE_SCENE_DEFS[act][1]), 4.2)
+        return True
+
+    def _profile(self):
+        if not hasattr(self, "_behavior") or self._behavior is None:
+            self._behavior = behavior_for(self.kind, self.p)
+        return self._behavior
+
+    def start_nap(self, dur=None):
+        """按性格打盹：慵懒/文静角色更容易困，活泼角色偶尔午睡。"""
+        prof = self._profile()
+        if dur is None:
+            dur = random.uniform(*prof.get("nap_len", (9, 15)))
+        now = time.monotonic()
+        self._moving = None
+        self._chat_peer = None
+        self._set_state("sleep", float(dur))
+        self._next_nap_at = now + float(dur) + random.uniform(*prof.get("nap_gap", (45, 90)))
+        lines = self.p.get("sleep")
+        if not lines:
+            base_kind = self.p.get("base_kind", self.kind)
+            if base_kind == "lazy":
+                lines = ["呼噜…再睡五分钟…就五分钟…", "唔…别吵，我在梦里吃热可可…"]
+            elif base_kind in ("book", "frost", "calm"):
+                lines = ["……稍微眯一会儿。", "安静的地方最适合小睡…"]
+            else:
+                lines = ["呼…困了，先眯一小会儿。", "眼皮好重…就睡一下下…"]
+        self._say(random.choice(lines), min(3.8, max(2.0, dur * 0.5)))
+        return True
+
+    def _auto_think(self, now):
+        """待机到点后的自主选择：按人格决定打盹、去海边/森林等场景、动作或散步。"""
+        self._next_act = now + random.uniform(2.2, 5.5)
+        prof = self._profile()
+        if now >= self._next_nap_at:
+            self.start_nap()
+            return
+        r = random.random()
+        p_nap = float(prof.get("nap", 0.08))
+        if r < p_nap:
+            self.start_nap()
+            return
+        r -= p_nap
+        p_scene = float(prof.get("scene", 0.24))
+        if r < p_scene:
+            scenes = prof.get("scenes") or list(CLONE_SCENE_DEFS)
+            self.play_action(random.choice(scenes))
+            return
+        r -= p_scene
+        p_action = float(prof.get("action", 0.28))
+        if r < p_action:
+            actions = prof.get("actions") or ["wave", "happy", "look", "pat", "tea", "spin"]
+            self.play_action(random.choice(actions))
+            return
+        r -= p_action
+        p_move = float(prof.get("move", 0.25))
+        if r < p_move:
+            self.start_walk(run=random.random() < float(prof.get("run", 0.25)))
+            return
+        r -= p_move
+        if r < 0.12:
+            opts = [k for k in CLONE_OUTFIT_ORDER if k != self.outfit and self._outfit_available(k)]
+            if opts:
+                fav = self.p.get("favorite_outfit")
+                pick = fav if (fav in opts and random.random() < 0.6) else random.choice(opts)
+                self.set_outfit(pick, announce=False)
+                self._set_state("happy", 3.2)
+                self._say(f"换上了「{CLONE_OUTFITS[pick][0]}」～", 3.2)
+                self._next_act = now + random.uniform(5.0, 9.0)
+                return
+        self.speak_random("idle")
+        self._set_state("idle", 2.5)
 
     def start_walk(self, run=False):
         sw = self.master.winfo_screenwidth()
@@ -1146,14 +1397,21 @@ class ClonePet:
 
     def set_persona(self, kind):
         """切换人格/发型/体型/性格（原地切换，动作保留）。"""
-        if kind not in PERSONAS or kind == self.kind:
-            return
-        self.kind = kind; self.p = PERSONAS[kind]
-        self.outfit = self.p.get("outfit", "classic")
-        self.hair_color = self.p.get("hair", "gold")
-        self.legwear = "none"
+        if kind not in PERSONAS:
+            return False
+        old_kind = self.kind
+        changed = (kind != old_kind)
+        if changed:
+            self.kind = kind; self.p = PERSONAS[kind]
+            self.outfit = self.p.get("outfit", "classic")
+            self.hair_color = self.p.get("hair", "gold")
+            self.legwear = "none"
+            self._behavior = behavior_for(kind, self.p)
+            now = time.monotonic()
+            self._next_nap_at = now + random.uniform(*self._behavior.get("nap_gap", (45, 90)))
         self._photo.clear(); self._sprite_cache.clear()
-        self._state = "idle"; self._n = 0
+        self._state = "idle"; self._n = 0; self._state_t0 = time.monotonic(); self._state_dur = 2.5
+        self._moving = None; self._chat_peer = None
         self._recompute_size()
         self._clamp_pos(); self._place()
         # 切换后立即强制重绘一帧并抬到最前，避免旧图被清掉后窗口空白到下一拍
@@ -1178,7 +1436,16 @@ class ClonePet:
                     self.canvas.itemconfigure(self.item, image=ph)
             except Exception:
                 pass
-        self._say(f"人格切换——{self.p['title']} · {self.p['name']}，见过主人。")
+        if changed and callable(self.on_persona_change):
+            try:
+                self.on_persona_change(old_kind, kind)
+            except Exception:
+                pass
+        if changed:
+            self._say(f"人格切换——{self.p['title']} · {self.p['name']}，见过主人。")
+        else:
+            self._say(f"现在是 {self.p['title']} · {self.p['name']} 哦，已经站好等你啦～", 3.0)
+        return True
 
     def randomize_acgn(self):
         """随机组合一套 ACGN 属性人设（发型/发色/服装/种族/性格/COS/语录）。"""
@@ -1196,34 +1463,58 @@ class ClonePet:
 
     def set_outfit(self, key, announce=True):
         """更换服装：全部分身共享同一套服装池，表情/台词仍保持各自人格口气。"""
-        if key not in CLONE_OUTFITS or key == self.outfit or not self._outfit_available(key):
+        if key not in CLONE_OUTFITS or not self._outfit_available(key):
             return False
+        changed = (key != self.outfit)
         self.outfit = key
         self._photo.clear(); self._sprite_cache.clear()
+        try:
+            self._render(time.monotonic())
+        except Exception:
+            pass
         if announce:
             label = CLONE_OUTFITS[key][0]
-            lines = self.p.get("outfit_lines") or ["换上了「{outfit}」。"]
-            self._say(random.choice(lines).format(outfit=label), 4.0)
+            if changed:
+                lines = self.p.get("outfit_lines") or ["换上了「{outfit}」。"]
+                self._say(random.choice(lines).format(outfit=label), 4.0)
+            else:
+                self._say(f"已经穿着「{label}」啦，主人再看看合不合身～", 3.2)
         return True
 
     def set_hair_color(self, key, announce=True):
         """独立更换发色，可叠加在任意服装上。"""
-        if key not in CLONE_HAIR_COLORS or key == self.hair_color:
+        if key not in CLONE_HAIR_COLORS:
             return False
+        changed = (key != self.hair_color)
         self.hair_color = key
         self._photo.clear(); self._sprite_cache.clear()
+        try:
+            self._render(time.monotonic())
+        except Exception:
+            pass
         if announce:
-            self._say(f"换了个「{CLONE_HAIR_COLORS[key]}」的发色，主人觉得好看吗？", 3.8)
+            if changed:
+                self._say(f"换了个「{CLONE_HAIR_COLORS[key]}」的发色，主人觉得好看吗？", 3.8)
+            else:
+                self._say(f"现在就是「{CLONE_HAIR_COLORS[key]}」啦～", 3.0)
         return True
 
     def set_legwear(self, key, announce=True):
         """独立叠加黑丝/白丝/黑裤袜，可搭配任意服装。"""
-        if key not in CLONE_LEGWEAR or key == self.legwear:
+        if key not in CLONE_LEGWEAR:
             return False
+        changed = (key != self.legwear)
         self.legwear = key
         self._photo.clear(); self._sprite_cache.clear()
+        try:
+            self._render(time.monotonic())
+        except Exception:
+            pass
         if announce:
-            self._say(f"换上了「{CLONE_LEGWEAR[key]}」～", 3.6)
+            if changed:
+                self._say(f"换上了「{CLONE_LEGWEAR[key]}」～", 3.6)
+            else:
+                self._say(f"现在搭配的就是「{CLONE_LEGWEAR[key]}」～", 3.0)
         return True
 
     def _chat_line(self, peer: str) -> str:
@@ -1289,31 +1580,7 @@ class ClonePet:
                         self._set_state("idle", 2.5)
             elif now - self._state_t0 >= self._state_dur:
                 if self._state == "idle" and now >= self._next_act:
-                    self._next_act = now + random.uniform(2.2, 5.5)
-                    r = random.random()
-                    if r < 0.38:
-                        self.start_walk(run=False)
-                    elif r < 0.58:
-                        self.start_walk(run=True)
-                    elif r < 0.84:
-                        self.play_action(random.choice(["wave", "happy", "look", "pat", "tea", "coffee", "eat", "spin",
-                                                        "cat_hug", "cat_pat", "cat_head", "cat_around",
-                                                        "cat_bird", "library", "forest"]))
-                    else:
-                        if random.random() < 0.45:
-                            opts = [k for k in CLONE_OUTFIT_ORDER if k != self.outfit]
-                            if opts:
-                                fav = self.p.get("favorite_outfit")
-                                pick = fav if (fav in opts and random.random() < 0.6) else random.choice(opts)
-                                self.set_outfit(pick)
-                                self._set_state("happy", 3.2)
-                                self._next_act = now + random.uniform(5.0, 9.0)
-                            else:
-                                self.speak_random("idle")
-                                self._set_state("idle", 2.5)
-                        else:
-                            self.speak_random("idle")
-                            self._set_state("idle", 2.5)
+                    self._auto_think(now)
                 else:
                     self._set_state("idle", 2.5)
             try:
@@ -1499,17 +1766,17 @@ class ClonePet:
         self._size_dlg = None
 
     def _menu(self, ev):
-        m = tk.Menu(self.win, tearoff=0)
+        m = _dark_menu(self.win)
         m.add_command(label=f"当前：{self.p['title']} · {self.p['name']}", state="disabled")
         m.add_command(label=f"服装：{CLONE_OUTFITS.get(self.outfit, ('蓝白洋装',))[0]}　发色：{CLONE_HAIR_COLORS.get(self.hair_color, '原版金发')}　瞳色：{self.p.get('eyes', '金色')}　袜子：{CLONE_LEGWEAR.get(self.legwear, '原样')}", state="disabled")
         m.add_command(label=f"发型：{self.p.get('hairstyle', '原版发型')}　语录库：{len(self.p.get('lines100', []))} 条", state="disabled")
-        sub = tk.Menu(m, tearoff=0)
+        sub = _dark_menu(m)
         for k in PERSONA_ORDER:
             label = ("● " if k == self.kind else "　") + PERSONAS[k]["title"] + " · " + PERSONAS[k]["name"]
             sub.add_command(label=label, command=lambda kk=k: self.set_persona(kk))
         m.add_cascade(label="切换人格 / 默认造型", menu=sub)
         m.add_command(label="随机 ACGN 人设", command=self.randomize_acgn)
-        outfit_menu = tk.Menu(m, tearoff=0)
+        outfit_menu = _dark_menu(m)
         for k in CLONE_OUTFIT_ORDER:
             if not self._outfit_available(k):
                 continue
@@ -1518,25 +1785,25 @@ class ClonePet:
                 label += "（最喜欢）"
             outfit_menu.add_command(label=label, command=lambda kk=k: self.set_outfit(kk))
         m.add_cascade(label="更换服装（通用）", menu=outfit_menu)
-        hair_menu = tk.Menu(m, tearoff=0)
+        hair_menu = _dark_menu(m)
         for k, lab in CLONE_HAIR_COLORS.items():
             hair_menu.add_command(label=("● " if k == self.hair_color else "　") + lab, command=lambda kk=k: self.set_hair_color(kk))
         m.add_cascade(label="更换发色（通用）", menu=hair_menu)
-        leg_menu = tk.Menu(m, tearoff=0)
+        leg_menu = _dark_menu(m)
         for k, lab in CLONE_LEGWEAR.items():
             leg_menu.add_command(label=("● " if k == self.legwear else "　") + lab, command=lambda kk=k: self.set_legwear(kk))
         m.add_cascade(label="丝袜 / 裤袜（通用）", menu=leg_menu)
-        acts = tk.Menu(m, tearoff=0)
+        acts = _dark_menu(m)
         for key, label in (("wave", "挥手打招呼"), ("happy", "开心蹦跳"), ("pat", "害羞撒娇"), ("tea", "喝红茶"),
                            ("coffee", "喝咖啡"), ("eat", "吃小蛋糕"), ("look", "东张西望"), ("spin", "转圈圈"),
                            ("sleep", "打盹")):
             acts.add_command(label=label, command=lambda a=key: self.play_action(a))
-        cat_menu = tk.Menu(acts, tearoff=0)
+        cat_menu = _dark_menu(acts)
         for key, (label, _lines) in CLONE_SCENE_DEFS.items():
             cat_menu.add_command(label=label, command=lambda a=key: self.play_action(a))
         acts.add_cascade(label="猫猫与意境场景…", menu=cat_menu)
         m.add_cascade(label="动作 / 表情", menu=acts)
-        size_menu = tk.Menu(m, tearoff=0)
+        size_menu = _dark_menu(m)
         for pct, lab in ((75, "小 (75%)"), (100, "默认 (100%)"), (125, "大 (125%)"), (150, "特大 (150%)"), (180, "超大 (180%)")):
             size_menu.add_command(label=("● " if abs(self.custom_scale - pct / 100.0) < 0.02 else "　") + lab,
                                   command=lambda pp=pct: self.set_custom_scale(pp / 100.0))
@@ -1556,9 +1823,24 @@ class ClonePet:
             except Exception:
                 pass
 
+    def set_home_target(self, x, y, move=True):
+        """设置新的归位点；move=True 时同时沿 X/Y 两轴跑过去，避免只跑 X 导致全部叠在同一排。"""
+        if not self._alive:
+            return
+        self._home = [float(x), float(y)]
+        if not move:
+            self.x, self.y = float(x), float(y)
+            self._moving = None
+            self._clamp_pos(); self._place()
+            return
+        dx, dy = float(x) - self.x, float(y) - self.y
+        dist = abs(dx) + abs(dy) * 0.65
+        dur = max(0.7, min(4.2, dist / 150.0 + 0.35))
+        self._set_state("run", dur + 0.3, facing=-1 if dx > 0 else 1)
+        self._moving = {"x0": self.x, "x1": float(x), "y0": self.y, "y1": float(y),
+                        "t0": time.monotonic(), "dur": dur}
+
     def come_home(self):
         if not self._alive:
             return
-        self._set_state("run", 2.2, facing=-1 if self._home[0] > self.x else 1)
-        self._moving = {"x0": self.x, "x1": self._home[0], "t0": time.monotonic(),
-                        "dur": max(0.8, min(4.0, abs(self._home[0] - self.x) / 150.0 + 0.4))}
+        self.set_home_target(self._home[0], self._home[1], move=True)
