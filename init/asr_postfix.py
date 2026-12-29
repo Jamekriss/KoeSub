@@ -1,14 +1,15 @@
-# -*- coding: utf-8 -*-
+﻿# -*- coding: utf-8 -*-
 """ASR 识别后处理：番剧术语 bad_ja + 短语修复记忆 + 非台词幻觉过滤。
 
 独立模块，不改变旧流水线默认行为，由 full_moss.py 的
 SUBAUTO_MOSS_ASR_FIX=1 开关或独立脚本调用。
 
 规则目录：
-  init/vocab/series/<canonical>/terms.tsv    第4列 bad_ja：错听 -> 正确日文
-  init/vocab/series/<canonical>/asr_fix.tsv  两列：错句/词 -> 正确句/词（长优先）
+  init/vocab/series/<canonical>/asr_fix.xlsx  两列：错句/词 -> 正确句/词（长优先）
+  （terms.xlsx 只用于翻译层，不参与 ASR 日文纠错）
 全局兜底：
-  init/vocab/asr_fix_all.tsv
+  init/vocab/asr_fix_all.xlsx
+（旧 .tsv 仍兼容读取，但界面与模板只生成 .xlsx）
 """
 from __future__ import annotations
 
@@ -20,7 +21,8 @@ import json
 HERE = os.path.dirname(os.path.abspath(__file__))
 VOCAB = os.path.join(HERE, "vocab")
 SERIES_DIR = os.path.join(VOCAB, "series")
-GLOBAL_FIX = os.path.join(VOCAB, "asr_fix_all.tsv")
+GLOBAL_FIX = os.path.join(VOCAB, "asr_fix_all.xlsx")
+GLOBAL_FIX_TSV = os.path.join(VOCAB, "asr_fix_all.tsv")
 _HENTAI_FIX_NEW = os.path.join(VOCAB, "style", ".research", "hentai_asr_fix.tsv")
 _HENTAI_FIX_OLD = os.path.join(VOCAB, "style", "hentai_asr_fix.tsv")
 HENTAI_FIX = _HENTAI_FIX_NEW if os.path.isfile(_HENTAI_FIX_NEW) else _HENTAI_FIX_OLD
@@ -67,21 +69,44 @@ def _series_names(src: str, explicit: str | None = None) -> list[str]:
     return names
 
 
-def _read_pairs(path: str) -> list[tuple[str, str]]:
+def _table_rows(path: str) -> list[list[str]]:
+    """读取 xlsx / tsv 表格行（xlsx 自动跳表头）。"""
+    if not path or not os.path.exists(path):
+        return []
+    if str(path).lower().endswith(".xlsx"):
+        try:
+            if VOCAB not in sys.path:
+                sys.path.insert(0, VOCAB)
+            from xlsx_io import read_table
+            return [[("" if v is None else str(v)).strip() for v in r] for r in read_table(path)]
+        except Exception:
+            return []
     out = []
-    if not os.path.isfile(path):
-        return out
     for line in open(path, encoding="utf-8-sig"):
         line = line.rstrip("\r\n")
         if not line.strip() or line.lstrip().startswith("#"):
             continue
-        parts = line.split("\t")
+        out.append([x.strip() for x in line.split("\t")])
+    return out
+
+
+def _pick_existing(folder: str, stem: str) -> str:
+    x = os.path.join(folder, stem + ".xlsx")
+    if os.path.isfile(x):
+        return x
+    t = os.path.join(folder, stem + ".tsv")
+    return t if os.path.isfile(t) else ""
+
+
+def _read_pairs(path: str) -> list[tuple[str, str]]:
+    out = []
+    for parts in _table_rows(path):
         if len(parts) < 2:
             continue
-        if parts[0].strip().lower() in ("ja", "wrong"):
+        if parts[0].strip().lower() in ("ja", "wrong") or parts[0].strip() in ("错听/错字", "错听", "错字"):
             continue
-        a, b = parts[0], parts[1]
-        if a and (a != b):
+        a, b = parts[0].strip(), parts[1].strip()
+        if a and b and (a != b):
             out.append((a, b))
     return out
 
@@ -89,7 +114,7 @@ def _read_pairs(path: str) -> list[tuple[str, str]]:
 def load_rules(src: str, explicit: str | None = None) -> list[tuple[str, str]]:
     """合并全局 + 当前番剧规则；按错串长度倒序。"""
     rules: list[tuple[str, str]] = []
-    rules += _read_pairs(GLOBAL_FIX)
+    rules += _read_pairs(GLOBAL_FIX if os.path.isfile(GLOBAL_FIX) else GLOBAL_FIX_TSV)
     # 特定分区成人词错听修复（仅 hentai 域加载；表番不受影响，防止串词）
     try:
         import style_memory as _SM
@@ -97,26 +122,18 @@ def load_rules(src: str, explicit: str | None = None) -> list[tuple[str, str]]:
             rules += _read_pairs(HENTAI_FIX)
     except Exception:
         pass
-    for nm in _series_names(src, explicit):
-        sd = os.path.join(SERIES_DIR, nm)
-        # terms.tsv 第4列 bad_ja（错听） -> 第1列 ja
-        tf = os.path.join(sd, "terms.tsv")
-        if os.path.isfile(tf):
-            for line in open(tf, encoding="utf-8-sig"):
-                line = line.rstrip("\r\n")
-                if not line.strip() or line.lstrip().startswith("#"):
-                    continue
-                p = line.split("\t")
-                if len(p) < 4:
-                    continue
-                ja = p[0].strip()
-                if ja.lower() == "ja":
-                    continue
-                for bad in re.split(r"[;,；，]", p[3]):
-                    bad = bad.strip()
-                    if bad and ja and bad != ja:
-                        rules.append((bad, ja))
-        rules += _read_pairs(os.path.join(sd, "asr_fix.tsv"))
+    sdirs = [os.path.join(SERIES_DIR, nm) for nm in _series_names(src, explicit)]
+    # 未识别番名的兜底词库（series/_未识别/<文件夹>__<hash>/asr_fix.tsv）同样生效
+    try:
+        import series_terms as _ST
+        _ud = str(_ST.unknown_series_dir(src))
+        if os.path.isdir(_ud) and _ud not in sdirs:
+            sdirs.append(_ud)
+    except Exception:
+        pass
+    for sd in sdirs:
+        # ASR 日文纠错只读 asr_fix.xlsx；terms.xlsx 只在翻译层生效，不碰日文原文
+        rules += _read_pairs(_pick_existing(sd, "asr_fix"))
     # 去重（后者覆盖前者）
     d = {}
     for a, b in rules:

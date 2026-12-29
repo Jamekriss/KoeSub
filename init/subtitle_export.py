@@ -1,4 +1,4 @@
-# -*- coding: utf-8 -*-
+﻿# -*- coding: utf-8 -*-
 """OCR/ASR 相关字幕的最终分类落盘（用户媒体库规范）。
 
 视频 `1.mp4` 同目录下输出（目录名包含项目名 + 识别模型 + 翻译模型，便于区分）：
@@ -336,12 +336,12 @@ def _mkdirs(paths):
         p.parent.mkdir(parents=True, exist_ok=True)
 
 
-def copy_simplified_ass(video, paths=None, model_tag: str = "", log_fn=None):
-    """把分类目录里的简体 ASS 复制到视频同目录 `<视频名>.ass`，方便直接挂载观看。"""
+def copy_simplified_ass(video, paths=None, model_tag: str = "", log_fn=None, category: str = "简体"):
+    """把分类目录里的 ASS（默认简体）复制到视频同目录 `<视频名>.ass`，方便直接挂载观看。"""
     video = Path(video).expanduser().resolve()
     if paths is None:
         paths = category_paths(video, model_tag=model_tag)
-    src = paths[("ASS", "简体")]
+    src = paths[("ASS", category)]
     dst = video.parent / f"{video.stem}{_ts_file_suffix()}.ass"
     if not src.exists():
         if log_fn:
@@ -358,25 +358,33 @@ def copy_simplified_ass(video, paths=None, model_tag: str = "", log_fn=None):
         return None
 
 
-def publish_single_track(video, zh_segs, ja_segs, log_fn=None, model_tag: str = ""):
-    """OCR+语音融合 / 单独屏幕字 OCR：单条中文主字幕 + 日文原句 → 8 个分类文件 + 视频旁简体 ASS。"""
+def publish_single_track(video, zh_segs, ja_segs, log_fn=None, model_tag: str = "", cats=None, same_dir_cat=None):
+    """OCR+语音融合 / 单独屏幕字 OCR：单条中文主字幕 + 日文原句 → 分类文件 + 视频旁 ASS。
+
+    cats 为空时生成全部（简体/繁体/简日双语/繁日双语）；GUI『输出内容』可选只写中文或只写中日双语。"""
     import sub as S
     paths = category_paths(video, model_tag=model_tag)
     _mkdirs(paths)
     zh_s = make_simp(zh_segs)
     zh_t = make_trad(zh_s)
+    want = set(cats) if cats else {"简体", "繁体", "简日双语", "繁日双语"}
 
     # 简体 / 繁体：纯中文
-    S.write_srt(zh_s, paths[("SRT", "简体")])
-    S.write_srt(zh_t, paths[("SRT", "繁体")])
-    S.write_ass(zh_s, paths[("ASS", "简体")])
-    S.write_ass(zh_t, paths[("ASS", "繁体")])
+    if "简体" in want:
+        S.write_srt(zh_s, paths[("SRT", "简体")])
+        S.write_ass(zh_s, paths[("ASS", "简体")])
+    if "繁体" in want:
+        S.write_srt(zh_t, paths[("SRT", "繁体")])
+        S.write_ass(zh_t, paths[("ASS", "繁体")])
     # 简日 / 繁日：中文 + 日文（ASS Default 中文 / JA 日文；SRT 日文在上、中文在下，沿用项目双语约定）
-    S.write_srt(zh_s, paths[("SRT", "简日双语")], bilingual=ja_segs)
-    S.write_srt(zh_t, paths[("SRT", "繁日双语")], bilingual=ja_segs)
-    S.write_ass(zh_s, paths[("ASS", "简日双语")], bilingual=ja_segs)
-    S.write_ass(zh_t, paths[("ASS", "繁日双语")], bilingual=ja_segs)
-    copy_simplified_ass(video, paths, log_fn=log_fn)
+    if "简日双语" in want:
+        S.write_srt(zh_s, paths[("SRT", "简日双语")], bilingual=ja_segs)
+        S.write_ass(zh_s, paths[("ASS", "简日双语")], bilingual=ja_segs)
+    if "繁日双语" in want:
+        S.write_srt(zh_t, paths[("SRT", "繁日双语")], bilingual=ja_segs)
+        S.write_ass(zh_t, paths[("ASS", "繁日双语")], bilingual=ja_segs)
+    copy_cat = same_dir_cat or (("简体" if "简体" in want else None) or ("简日双语" if "简日双语" in want else None) or next(iter(want)))
+    copy_simplified_ass(video, paths, log_fn=log_fn, category=copy_cat)
     if log_fn:
         root_name = _project_prefix(model_tag)
         log_fn(f"[分类输出] 已按分类目录写字幕（{root_name}[SRT]/[ASS] × 简体/繁体/简日双语/繁日双语）：")

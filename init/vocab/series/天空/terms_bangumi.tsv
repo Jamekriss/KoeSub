@@ -1,0 +1,60 @@
+# Bangumi 独立番术语库（自动生成，手工 terms.tsv / zh_fix.tsv 优先覆盖）
+# ja	zh	bad_zh	bad_ja	type	note
+いしづき こより	石月小依			name	bangumi_cache
+いしづき まな	石月真名			name	bangumi_cache
+うえばら とうこ	上原塔子			name	bangumi_cache
+かみかわ まゆこ	神河茧子			name	bangumi_cache
+こより	小依			name	bangumi_cache
+こよりたん	小依			name	bangumi_cache
+さくら さえ	佐仓纱绘			name	bangumi_cache
+しほう まつり	四方茉莉			name	bangumi_cache
+つじどう たけし	辻堂刚史			name	bangumi_cache
+まなたん	真名			name	bangumi_cache
+みずぐち ちさと	水口千里			name	bangumi_cache
+もりみや あおの	森宫苍乃			name	bangumi_cache
+もりみや よりと	森宫依人			name	bangumi_cache
+アオノ	苍乃			name	bangumi_cache
+イシヅキ	石月			name	bangumi_cache
+イシヅキコヨリ	石月小依			name	bangumi_cache
+イシヅキマナ	石月真名			name	bangumi_cache
+カミカワ	神河			name	bangumi_cache
+カミカワマユコ	神河茧子			name	bangumi_cache
+コヨリ	小依			name	bangumi_cache
+コヨリくん	小依			name	bangumi_cache
+コヨリさん	小依			name	bangumi_cache
+コヨリたん	小依			name	bangumi_cache
+コヨリちゃん	小依			name	bangumi_cache
+コヨリったら	小依			name	bangumi_cache
+サエ	纱绘			name	bangumi_cache
+サクラ	佐仓			name	bangumi_cache
+サクラサエ	佐仓纱绘			name	bangumi_cache
+シホウ	四方			name	bangumi_cache
+シホウマツリ	四方茉莉			name	bangumi_cache
+マツリ	茉莉			name	bangumi_cache
+マナ	真名			name	bangumi_cache
+マナくん	真名			name	bangumi_cache
+マナさん	真名			name	bangumi_cache
+マナたん	真名			name	bangumi_cache
+マナちゃん	真名			name	bangumi_cache
+マナったら	真名			name	bangumi_cache
+マユコ	茧子			name	bangumi_cache
+モリミヤ	森宫			name	bangumi_cache
+モリミヤアオノ	森宫苍乃			name	bangumi_cache
+上原 塔子	上原塔子			name	bangumi_cache
+佐倉 紗絵	佐仓纱绘			name	bangumi_cache
+佐倉紗絵	佐仓纱绘			name	bangumi_cache
+小依	小依			name	bangumi_cache
+森宮 依人	森宫依人			name	bangumi_cache
+森宮 蒼乃	森宫苍乃			name	bangumi_cache
+森宮依人	森宫依人			name	bangumi_cache
+森宮蒼乃	森宫苍乃			name	bangumi_cache
+水口 ちさと	水口千里			name	bangumi_cache
+水口ちさと	水口千里			name	bangumi_cache
+真名	真名			name	bangumi_cache
+石月 こより	石月小依			name	bangumi_cache
+石月 真名	石月真名			name	bangumi_cache
+石月こより	石月小依			name	bangumi_cache
+石月先生	石月老师			name	bangumi_cache
+神河繭子	神河茧子			name	bangumi_cache
+辻堂 剛史	辻堂刚史			name	bangumi_cache
+辻堂剛史	辻堂刚史			name	bangumi_cache

@@ -1,4 +1,4 @@
-# -*- coding: utf-8 -*-
+﻿# -*- coding: utf-8 -*-
 """按番剧加载术语表，接入现有翻译链路。
 
 目录：
@@ -424,7 +424,8 @@ def _find_entry(src: str, explicit: str | None = None, content_text: str | None 
         # 只要 init/vocab/series/<名字>/ 下已有本地词表，就按这个本地系列加载。
         nm = _safe(s)
         local_dir = SERIES_DIR / nm
-        if local_dir.exists() and ((local_dir / "terms.tsv").exists() or (local_dir / "zh_line.tsv").exists()):
+        if local_dir.exists() and any((local_dir / fn).exists() for fn in
+                                      ("terms.xlsx", "terms.tsv", "zh_line.tsv")):
             synthetic = {"id": nm, "canonical": nm, "year": "", "aliases": []}
             return synthetic, [synthetic], "series-hint"
         # 也允许用别名指定
@@ -489,27 +490,24 @@ def _find_entry(src: str, explicit: str | None = None, content_text: str | None 
         if pname:
             low = pname.lower()
             for d in sorted(SERIES_DIR.iterdir(), key=lambda x: -len(x.name)):
-                if not d.is_dir() or len(d.name) < 2:
+                if not d.is_dir() or not d.name or d.name in ("_dirs", "_未识别"):
                     continue
                 if d.name.lower() not in low:
                     continue
                 if not any((d / fn).exists() for fn in (
-                        "terms.tsv", "terms_folder.tsv", "terms_auto.tsv", "zh_line.tsv", "reference_line.tsv")):
+                        "terms.xlsx", "terms.tsv", "terms_folder.tsv", "terms_auto.tsv",
+                        "zh_line.tsv", "reference_line.tsv", "sentences.xlsx")):
                     continue
                 synthetic = {"id": d.name, "canonical": d.name, "year": "", "aliases": []}
                 return synthetic, [synthetic], "local-dir"
     except Exception:
         pass
-    # 兜底：同一文件夹视为同一部作品（多集共享一份统一术语表，绝不第一集一个名、第二集一个名）。
-    # 仅在索引没命中时启用；若文件名/目录名后来能被索引识别，仍优先索引。
+    # 兜底：搜不到番名时，直接用视频所在文件夹名作为词库目录名（例如 E:\1\1.MP4 -> series\1）。
+    # 同一文件夹视为同一部作品（多集共享一份术语表），文件夹名 1 个字也照样建库。
     try:
         pname = p.parent.name or ""
-        # 盘符根目录或非常通用的下载根目录不做系列名，避免把不相关的视频混进一个词表
-        if pname and len(pname.strip()) >= 2 and pname.strip().lower() not in (
-                "downloads", "download", "video", "videos", "anime", "动漫", "未看动漫",
-                "已看动漫", "新番", "动画", "电影", "电视剧", "下载", "普通下载", "新建文件夹",
-                "test", "测试", "temp", "tmp", "output", "字幕输出"):
-            nm = _safe(pname)
+        nm = _safe(pname)
+        if nm and nm not in ("_dirs", "_未识别"):
             synthetic = {"id": nm, "canonical": nm, "year": "", "aliases": [], "_folder_fallback": True}
             return synthetic, [synthetic], "folder-fallback"
     except Exception:
@@ -523,7 +521,13 @@ def _candidate_paths(entry: dict) -> list[Path]:
         names.append(str(entry["id"]))
     if entry.get("canonical"):
         names.append(_safe(entry["canonical"]))
-    return [SERIES_DIR / n / "terms.tsv" for n in names]
+    out = []
+    for fn in ("terms.xlsx", "terms.tsv"):
+        for n in names:
+            p = SERIES_DIR / n / fn
+            if p not in out:
+                out.append(p)
+    return out
 
 
 def _auto_path(entry: dict) -> Path:
@@ -554,40 +558,93 @@ def dir_terms_path(src: str) -> Path:
     return SERIES_DIR / "_dirs" / f"{nm}__{h}" / "terms_folder.tsv"
 
 
-def _load_tsv(path: Path) -> int:
-    """加载一个 terms.tsv；同 key 后加载的覆盖先加载的。
+def _iter_table_rows(path: Path):
+    """逐行返回表格字符串列表；支持 .xlsx（新标准）与 .tsv（旧兼容）。"""
+    p = Path(path)
+    if p.suffix.lower() == ".xlsx":
+        try:
+            from xlsx_io import read_table as _rt
+        except Exception:
+            try:
+                from .xlsx_io import read_table as _rt
+            except Exception:
+                _rt = None
+        if _rt is not None:
+            for row in _rt(p):
+                yield [str(x) for x in row]
+            return
+    for line in p.read_text(encoding="utf-8-sig").splitlines():
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        yield line.split("\t")
+
+
+def _load_tsv(path: Path, readings: bool = False) -> int:
+    """加载 terms.xlsx / terms.tsv；同 key 后加载的覆盖先加载的。
 
     列：ja / zh / bad_zh / bad_ja / type / note
       bad_zh：模型容易产出的错译，翻译后纠正为 zh
       bad_ja：ASR 同音误听，识别后先纠正为 ja（不是 zh）
+      readings=True：把手工术语也登记进角色读音索引，让「いぬやしゃ→犬夜叉」这类纯读音自动归一。
     """
     n = 0
-    lines = path.read_text(encoding="utf-8-sig").splitlines()
-    for line in lines:
-        if not line.strip() or line.lstrip().startswith("#"):
-            continue
-        parts = line.split("\t")
+    if not Path(path).exists():
+        return 0
+    for parts in _iter_table_rows(Path(path)):
         if len(parts) < 2:
             continue
-        ja, zh = parts[0].strip(), parts[1].strip()
+        ja, zh = str(parts[0]).strip(), str(parts[1]).strip()
         if not ja or not zh:
             continue
         if ja.lower() == "ja" and zh.lower() == "zh":
             continue
+        if ja == "日文原文" and zh in ("中文译名", "中文", "译文"):
+            continue
         DNAME.SERIES_TERMS[ja] = zh
+        if readings:
+            _add_glossary_ja(ja, zh)
         n += 1
-        bad_zh = parts[2].strip() if len(parts) > 2 else ""
+        bad_zh = str(parts[2]).strip() if len(parts) > 2 else ""
         if bad_zh:
             for b in re.split(r"[;,；，]", bad_zh):
                 b = b.strip()
                 if b:
                     DNAME.SERIES_POST_FIX[b] = zh
-        bad_ja = parts[3].strip() if len(parts) > 3 else ""
+        bad_ja = str(parts[3]).strip() if len(parts) > 3 else ""
         if bad_ja:
+            # terms.xlsx 的「错听写法」只做翻译直替换（错听日文 -> 固定中文），
+            # 不再进入 ASR 纠错；ASR 日文只由 asr_fix.xlsx 修改。
             for b in re.split(r"[;,；，]", bad_ja):
                 b = b.strip()
-                if b:
-                    DNAME.SERIES_MISHEAR[b] = ja
+                if b and b != ja:
+                    DNAME.SERIES_TERMS[b] = zh
+    return n
+
+
+def _register_reading_aliases() -> int:
+    """把角色库里的唯一读音登记为翻译直替换别名（如 いぬやしゃ -> 犬夜叉）。
+    只用于翻译层 protect_plain，不改 ASR 日文；手工 terms 已有的 key 不覆盖。
+    同一读音对应多个不同中文名时放弃，避免译错。"""
+    n = 0
+    by = {}
+    for it in DNAME.SERIES_CHARS:
+        try:
+            name, reading, zh, alt = (list(it) + ["", "", "", ""])[:4]
+        except Exception:
+            continue
+        name = str(name or "").strip()
+        zh = str(zh or "").strip()
+        if not name or not zh:
+            continue
+        r = DNAME._norm_kana(str(reading or ""))
+        if len(r) < 2 or not re.search(r"[\u3040-\u30ff]", r):
+            continue
+        by.setdefault(r, set()).add(zh)
+    for r, zhs in by.items():
+        if len(zhs) != 1 or r in DNAME.SERIES_TERMS:
+            continue
+        DNAME.SERIES_TERMS[r] = next(iter(zhs))
+        n += 1
     return n
 
 
@@ -676,6 +733,34 @@ def _load_line_fix(path: Path) -> int:
     return n
 
 
+def _load_sentence_xlsx(path: Path) -> int:
+    """加载 <番剧>/sentences.xlsx：两列（日文 / 中文），人工指定句子或短语的翻译。
+    - 整句命中：LINE_FIX 直接采用，跳过模型；
+    - 短语命中：同时写入 SERIES_TERMS，翻译前直替换，优先级高于普通术语/人名；
+    - 不参与 ASR 日文纠错。"""
+    n = 0
+    path = Path(path)
+    if not path.exists():
+        return 0
+    try:
+        from xlsx_io import read_table
+        rows = read_table(path)
+    except Exception:
+        return 0
+    for parts in rows:
+        if len(parts) < 2:
+            continue
+        ja, zh = str(parts[0]).strip(), str(parts[1]).strip()
+        if not ja or not zh:
+            continue
+        if ja.lower() in ("ja", "日文", "日文原文", "原文") and zh.lower() in ("zh", "中文", "中文译文", "译文"):
+            continue
+        DNAME.LINE_FIX[DNAME.norm_line_key(ja)] = zh
+        DNAME.SERIES_TERMS[ja] = zh
+        n += 1
+    return n
+
+
 def _infer_domain(src: str) -> str:
     # 统一走 style_memory.detect_domain（支持路径关键词 + hentai_titles.txt + 显式域），
     # 避免旧版只认“里番”字样而把独立里番文件夹误判为表番、覆盖已设置的 SUBAUTO_DOMAIN。
@@ -710,6 +795,178 @@ def _merge_gate_constants() -> int:
         return 0
 
 
+def unknown_series_dir(src: str) -> Path:
+    """未识别到番名时的兜底词库目录：series/_未识别/<文件夹名>__<hash>/。"""
+    import hashlib
+    parent = Path(str(src)).resolve().parent
+    key = os.path.normcase(str(parent))
+    h = hashlib.sha1(key.encode("utf-8")).hexdigest()[:10]
+    nm = _safe(parent.name or "root")[:40]
+    return SERIES_DIR / "_未识别" / f"{nm}__{h}"
+
+
+def _hide_txt_json_enabled() -> bool:
+    """全局选项：隐藏 TXT / JSON 时，不再为词库目录生成说明 TXT。"""
+    try:
+        cfg = json.loads((INIT.parent / "config.json").read_text(encoding="utf-8"))
+        g = cfg.get("gui") if isinstance(cfg, dict) else {}
+        return bool((g or {}).get("hide_txt_json", False))
+    except Exception:
+        return False
+
+
+GUIDE_FILENAME = "先看我_词库修改.txt"
+
+
+def _guide_text(name: str, fallback: bool = False) -> str:
+    """每个词库目录一份精简说明：只讲改哪里、怎么写（XLSX 版）。"""
+    if fallback:
+        return (
+            "未匹配到番名：按视频所在文件夹名建库（如 E:\\1\\1.MP4 → series\\1），已建空词库。\n"
+            "直接改本目录 3 个 xlsx；也可在 KoeSub「术语库管理 → 番剧词库」里改。\n\n"
+            "① asr_fix.xlsx —— 只改 ASR 日文：错听 → 正确日文\n"
+            "   错听/错字    正确写法\n\n"
+            "② terms.xlsx —— 只用于翻译：日文 → 固定中文\n"
+            "   日文原文    中文译名    错误译文    错听写法\n"
+            "   中文译名不能空；错听写法多个用英文逗号。\n\n"
+            "③ sentences.xlsx —— 人工指定句子/短语翻译：日文原文 → 中文译文\n"
+            "   日文原文    中文译文\n"
+            "   整句命中直接输出；短语命中翻译前直替换；优先级最高，不改日文。\n\n"
+            "同名日文名/术语：本番优先，本番没写才用全局。\n"
+            "优先级：本番 sentences/整句词典 > 本番 terms/人名直替换 > 全局兜底 > 翻译模型。\n"
+            "asr_fix 没写、terms/sentences 也没有 → 交给模型翻译。\n"
+            "别改：terms_folder.tsv、terms_bangumi.tsv（自动生成）。\n"
+        )
+    if name == "犬夜叉":
+        return (
+            "改词库：本目录 3 个 xlsx；也可在软件「术语库管理 → 番剧词库」直接改。\n"
+            "改完勾「强制重跑」。\n\n"
+            "① asr_fix.xlsx —— 只改 ASR 日文：错听 → 正确日文\n"
+            "   错听/错字    正确写法\n"
+            "   犬屋さん     いぬやしゃ\n"
+            "   犬屋         いぬやしゃ\n"
+            "   き桔梗。     桔梗\n"
+            "   这里写什么，日文原文就输出什么；其他表都不再改日文。\n\n"
+            "② terms.xlsx —— 只用于翻译：日文 → 固定中文\n"
+            "   日文原文    中文译名    错误译文    错听写法\n"
+            "   犬夜叉      犬夜叉                  犬屋さん,犬屋\n"
+            "   かごめ      戈薇\n"
+            "   桔梗        桔梗                    き桔梗。,き桔梗\n"
+            "   翻译前直替换，模型不得改写；错听写法只用于翻译，不改日文。\n"
+            "   人名库已有读音：识别出「いぬやしゃ」自动翻成「犬夜叉」。\n\n"
+            "③ sentences.xlsx —— 人工指定句子/短语翻译\n"
+            "   日文原文    中文译文\n"
+            "   だって。    可是\n"
+            "   整句命中直接输出；短语命中翻译前直替换；优先级最高，不改日文。\n\n"
+            "同名日文名/术语：本番优先，本番没写才用全局。\n"
+            "优先级：本番 sentences/整句词典 > 本番 terms/人名直替换 > 全局兜底 > 翻译模型。\n"
+            "asr_fix 没写、terms/sentences 也没有 → 交给模型翻译。\n"
+            "全局：init\\vocab\\asr_fix_all.xlsx\n"
+            "别改：terms_folder.tsv、terms_bangumi.tsv（自动生成）。\n"
+        )
+    return (
+        "改词库：本目录 3 个 xlsx；也可在软件「术语库管理 → 番剧词库」直接改。\n"
+        "改完勾「强制重跑」。\n\n"
+        "① asr_fix.xlsx —— 只改 ASR 日文：错听 → 正确日文\n"
+        "   错听/错字    正确写法\n"
+        "   错听词        正确词\n"
+        "   这里写什么，日文原文就输出什么。\n\n"
+        "② terms.xlsx —— 只用于翻译：日文 → 固定中文\n"
+        "   日文原文    中文译名    错误译文    错听写法\n"
+        "   正确日文    固定中文                错听写法1,错听写法2\n"
+        "   中文译名不能空；错听写法多个用英文逗号，只做翻译直替换，不改日文。\n\n"
+        "③ sentences.xlsx —— 人工指定句子/短语翻译：日文原文 → 中文译文\n"
+        "   日文原文    中文译文\n"
+        "   整句命中直接输出；短语命中翻译前直替换；优先级最高，不改日文。\n\n"
+        "同名日文名/术语：本番优先，本番没写才用全局。\n"
+        "优先级：本番 sentences/整句词典 > 本番 terms/人名直替换 > 全局兜底 > 翻译模型。\n"
+        "asr_fix 没写、terms/sentences 也没有 → 交给模型翻译。\n"
+        "全局：init\\vocab\\asr_fix_all.xlsx\n"
+        "别改：terms_folder.tsv、terms_bangumi.tsv（自动生成）。\n"
+    )
+
+
+def _backup_legacy_tsv(folder: Path, stem: str) -> None:
+    """迁移到 xlsx 后直接删除旧 tsv，不保留无用备份。"""
+    try:
+        src = folder / f"{stem}.tsv"
+        if src.exists():
+            src.unlink()
+    except Exception:
+        pass
+
+
+def _ensure_xlsx(folder: Path, stem: str) -> Path:
+    """确保 terms.xlsx / asr_fix.xlsx 存在；旧 tsv 迁入后直接删除。"""
+    xp = folder / f"{stem}.xlsx"
+    tp = folder / f"{stem}.tsv"
+    if xp.exists():
+        return xp
+    try:
+        from xlsx_io import write_table
+    except Exception:
+        write_table = None
+    if write_table is None:
+        return xp
+    if stem == "terms":
+        headers = ["日文原文", "中文译名", "错误译文", "错听写法"]
+        sheet = "术语"
+    elif stem == "sentences":
+        headers = ["日文原文", "中文译文"]
+        sheet = "指定句子翻译"
+    else:
+        headers = ["错听/错字", "正确写法"]
+        sheet = "识别纠错"
+    rows = []
+    if tp.exists():
+        try:
+            for parts in _iter_table_rows(tp):
+                p = [str(x).strip() for x in parts]
+                if not p or not any(p):
+                    continue
+                a = p[0].strip()
+                b = p[1].strip() if len(p) > 1 else ""
+                if a.lower() in ("ja", "wrong", "# ja") or a in ("日文原文", "错听/错字"):
+                    continue
+                rows.append(p[:len(headers)])
+        except Exception:
+            rows = []
+    try:
+        write_table(xp, headers, rows, sheet=sheet)
+        if tp.exists():
+            _backup_legacy_tsv(folder, stem)
+    except Exception:
+        pass
+    return xp
+
+
+def ensure_vocab_files(folder: Path, name: str = "", fallback: bool = False) -> None:
+    """确保词库目录存在：精简 TXT 说明 + 空 terms.xlsx / asr_fix.xlsx / sentences.xlsx（不覆盖已有文件）。"""
+    try:
+        folder = Path(folder)
+        folder.mkdir(parents=True, exist_ok=True)
+        if not _hide_txt_json_enabled():
+            guide = folder / GUIDE_FILENAME
+            need_guide = not guide.exists()
+            if not need_guide:
+                try:
+                    old = guide.read_text(encoding="utf-8", errors="ignore")
+                    if "terms.tsv" in old or "asr_fix.tsv" in old or ".xlsx" not in old or "sentences.xlsx" not in old:
+                        need_guide = True
+                except Exception:
+                    need_guide = True
+            if need_guide:
+                guide.write_text(_guide_text(name, fallback), encoding="utf-8")
+        _ensure_xlsx(folder, "terms")
+        _ensure_xlsx(folder, "asr_fix")
+        _ensure_xlsx(folder, "sentences")
+    except Exception as e:
+        try:
+            print(f"[词库] 创建词库说明/空模板失败（继续）：{e}")
+        except Exception:
+            pass
+
+
 def load_for_source(src: str, explicit: str | None = None, content_text: str | None = None):
     """识别番剧并加载术语；返回 entry 或 None。错误不阻断主流程。"""
     _dom = _infer_domain(src)
@@ -737,6 +994,23 @@ def load_for_source(src: str, explicit: str | None = None, content_text: str | N
         DNAME.SERIES_POST_FIX.clear()
         DNAME.SERIES_MISHEAR.clear()
         DNAME.LINE_FIX.clear()
+        try:
+            _ud = unknown_series_dir(src)
+            _fn = _safe(Path(str(src)).resolve().parent.name or "unknown")
+            ensure_vocab_files(_ud, _fn, fallback=True)
+            _manual_u = _ud / "terms.xlsx"
+            if not _manual_u.exists():
+                _manual_u = _ud / "terms.tsv"
+            _nu = _load_tsv(_manual_u, readings=True)
+            _nsu = _load_sentence_xlsx(_ud / "sentences.xlsx")
+            if _nu:
+                print(f"[词库] 未识别番名，已加载手动词库 {_nu} 条：{_manual_u}")
+            if _nsu:
+                print(f"[词库] 未识别番名，已加载指定句子 {_nsu} 条：{_ud / 'sentences.xlsx'}")
+            if not _nu and not _nsu:
+                print(f"[词库] 未识别番名，已建空词库（手动填写）：{_ud}")
+        except Exception as _e:
+            print(f"[词库] 未识别番名兜底词库准备失败（继续）：{_e}")
         _merge_gate_constants()
         try:
             os.environ.pop("SUBAUTO_SERIES_ACTIVE", None)
@@ -783,6 +1057,10 @@ def load_for_source(src: str, explicit: str | None = None, content_text: str | N
     manual = next((p for p in _candidate_paths(entry) if p.exists()), None)
     series_dir = (manual.parent if manual is not None else
                   SERIES_DIR / _safe(entry.get("canonical") or entry.get("id") or "unknown"))
+    ensure_vocab_files(series_dir, str(entry.get("canonical") or entry.get("id") or ""),
+                       fallback=bool(entry.get("_folder_fallback")))
+    if manual is None:
+        manual = next((p for p in _candidate_paths(entry) if p.exists()), None)
     line_fix = series_dir / "zh_line.tsv"
     ref_line_fix = series_dir / "reference_line.tsv"
     folder_terms = _folder_terms_path(entry)
@@ -830,7 +1108,7 @@ def load_for_source(src: str, explicit: str | None = None, content_text: str | N
         except Exception as _e:
             print(f"[词库] 目录统一术语表加载失败（继续）：{_e}")
         if manual:
-            n = _load_tsv(manual)
+            n = _load_tsv(manual, readings=True)
             total += n
             print(f"[词库] 手工术语 {n} 条（覆盖自动）：{manual}")
         if ref_line_fix.exists():
@@ -841,6 +1119,11 @@ def load_for_source(src: str, explicit: str | None = None, content_text: str | N
             nfix = _load_line_fix(line_fix)
             if nfix:
                 print(f"[词库] 整句翻译记忆 {nfix} 条：{line_fix}")
+        # 人工指定句子/短语翻译（sentences.xlsx）：最高优先级，整句直用，短语直替换
+        sentence_xlsx = series_dir / "sentences.xlsx"
+        nsent = _load_sentence_xlsx(sentence_xlsx)
+        if nsent:
+            print(f"[词库] 指定句子/短语翻译 {nsent} 条：{sentence_xlsx}")
         if not auto.exists() and not folder_terms.exists() and not manual and not central:
             print("[词库] 该剧暂无术语表，使用全局词库")
         ngate = _merge_gate_constants()
@@ -852,6 +1135,10 @@ def load_for_source(src: str, explicit: str | None = None, content_text: str | N
                 DNAME.SERIES_GLOSSARY_JA.append(_k)
     except Exception as e:
         print(f"[词库] 读取术语失败：{e}")
+    try:
+        _register_reading_aliases()
+    except Exception:
+        pass
     return entry
 
 

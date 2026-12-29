@@ -1,4 +1,4 @@
-# -*- coding: utf-8 -*-
+﻿# -*- coding: utf-8 -*-
 """
 字幕生成器  sub.py   （配套 字幕生成.bat / 字幕回填.bat）
 
@@ -2275,6 +2275,23 @@ def translate_segs(segs, tr, batch=6, en_tr=None):
                 _nhit_fixed += 1
         if _nhit_fixed:
             print(f"\r     整句翻译记忆命中 {_nhit_fixed} 句（跳过模型）", end="", flush=True)
+    # 整句词典（全局/番剧/域）命中：直接采用定稿译文，跳过模型；
+    # 优先于模型和单字术语替换，避免“全局术语整句里含人名”被拆开重译。
+    if DNAME:
+        _nhit_gate = 0
+        try:
+            import lexicon_gate as _LG_T
+            for i, s in enumerate(out):
+                if s.get("tm") or not str(s.get("text") or "").strip():
+                    continue
+                _gz, _gsc = _LG_T.lookup_line(s.get("text", ""))
+                if _gz:
+                    out[i]["tm"] = DNAME.cv(_gz)
+                    _nhit_gate += 1
+            if _nhit_gate:
+                print(f"\r     整句词典直用 {_nhit_gate} 句（跳过模型）", end="", flush=True)
+        except Exception:
+            pass
     t_start = time.time()
     idx = [i for i in range(n) if not _is_noise(out[i]["text"]) and not out[i].get("tm")]
     if len(idx) < n:

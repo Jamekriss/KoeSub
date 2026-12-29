@@ -1,4 +1,4 @@
-# -*- coding: utf-8 -*-
+﻿# -*- coding: utf-8 -*-
 """屏幕字（galgame 对话框 / 人名 / 提示框）识别 + 翻译，带原片时间轴。
 
 这是和「正片语音识别」并列的另一种场景：**画面上的字**，不靠音轨。
@@ -1187,7 +1187,30 @@ def _load_fix_xlsx(sheet: str, video: Path, tag: str) -> dict[str, str]:
             return fixes
         except Exception as e:
             log(f"[{tag}] 读 {FIX_XLSX.name} 失败，回退 tsv：{e}")
-    # 回退：旧 tsv 机制
+    # 回退：xlsx 全局纠错表（优先） + 旧 tsv 机制
+    xlsxs = ([HERE / "vocab" / "ocr_fix_global.xlsx", video.parent / f"{stem}.ocr_fix.xlsx"]
+             if sheet == "OCR纠错" else
+             [HERE / "vocab" / "trans_fix_global.xlsx", video.parent / f"{stem}.trans_fix.xlsx"])
+    for p in xlsxs:
+        if not p.exists():
+            continue
+        try:
+            if str(HERE / "vocab") not in sys.path:
+                sys.path.insert(0, str(HERE / "vocab"))
+            from xlsx_io import read_table as _xrt
+            rows = _xrt(p)
+            n = 0
+            for r in rows:
+                if len(r) < 2:
+                    continue
+                a, b = str(r[0]).strip(), str(r[1]).strip()
+                if a and b and a != b:
+                    fixes[a] = b
+                    n += 1
+            if n:
+                log(f"[{tag}] {p.name}：{n} 条")
+        except Exception as e:
+            log(f"[{tag}] {p.name} 读取失败：{e}")
     tsvs = ([HERE / "vocab" / "ocr_fix_global.tsv", video.parent / f"{stem}.ocr_fix.tsv"]
             if sheet == "OCR纠错" else
             [HERE / "vocab" / "trans_fix_global.tsv", video.parent / f"{stem}.trans_fix.tsv"])
@@ -1703,22 +1726,41 @@ def process_one(video: Path, args, rt, env) -> int:
     ja_cues = [c for c in cues if c.get("lang") == "ja"]
     zh_ocr_cues = [c for c in cues if c.get("lang") == "zh"]
     bilingual = bool(ja_cues and zh_ocr_cues)
-    # OCR 输出内容：auto=按画面语言；zh=单独中文（双语硬字幕只取中文行）；bi=日文+中文双语
+    # OCR 输出内容：bi=中日双语（日文顶部+中文底部）；zh=中文单独；ja=日文单独；auto=兼容旧行为
     _ocr_out = str(getattr(args, "ocr_out", "auto") or "auto").lower()
-    if _ocr_out == "zh":
-        zh_only = [c for c in cues if c.get("lang") == "zh"]
-        if zh_only:
-            cues = zh_only
-            ja_cues, zh_ocr_cues, bilingual = [], list(cues), False
-    elif _ocr_out == "bi":
-        jz = [c for c in cues if c.get("lang") in ("ja", "zh")]
-        if jz:
-            cues = jz
-            ja_cues = [c for c in cues if c.get("lang") == "ja"]
-            zh_ocr_cues = [c for c in cues if c.get("lang") == "zh"]
-            bilingual = bool(ja_cues and zh_ocr_cues)
+    out_mode = _ocr_out if _ocr_out in ("bi", "zh", "ja") else "auto"
+    ocr_only = bool(args.no_translate)
+    if ocr_only or out_mode == "auto":
+        if out_mode == "zh":
+            zh_only = [c for c in cues if c.get("lang") == "zh"]
+            if zh_only:
+                cues = zh_only
+                ja_cues, zh_ocr_cues, bilingual = [], list(cues), False
+        elif out_mode == "bi":
+            jz = [c for c in cues if c.get("lang") in ("ja", "zh")]
+            if jz:
+                cues = jz
+                ja_cues = [c for c in cues if c.get("lang") == "ja"]
+                zh_ocr_cues = [c for c in cues if c.get("lang") == "zh"]
+                bilingual = bool(ja_cues and zh_ocr_cues)
+        elif out_mode == "ja":
+            ja_only = [c for c in cues if c.get("lang") == "ja"]
+            zh_other = [c for c in cues if c.get("lang") == "zh"]
+            if ja_only and zh_other:
+                cues = ja_only
+            ja_cues = list(cues)
+            zh_ocr_cues, bilingual = [], False
+    if not ocr_only and out_mode == "ja":
+        # OCR+翻译模式明确要“日文单独”：只保留日文原文，不翻译
+        ja_only = [c for c in cues if c.get("lang") == "ja"]
+        zh_other = [c for c in cues if c.get("lang") == "zh"]
+        if ja_only and zh_other:
+            cues = ja_only
+        ja_cues = list(cues)
+        zh_ocr_cues, bilingual = [], False
     src_cues = ja_cues if bilingual else cues      # 参与翻译的日文原文（双语时说只翻日文行）
-    out_cues = wrap_ocr_cues(cues, _wrap_chars()) if args.no_translate else cues
+    _no_tr = ocr_only or out_mode == "ja"
+    out_cues = wrap_ocr_cues(cues, _wrap_chars()) if _no_tr else cues
     for c in cues:
         try:
             _tx = str(c.get("text", "")).strip().replace("\n", " ")
@@ -1727,14 +1769,14 @@ def process_one(video: Path, args, rt, env) -> int:
         except Exception:
             pass
     if bilingual:
-        if args.no_translate:
+        if _no_tr:
             write_srt(wrap_ocr_cues(ja_cues, _wrap_chars()), outdir / f"{stem}.ja.srt")
             write_srt(wrap_ocr_cues(zh_ocr_cues, _wrap_chars()), outdir / f"{stem}.zh.ocr.srt")
         else:
             write_srt(ja_cues, outdir / f"{stem}.ja.srt")
             write_srt(zh_ocr_cues, outdir / f"{stem}.zh.ocr.srt")
     else:
-        _src_tag = "zh" if (_ocr_out == "zh" and zh_ocr_cues) else (args.lang if args.lang in ("ko", "ru", "th") else "ja")
+        _src_tag = "zh" if (_ocr_out == "zh" and zh_ocr_cues) else (args.lang if args.lang in ("ko", "ru", "th") else ("ja" if _ocr_out == "ja" else "ja"))
         write_srt(out_cues, outdir / f"{stem}.{_src_tag}.srt")
 
     # 同名直出（OCR 只识别模式）：在视频旁写 <视频名>.ass / <视频名>.srt
@@ -1748,10 +1790,21 @@ def process_one(video: Path, args, rt, env) -> int:
                 write_ocr_ass(out_cues, outp, probe_size(str(video)), bilingual=bilingual)
             log(f"[同名输出] {outp}")
 
+    # OCR+翻译模式选“日文单独”：直接把日文原文写到视频旁（不翻译）
+    if not ocr_only and out_mode == "ja":
+        fmts = _wanted_flat_fmts(getattr(args, "fmt", "")) or ["ass"]
+        for ext in fmts:
+            outp = video.parent / f"{video.stem}{_ts_suffix()}.{ext}"
+            if ext == "srt":
+                write_srt(out_cues, outp)
+            else:
+                write_ocr_ass(out_cues, outp, probe_size(str(video)), bilingual=False)
+            log(f"[同名输出] {outp}")
+
     zh_by_model = {}
-    models = [] if args.no_translate else parse_mt(args.mt)
-    if args.no_translate:
-        log("[翻译] 已跳过（--no-translate）")
+    models = [] if _no_tr else parse_mt(args.mt)
+    if _no_tr:
+        log("[翻译] 已跳过（--no-translate）" if ocr_only else "[翻译] 已跳过（输出内容=日文单独）")
     else:
         from sub import Translator, translate_segs
         trans_fixes = load_trans_fix(video)
@@ -1798,7 +1851,14 @@ def process_one(video: Path, args, rt, env) -> int:
             write_bilingual_ass(src_cues, zh0, outdir / f"{stem}.双语.ass", probe_size(str(video)))
             try:
                 tag = make_model_tag(ocr=OCR_MODEL_LABEL, mt=mt_label(k0))
-                publish_single_track(video, zh0, src_cues, log_fn=log, model_tag=tag)
+                if out_mode == "zh":
+                    publish_single_track(video, zh0, src_cues, log_fn=log, model_tag=tag,
+                                         cats=("简体", "繁体"), same_dir_cat="简体")
+                elif out_mode == "bi":
+                    publish_single_track(video, zh0, src_cues, log_fn=log, model_tag=tag,
+                                         cats=("简日双语", "繁日双语"), same_dir_cat="简日双语")
+                else:
+                    publish_single_track(video, zh0, src_cues, log_fn=log, model_tag=tag)
             except Exception as e:
                 log(f"[分类输出] 失败（不影响屏幕字目录产物）：{e}")
         for k, zh in zh_by_model.items():
@@ -1885,8 +1945,8 @@ def main(argv=None):
     ap.add_argument("--extra", default="", help="透传给 FlowOCR 的额外参数，整串原样加在命令后面")
     ap.add_argument("--mode", default="track", choices=["track", "page"],
                     help="track=对话/字幕按出现时间成条（galgame）；page=整页成条（漫画气泡/说明页）")
-    ap.add_argument("--ocr-out", default="auto", choices=["auto", "zh", "bi"],
-                    help="OCR 输出内容：auto=按画面语言；zh=单独中文；bi=日文+中文（双语硬字幕）")
+    ap.add_argument("--ocr-out", choices=["auto", "zh", "bi", "ja"], default="auto",
+                    help="OCR 输出内容：auto=自动；bi=中日双语（日文顶部+中文底部）；zh=中文单独；ja=日文单独")
     ap.add_argument("--no-recheck", action="store_true", help="关闭回读补字")
     args = ap.parse_args(argv)
 

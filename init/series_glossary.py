@@ -1,4 +1,4 @@
-# -*- coding: utf-8 -*-
+﻿# -*- coding: utf-8 -*-
 """跨集统一术语表 + 同目录双语字幕强制术语对齐。
 
 目标：
@@ -523,7 +523,11 @@ def _is_generated_for(src: Path, sub: Path) -> bool:
     vstem = src.stem
     stem = sub.stem
     low = stem.lower()
-    if stem == vstem or stem.startswith(vstem + ".") or stem.startswith(vstem + "_"):
+    # 本流水线带时间戳的输出：<视频名>-2026-12-29-11-12-46.ass / .bilingual.ass 等；
+    # 以前只识别 "." / "_" 后缀，带 "-YYYY-MM-DD-HH-MM-SS" 的自身产物会被误当成外部参考字幕。
+    if re.match(re.escape(vstem) + r"-\d{4}-\d{2}-\d{2}-\d{2}-\d{2}-\d{2}(?:$|[._-])", stem):
+        return True
+    if stem == vstem or stem.startswith(vstem + ".") or stem.startswith(vstem + "_") or stem.startswith(vstem + "-"):
         # 同目录同名的外部字幕（如 SweetSub/Moozzi2 的 `[组] 番 - 03.ass`）很常见，
         # 不能一律当成本流水线产物；只有带本流水线痕迹或同目录 report/trace 时才排除。
         if sub.suffix.lower() in (".ass", ".ssa", ".srt"):
@@ -673,6 +677,14 @@ def detect_reference_candidates(src: str, include_adjacent: bool = False,
                 ref_eps = _stem_episodes(sub.stem)
                 sp = {e for e in src_eps if e > 0}
                 rp = {e for e in ref_eps if e > 0}
+                same_stem = (sub.stem == p.stem)
+                # 源片带集数、候选字幕却没有集数：只信任同 stem 的旁挂字幕（或像原片名那样前缀一致），
+                # 否则像测试目录里的 C2【3句错2】.ass / MOSS【3句错2】.ass 会被误当成“参考金标”直接覆盖 ASR。
+                if sp and not rp and not (same_stem or p.stem.startswith(sub.stem)):
+                    continue
+                # 对比测试/错句样本产物绝不作为参考字幕（例如 C2【3句错2】.ass）。
+                if re.search(r"【[^】]*错\d*】", sub.stem) or re.match(r"(?i)^(?:C2|MOSS|WHISPER|COHERE)[_\-【 ]", sub.stem):
+                    continue
                 # 原片/字幕都有正片集数时：同集，或（校验模式）相邻 ±1 集
                 if sp and rp:
                     if include_adjacent:
@@ -1535,22 +1547,8 @@ def resolve_names_before_translation(src: str, entry: dict | None, segs: list[di
             a, u, path, _rows = merge_terms_folder(
                 entry, new_terms, source_note="auto_name", log=log, src=src)
             stats["updated"] += u
-        # 把新学到的 bad_ja / 同音规范立刻应用到本集 JA 文本（翻译前）
-        changed = 0
-        for s in segs:
-            t0 = str(s.get("text", "") or "")
-            if not t0:
-                continue
-            try:
-                t1 = DNAME.fix_ja(t0)
-            except Exception:
-                t1 = t0
-            if t1 != t0:
-                s["text"] = t1
-                changed += 1
-        stats["asr_fixed"] = changed
-        if changed:
-            log("[人名] 本集 ASR 异体归一 %d 句" % changed)
+        # 最新规则：翻译层不再改写 JA 原文；ASR 日文只由 asr_fix.xlsx 修改
+        stats["asr_fixed"] = 0
     except Exception as e:
         log("[人名] 翻译前人名统一跳过：%s" % e)
     return stats

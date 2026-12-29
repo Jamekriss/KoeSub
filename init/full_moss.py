@@ -1,4 +1,4 @@
-# -*- coding: utf-8 -*-
+﻿# -*- coding: utf-8 -*-
 """
 MOSS 引擎一键字幕流水线（独立脚本，不改动 full.py 等旧流程）：
   ffmpeg 抽音轨(0:a:0) -> (可选)人声分离 -> MOSS-Transcribe-Diarize-0.9B 分段识别
@@ -980,16 +980,20 @@ def main():
                 if _nm and _nm not in _names:
                     _names.append(_nm)
             for _nm in _names:
-                for _fn in ("terms.tsv", "terms_auto.tsv"):
+                for _fn in ("terms.xlsx", "terms.tsv", "terms_auto.tsv"):
                     _tf = os.path.join(_sd, _nm, _fn)
                     if not os.path.isfile(_tf):
                         continue
-                    for _line in open(_tf, encoding="utf-8-sig"):
-                        _line = _line.strip()
-                        if not _line or _line.startswith("#"):
+                    try:
+                        import series_terms as _STg
+                        _rows = list(_STg._iter_table_rows(__import__("pathlib").Path(_tf)))
+                    except Exception:
+                        _rows = []
+                    for _row in _rows:
+                        _ja = str(_row[0]).strip() if _row else ""
+                        if not _ja or _ja.startswith("#"):
                             continue
-                        _ja = _line.split("\t")[0].strip()
-                        if _ja.lower() == "ja":
+                        if _ja.lower() == "ja" or _ja in ("日文原文", "原文"):
                             continue
                         if 1 < len(_ja) <= 16 and re.search(r"[\u3040-\u30ff\u4e00-\u9fff]", _ja):
                             _keys.append(_ja)
@@ -1528,21 +1532,8 @@ def main():
                 _dbg_dump("3b_after_reread.json", segs)
             except Exception as _e:
                 print("      逐句隔离复听跳过：%s" % _e)
-        # 术语表里登记的「常见同音误听」+ 当前番剧人名同音异字自动纠正
-        try:
-            import dict_names as _DN2
-            n_fix = 0
-            for s in segs:
-                before = s["text"]
-                s["text"] = _DN2.fix_ja(s["text"])
-                if s["text"] != before:
-                    n_fix += 1
-            if n_fix:
-                print("      同音误听/人名纠正 %d 处" % n_fix)
-        except Exception:
-            pass
-        # 番剧 asr_fix.tsv + bad_ja 短语修复 + 非台词/片尾署名幻觉过滤：
-        # 当前番剧目录存在 asr_fix.tsv 时默认自动启用（SUBAUTO_MOSS_ASR_FIX=0 可显式关闭）。
+        # 番剧 asr_fix.xlsx + bad_ja 短语修复 + 非台词/片尾署名幻觉过滤：
+        # 当前番剧目录存在 asr_fix.xlsx（旧 .tsv 也认）时默认自动启用（SUBAUTO_MOSS_ASR_FIX=0 可显式关闭）。
         # 旧流程默认关闭会让手工审校过的「水着が行く→水木が行く」等规则在重跑时失效。
         _fix_env = os.environ.get("SUBAUTO_MOSS_ASR_FIX", "").strip().lower()
         _has_series_fix = False
@@ -1550,7 +1541,8 @@ def main():
             if _series_entry:
                 _sd_fix = os.path.join(INIT, "vocab", "series")
                 for _nm in (str(_series_entry.get("canonical") or ""), str(_series_entry.get("id") or "")):
-                    if _nm and os.path.isfile(os.path.join(_sd_fix, _nm, "asr_fix.tsv")):
+                    if _nm and any(os.path.isfile(os.path.join(_sd_fix, _nm, _fn))
+                                   for _fn in ("asr_fix.xlsx", "asr_fix.tsv")):
                         _has_series_fix = True
                         break
         except Exception:
@@ -1594,6 +1586,7 @@ def main():
                     print("      番剧校对规则已加载（%d 条，本段命中 0 处）" % len(_rules))
             except Exception as _e:
                 print("      番剧校对跳过：%s" % _e)
+        # 最新规则：ASR 日文只由 asr_fix.xlsx 纠错；人名/术语只在翻译层直替换，不改日文原文
         _dbg_dump("4_after_postfix.json", segs)
         # 通读回炉（识别后）：断句续接合并 + 同集机构名对齐 + 残片标记
         try:

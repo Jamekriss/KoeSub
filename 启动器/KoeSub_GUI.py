@@ -1,4 +1,4 @@
-# -*- coding: utf-8 -*-
+﻿# -*- coding: utf-8 -*-
 """KoeSub 图形界面（Tkinter，零第三方依赖，Windows / macOS / Linux）。
 
 功能：
@@ -135,6 +135,9 @@ GUI_PREFS = {
     "theme": "studio",
     "export_auto_dir": True,
     "export_style": "bi",
+    "hide_txt_json": False,
+    "vocab_visible_series": [],
+    "vocab_hidden_globals": [],
 }
 
 
@@ -303,8 +306,11 @@ def load_gui_prefs() -> None:
         "theme": str(g.get("theme") or "studio"),
         "export_auto_dir": bool(g.get("export_auto_dir", True)),
         "export_style": str(g.get("export_style") or "bi") if str(g.get("export_style") or "bi") in ("bi", "s", "t", "all", "ja") else "bi",
+        "hide_txt_json": bool(g.get("hide_txt_json", False)),
         "nsfw_consent": bool(g.get("nsfw_consent", False)),
         "nsfw_mode": bool(g.get("nsfw_mode", False)) and bool(g.get("nsfw_consent", False)),
+        "vocab_visible_series": [str(x) for x in (g.get("vocab_visible_series") or []) if str(x).strip()] if isinstance(g.get("vocab_visible_series"), list) else [],
+        "vocab_hidden_globals": [str(x) for x in (g.get("vocab_hidden_globals") or []) if str(x).strip()] if isinstance(g.get("vocab_hidden_globals"), list) else [],
     }
 
 
@@ -351,10 +357,18 @@ PY = python_exe()
 
 VIDEO_EXT = {".mp4", ".mkv", ".m4v", ".avi", ".mov", ".webm", ".flv", ".wmv", ".ts", ".m2ts"}
 ASR_MODES = [
-    ("正片：语音识别 + 精翻", "asr", "日文精翻流程（TW / C2 / MOSS）"),
-    ("硬字幕 / 画面 OCR：只识别不翻译", "ocr", "硬字幕、画面文字；识别语言和格式可选"),
-    ("Galgame：OCR + ASR 融合", "galgame", "游戏对话 OCR 与语音识别：融合二合一，或双轨对比"),
-    ("多语言：识别 + 翻译", "multi", "源语言/目标语言/排布可选；韩语、英语、日语等"),
+    ("正片 ASR：原文识别 + 翻译", "asr", "语音识别转写后接本地翻译；C2 快 / MOSS 准，直接输出双语字幕"),
+    ("硬字幕 OCR：只识别原文", "ocr", "只做画面文字识别、不翻译；可选字幕轨/整页，输出 ASS / SRT 原文"),
+    ("硬字幕 OCR：原文 + 翻译", "ocr_tr", "先 OCR 识别原文，再本地翻译；单模型直出，或四款模型并排对照"),
+    ("Galgame：OCR + ASR 融合 / 对照", "galgame", "OCR 画面文字 + ASR 语音识别：可融合一条，也可原文+译文双轨对照"),
+    ("多语言 ASR：原文识别 + 翻译", "multi", "韩语/英语/日语等：Whisper/Cohere/MOSS 识别，再翻译到目标语言"),
+]
+GAL_TRACK_CHOICES = [
+    ("融合：OCR + ASR 合成一条（原文 + 译文）", "fuse"),
+    ("双轨对照：OCR / ASR「原文 + 译文」", "bi"),
+    ("双轨对照：OCR / ASR「只要原文」", "source"),
+    ("双轨对照：OCR / ASR「只要译文」", "zh"),
+    ("双轨对照：OCR / ASR「只要译文·都在底部」", "zh_bottom"),
 ]
 ENGINES = [
     ("C2 高速（Cohere 2.0 + 翻译）", "cohere"),
@@ -429,7 +443,18 @@ MT_CHOICES = [
 ]
 OCR_MODES = [("对话 / 字幕轨道", "track"), ("整页识别（漫画 / 说明页）", "page")]
 OCR_FMTS = [("ASS", "ass"), ("SRT", "srt"), ("ASS + SRT", "ass,srt")]
-OCR_OUTPUTS = [("单独中文", "zh"), ("日文 + 中文（双语硬字幕）", "bi")]
+OCR_OUTPUTS = [
+    ("中日双语（日文顶部 + 中文底部）", "bi"),
+    ("中文单独（只要中文翻译）", "zh"),
+    ("日文单独（只要日文原文）", "ja"),
+]
+OCR_MT_CHOICES = [
+    ("Sakura-Galtransl-7B-v3.7（Vulkan）", "gal37vk"),
+    ("GalTransl-v4-4B（更快 · Vulkan）", "gal4vk"),
+    ("GalTransl-7B-v2.6（经典 · Vulkan）", "galvk"),
+    ("Hy-MT3-7B（备选 · Vulkan）", "hymt7"),
+    ("四款模型并排对比（CSV + 译文对比.txt）", "all"),
+]
 
 
 # ---------------------------------------------------------------------------
@@ -553,7 +578,7 @@ def _srt_time(t: str) -> str:
     return t.replace(",", ".").strip()
 
 
-def parse_srt_text(s: str) -> list[tuple[str, str, str]]:
+def parse_srt_text(s: str, assume_src_first: bool = True) -> list[tuple]:
     s = s.replace("\r\n", "\n").replace("\r", "\n").lstrip("\ufeff")
     cues = []
     for block in re.split(r"\n\s*\n", s):
@@ -566,7 +591,8 @@ def parse_srt_text(s: str) -> list[tuple[str, str, str]]:
             continue
         text = "\n".join(x.strip() for x in lines[ti + 1:] if x.strip()).strip()
         text = re.sub(r"<[^>]+>", "", text).replace("\\N", "\n").replace("\\n", "\n")
-        cues.append((_srt_time(m.group(1)), _srt_time(m.group(2)), text, None))
+        flags = infer_cue_flags(text, assume_src_first=assume_src_first)
+        cues.append((_srt_time(m.group(1)), _srt_time(m.group(2)), text, None, None, flags))
     return cues
 
 
@@ -577,8 +603,10 @@ def _ass_time(t: str) -> str:
     return t.strip()
 
 
-def parse_ass_text(s: str) -> list[tuple[str, str, str, object]]:
-    """解析 ASS Dialogue，保留双语双行（JA + 中文合并为一条）与 \\pos(x,y) 坐标。"""
+def parse_ass_text(s: str) -> list[tuple]:
+    """解析 ASS Dialogue，保留每行所属音轨 flag：0=原声/日文轨（顶部），1=译文/中文轨（底部）。
+    生成器输出的 JA / Default 两条 Dialogue 即使文字同为纯汉字（如 桔梗 / 桔梗），
+    也按样式 flag 保留，不再靠“是否含假名”猜语言。"""
     raw = []
     for line in s.splitlines():
         if not line.startswith("Dialogue:"):
@@ -617,37 +645,44 @@ def parse_ass_text(s: str) -> list[tuple[str, str, str, object]]:
             merged_pos = (mx, my)
         else:
             merged_pos = None
-        if len(lines) > 1:
-            # 双轨 ASS 的 Dialogue 顺序本来就是从上到下（ASR日→ASR中→OCR日→OCR中），
-            # 保留原顺序，避免被 JA/ZH 重排成两轨日文挨在一起。
-            is_dual = any(_dual_line_layout(st, top) is not None for st, _tx, top in lines)
-            if is_dual:
-                txt = "\n".join(tx for _s, tx, _t in lines)
-            else:
-                ja, zh = [], []
-                for style, text, _top in lines:
-                    st_l = style.lower()
-                    if st_l in ("ja", "jp") or "ja" in st_l or _KANA_RE.search(text):
-                        ja.append(text)
-                    else:
-                        zh.append(text)
-                if not ja and not zh:
-                    txt = "\n".join(t for _s, t, _t in lines)
-                else:
-                    txt = "\n".join(ja + zh)
-        else:
-            is_dual = _dual_line_layout(lines[0][0], lines[0][2]) is not None
-            txt = lines[0][1]
+        is_dual = any(_dual_line_layout(st, top) is not None for st, _tx, top in lines)
         if is_dual:
-            # 预览渲染用：逐行保留 (原样式, 文本, 是否行内 \an8)，便于四行按上下轨分别定位。
-            cues.append((key[0], key[1], txt, merged_pos,
-                         [(st, tx, bool(top)) for st, tx, top in lines]))
+            # 双轨对照 ASS：保留每条原 Dialogue 的样式与上下轨（ASR日/中 + OCR日/中 四行）
+            meta = [(st, tx, bool(top)) for st, tx, top in lines]
+            txt = "\n".join(tx for _s, tx, _t in lines)
+            flags = []
+            for st, tx, top in lines:
+                role = _dual_line_layout(st, top)
+                fl = TRACK_SRC if (role and role[0] == "ja") else TRACK_TRANS
+                n_ln = max(1, len([ln for ln in str(tx).split("\n") if ln.strip()]))
+                flags.extend([fl] * n_ln)
+            cues.append((key[0], key[1], txt, merged_pos, meta, flags))
+            continue
+        # 普通 ASS（含生成器的 JA + Default 双 Dialogue、单语字幕）：
+        # 每行优先用样式对应的音轨 flag，样式未知才按文字兜底。
+        pieces = []  # (flag, text_line)
+        for style, text, top_align in lines:
+            fl_explicit = _ass_style_flag_explicit(style, top_align)
+            sub_lines = [ln.strip() for ln in str(text).split("\n") if ln.strip()] or [str(text).strip()]
+            if fl_explicit is None:
+                inferred = infer_cue_flags("\n".join(sub_lines))
+                for ln, fl in zip(sub_lines, inferred):
+                    pieces.append((fl, ln))
+            else:
+                for ln in sub_lines:
+                    pieces.append((fl_explicit, ln))
+        ja_lines = [tx for f, tx in pieces if f == 0]
+        zh_lines = [tx for f, tx in pieces if f != 0]
+        if ja_lines or zh_lines:
+            txt = "\n".join(ja_lines + zh_lines)
+            flags_out = [TRACK_SRC] * len(ja_lines) + [TRACK_TRANS] * len(zh_lines)
         else:
-            cues.append((key[0], key[1], txt, merged_pos))
+            txt = "\n".join(tx for _s, tx, _t in lines)
+            flags_out = []
+        cues.append((key[0], key[1], txt, merged_pos, None, flags_out))
     return cues
 
-
-def parse_subtitle_file(path: Path) -> list[tuple[str, str, str]]:
+def parse_subtitle_file(path: Path) -> list[tuple]:
     try:
         s = path.read_text(encoding="utf-8-sig", errors="replace")
     except Exception:
@@ -656,7 +691,22 @@ def parse_subtitle_file(path: Path) -> list[tuple[str, str, str]]:
     if ext == ".ass":
         return parse_ass_text(s)
     if ext == ".srt":
-        return parse_srt_text(s)
+        nm = path.name.lower()
+        assume_src_first = ".bilingual" not in nm
+        cues = parse_srt_text(s, assume_src_first=assume_src_first)
+        if nm.endswith(".ja.srt"):
+            out = []
+            for c in cues:
+                n_ln = max(1, len([x for x in str(c[2]).split("\n") if x.strip()]))
+                out.append((c[0], c[1], c[2], c[3], None, [TRACK_SRC] * n_ln))
+            return out
+        if nm.endswith(".zh.srt"):
+            out = []
+            for c in cues:
+                n_ln = max(1, len([x for x in str(c[2]).split("\n") if x.strip()]))
+                out.append((c[0], c[1], c[2], c[3], None, [TRACK_TRANS] * n_ln))
+            return out
+        return cues
     return []
 
 
@@ -674,6 +724,20 @@ def _dual_line_layout(style: str, top_align: bool = False):
     if st == "Default":
         # 仅带行内 \an8 的 Default 属于双轨顶部中文；普通单轨 Default 不能算双轨
         return ("zh", "top") if top_align else None
+    return None
+
+
+def _ass_style_flag_explicit(style: str, top_align: bool = False):
+    """ASS 样式 → 音轨 flag：0=原声/日文轨，1=译文/中文轨；未知样式返回 None。"""
+    role = _dual_line_layout(style, top_align)
+    if role is not None:
+        return TRACK_SRC if role[0] == "ja" else TRACK_TRANS
+    st = str(style or "").strip()
+    low = st.lower()
+    if low in ("default", "zh", "cn", "trans", "translation") or "zh" in low or "cn" in low or "trans" in low or "中文" in st or "译文" in st:
+        return TRACK_TRANS
+    if low in ("ja", "jp", "source", "src") or "ja" in low or "jp" in low or "source" in low or "原文" in st or "日文" in st:
+        return TRACK_SRC
     return None
 
 
@@ -1191,8 +1255,11 @@ def cue_cps(cue) -> str:
         return "-"
 
 
-def cue_style_label(text: str) -> str:
-    """字幕表「样式」列：按文本语言显示所属轨道的 ASS 样式名。"""
+def cue_style_label(text: str, flags=None) -> str:
+    """字幕表「样式」列：有 track_flags 时按音轨 flag 判断（0=原文轨，1=译文轨）。"""
+    if flags:
+        lang = cue_lang_from_flags(flags)
+        return {"bi": "原文+Default", "ja": "原文", "zh": "Default"}.get(lang, "Default")
     return {"bi": "原文+Default", "ja": "原文", "zh": "Default"}.get(sub_lang_of_text(text), "Default")
 
 
@@ -1238,12 +1305,13 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
     for i, c in enumerate(cues, 1):
         st, en, tx = c[0], c[1], c[2]
         raw = str(tx).strip()
+        flags = cue_flags(c)
         if hint == "zh":
             ja, zh = "", raw
         elif hint == "ja":
             ja, zh = raw, ""
         else:
-            ja, zh = split_cue_languages(raw)
+            ja, zh = split_cue_by_flags(raw, flags) if flags else split_cue_languages(raw)
             if not ja and not zh:
                 zh = raw
             if ja and zh and ja.strip() == zh.strip():
@@ -1349,6 +1417,111 @@ def split_cue_languages(text: str) -> tuple[str, str]:
     return "\n".join(ja_parts), "\n".join(zh_parts)
 
 
+# ---------------------------------------------------------------------------
+# 音轨 flag：字幕每条 cue 可带 track_flags（cue[5]），逐行标明所属音轨：
+#   0 = 原声/日文轨（顶部显示，无论文字是否被 ASR 替换成中文或纯汉字）
+#   1 = 译文/中文轨（底部显示）
+# 双语一次给两个 flag（如 [0, 1]）；OCR+ASR 双轨双语给四个（如 [0, 1, 0, 1]）。
+# 预览定位、样式列、导出 ASS/SRT 都以 flag 为准，不再靠文字是否含假名猜语言。
+# ---------------------------------------------------------------------------
+TRACK_SRC = 0
+TRACK_TRANS = 1
+
+
+def infer_cue_flags(text: str, assume_src_first: bool = True) -> list[int]:
+    """无显式 flag 时的兜底推断：仅用于 SRT 或未知样式；统一输出 0=原文/1=译文。"""
+    raw = str(text or "").replace("\r\n", "\n").replace("\r", "\n")
+    lines = [ln.strip() for ln in raw.split("\n") if ln.strip()]
+    if not lines:
+        return []
+    if len(lines) == 1:
+        return [TRACK_SRC if _KANA_RE.search(lines[0]) else TRACK_TRANS]
+    if len(lines) == 2:
+        a, b = lines
+        ka, kb = bool(_KANA_RE.search(a)), bool(_KANA_RE.search(b))
+        if ka and not kb:
+            return [TRACK_SRC, TRACK_TRANS]
+        if kb and not ka:
+            return [TRACK_TRANS, TRACK_SRC]
+        if ka and kb:
+            return [TRACK_SRC, TRACK_SRC]
+        return [TRACK_SRC, TRACK_TRANS] if assume_src_first else [TRACK_TRANS, TRACK_SRC]
+    return [TRACK_SRC if _KANA_RE.search(ln) else TRACK_TRANS for ln in lines]
+
+
+def cue_flags(cue) -> list[int] | None:
+    """读取 cue[5] 的 track_flags（仅当是 0/1 列表时采用）。"""
+    try:
+        if isinstance(cue, (list, tuple)) and len(cue) > 5 and isinstance(cue[5], (list, tuple)):
+            fl = [int(x) for x in cue[5] if int(x) in (0, 1)]
+            if fl:
+                return fl
+    except Exception:
+        pass
+    return None
+
+
+def normalize_cue_flags(text: str, flags=None) -> list[int]:
+    """把已有 flag 对齐到当前文本行数；保留显式轨道，只有新增/缺失行才兜底推断。"""
+    raw = str(text or "").replace("\r\n", "\n").replace("\r", "\n")
+    lines = [ln.strip() for ln in raw.split("\n") if ln.strip()]
+    if not lines:
+        return []
+    if flags:
+        fl = [int(x) for x in flags if int(x) in (0, 1)]
+        if len(fl) == len(lines):
+            return fl
+        if len(fl) == 1:
+            if len(lines) > 1 and _KANA_RE.search(lines[0]) and not _KANA_RE.search(lines[1]):
+                return [TRACK_SRC, TRACK_TRANS] + [fl[0]] * (len(lines) - 2)
+            return fl * len(lines)
+        inf = infer_cue_flags("\n".join(lines))
+        out = []
+        for i in range(len(lines)):
+            out.append(fl[i] if i < len(fl) else inf[i])
+        return out
+    return infer_cue_flags("\n".join(lines))
+
+
+def cue_lang_from_flags(flags) -> str | None:
+    if not flags:
+        return None
+    has_src = any(int(f) == TRACK_SRC for f in flags)
+    has_zh = any(int(f) == TRACK_TRANS for f in flags)
+    if has_src and has_zh:
+        return "bi"
+    return "ja" if has_src else "zh"
+
+
+def split_cue_by_flags(text: str, flags=None) -> tuple[str, str]:
+    """按音轨 flag 拆成（原文/日文轨, 译文/中文轨）；无 flag 才退回旧的语言猜测。"""
+    raw = str(text or "").replace("\r\n", "\n").replace("\r", "\n").replace("\\N", "\n")
+    lines = [ln.strip() for ln in raw.split("\n") if ln.strip()]
+    if not flags:
+        return split_cue_languages(text)
+    fl = normalize_cue_flags("\n".join(lines), flags)
+    ja_lines, zh_lines = [], []
+    for ln, f in zip(lines, fl):
+        if int(f) == TRACK_SRC:
+            ja_lines.append(ln)
+        else:
+            zh_lines.append(ln)
+    return "\n".join(ja_lines), "\n".join(zh_lines)
+
+
+def cue_update_text(cue, new_text: str):
+    """修改文本但保留/修正音轨 flags 与双轨元数据（cue 结构：[st,en,text,pos,meta,flags]）。"""
+    nc = list(cue)
+    while len(nc) < 4:
+        nc.append(None)
+    old_meta = nc[4] if len(nc) > 4 else None
+    old_flags = cue_flags(cue)
+    new_flags = normalize_cue_flags(new_text, old_flags)
+    nc[2] = new_text
+    nc = nc[:4] + [old_meta, new_flags]
+    return nc
+
+
 def build_export_cues(cues, kind: str):
     """按导出类型生成新的 cue 列表。kind: bi 双语(原文上/中文下，自动识别日/韩) / bi_ko 韩中 / s 简体 / t 繁体 / ja 仅日语 / ko 仅韩语。"""
     conv_s = _opencc_conv("t2s") if kind == "s" else None
@@ -1357,7 +1530,8 @@ def build_export_cues(cues, kind: str):
     for c in cues:
         st, en, tx = c[0], c[1], c[2]
         pos = c[3] if len(c) > 3 else None
-        ja, zh = split_cue_languages(tx)
+        flags = cue_flags(c)
+        ja, zh = split_cue_by_flags(tx, flags) if flags else split_cue_languages(tx)
         if kind in ("bi", "bi_ko", "bi_other"):
             new = "\n".join(x for x in (ja, zh) if x) if (ja and zh) else (ja or zh or str(tx).strip())
         elif kind == "s":
@@ -4194,6 +4368,11 @@ class KoeSubGUI(tk.Tk):
         elif key == "models":
             self._refresh_model_status()
             self._refresh_dl_defaults()
+        elif key == "glossary":
+            try:
+                self._vocab_on_page_shown()
+            except Exception:
+                pass
 
     def _make_page(self, key: str) -> tk.Frame:
         page = tk.Frame(self.content, bg=C_BG)
@@ -4219,18 +4398,20 @@ class KoeSubGUI(tk.Tk):
         modes_row.pack(fill="x")
         self.mode_radios = []
         self._mode_cards = {}
+        for _c in range(3):
+            modes_row.grid_columnconfigure(_c, weight=1, uniform="modecard")
         for i, (label, key, desc) in enumerate(ASR_MODES):
+            _r, _c = divmod(i, 3)
             box = tk.Frame(modes_row, bg=C_SOFT, highlightbackground=C_BORDER, highlightthickness=1, cursor="hand2")
-            box.grid(row=0, column=i, sticky="nsew", padx=(0 if i == 0 else 8, 0))
-            modes_row.grid_columnconfigure(i, weight=1)
+            box.grid(row=_r, column=_c, sticky="nsew", padx=(0 if _c == 0 else 8, 0), pady=(0 if _r == 0 else 8, 0))
             head = tk.Frame(box, bg=C_SOFT, cursor="hand2")
             head.pack(fill="x", padx=10, pady=(8, 0))
             ind = tk.Label(head, text="○", bg=C_SOFT, fg=C_MUTED, font=F(11, True), cursor="hand2")
             ind.pack(side="left", padx=(0, 6))
             title = tk.Label(head, text=label, bg=C_SOFT, fg=C_TEXT, font=F(10, True), anchor="w", cursor="hand2")
             title.pack(side="left", fill="x", expand=True)
-            desc_lb = tk.Label(box, text=desc, bg=C_SOFT, fg=C_MUTED, font=F(8), wraplength=260, justify="left", cursor="hand2")
-            desc_lb.pack(anchor="w", padx=(31, 10), pady=(2, 9))
+            desc_lb = tk.Label(box, text=desc, bg=C_SOFT, fg=C_MUTED, font=F(8), wraplength=430, justify="left", anchor="w", cursor="hand2")
+            desc_lb.pack(anchor="w", fill="x", padx=(31, 10), pady=(2, 9))
             for w in (box, head, ind, title, desc_lb):
                 w.bind("<Button-1>", lambda e, lb=label: self._select_mode(lb))
             self._mode_cards[label] = (box, head, ind, title, desc_lb)
@@ -4292,7 +4473,7 @@ class KoeSubGUI(tk.Tk):
         self.cb_ocr_fmt.pack(side="left", padx=(10, 0))
         lbl(self.ocr_box, "输出内容", 0, 0, sticky="w").pack(side="left", padx=(18, 0))
         self.var_ocr_out = tk.StringVar(value=OCR_OUTPUTS[0][0])
-        self.cb_ocr_out = ttk.Combobox(self.ocr_box, textvariable=self.var_ocr_out, values=[x[0] for x in OCR_OUTPUTS], state="readonly", width=26)
+        self.cb_ocr_out = ttk.Combobox(self.ocr_box, textvariable=self.var_ocr_out, values=[x[0] for x in OCR_OUTPUTS], state="readonly", width=34)
         self.cb_ocr_out.pack(side="left", padx=(10, 0))
         lbl(self.ocr_box, "OCR 语种包", 0, 0, sticky="w").pack(side="left", padx=(18, 0))
         self._ocr_pack_label_to_code = {}
@@ -4354,16 +4535,25 @@ class KoeSubGUI(tk.Tk):
         self.cb_gal_backend = ttk.Combobox(self.gal_box, textvariable=self.var_gal_backend, values=["MOSS 精修", "C2 高速"], state="readonly", width=18)
         self.cb_gal_backend.pack(side="left", padx=(10, 0))
         lbl(self.gal_box, "对比方式", 0, 0, sticky="w").pack(side="left", padx=(18, 0))
-        self.var_gal_track = tk.StringVar(value="融合（二合一，单条字幕轨）")
+        self.var_gal_track = tk.StringVar(value=GAL_TRACK_CHOICES[0][0])
         self.cb_gal_track = ttk.Combobox(
             self.gal_box, textvariable=self.var_gal_track,
-            values=["融合（二合一，单条字幕轨）", "中日双语-双轨对照", "单独日文对照", "中文对照", "中文对照（底部）"],
-            state="readonly", width=26)
+            values=[x[0] for x in GAL_TRACK_CHOICES],
+            state="readonly", width=40)
         self.cb_gal_track.pack(side="left", padx=(8, 0))
         self.cb_gal_track.bind("<<ComboboxSelected>>", lambda _e: self._mode_changed())
 
         self.asr_hint = tk.Label(grid, text="C2 最快，MOSS 最准，MOSS 快速兼顾速度与质量。", bg=C_CARD, fg=C_MUTED, font=F(8))
         self.asr_hint.grid(row=4, column=0, columnspan=4, sticky="w", pady=(8, 0))
+
+        fcard = self._card(page, "全局词库文件显示选项", "隐藏 TXT / JSON 辅助文件；隐藏后也不再为词库生成无关的 TXT / JSON 文件")
+        self.var_hide_txt_json = tk.BooleanVar(value=bool(GUI_PREFS.get("hide_txt_json", False)))
+        NiceCheck(fcard, text="不显示 TXT / JSON 文件（不再生成 先看我_词库修改.txt / meta.json）",
+                  variable=self.var_hide_txt_json, command=self._on_hide_txt_json_toggled,
+                  bg=C_CARD, activebackground=C_CARD, fg=C_TEXT, selectcolor=C_ACCENT,
+                  font=F(9), anchor="w", cursor="hand2").pack(anchor="w", pady=(2, 2))
+        tk.Label(fcard, text="只隐藏词库/词表导航里的 .txt、.json 项；不删除已有文件。勾选后后续自动建库也不再写说明 TXT 与 meta.json。",
+                 bg=C_CARD, fg=C_MUTED, font=F(8), anchor="w").pack(anchor="w", pady=(2, 0))
 
         bar_card = self._card(page, pad=(14, 12))
         bar = tk.Frame(bar_card, bg=C_CARD)
@@ -4479,6 +4669,20 @@ class KoeSubGUI(tk.Tk):
         self.gal_box.grid_remove()
         if hasattr(self, "multi_box"):
             self.multi_box.grid_remove()
+        if hasattr(self, "cb_ocr_out"):
+            try:
+                self.cb_ocr_out.configure(state="readonly", values=[x[0] for x in OCR_OUTPUTS])
+                if self.var_ocr_out.get() not in [x[0] for x in OCR_OUTPUTS]:
+                    self.var_ocr_out.set(OCR_OUTPUTS[0][0])
+            except Exception:
+                pass
+        if hasattr(self, "cb_mt"):
+            try:
+                self.cb_mt.configure(values=[x[0] for x in MT_CHOICES])
+                if self.var_mt.get() not in [x[0] for x in MT_CHOICES]:
+                    self.var_mt.set(MT_CHOICES[0][0])
+            except Exception:
+                pass
         if mode == "multi":
             cur_eng = self._multi_eng_code()
             self._multi_eng_label_to_code = {}
@@ -4494,6 +4698,19 @@ class KoeSubGUI(tk.Tk):
             self._refresh_multi_langs()
             self.asr_hint.configure(text=i18("多语言：先选识别引擎（括号内已标注优缺点，Whisper 快但安静段/伴奏处可能幻听或重复），再选源语言/翻译到/排布；只要原文时会跳过翻译。"))
             return
+        if mode == "ocr_tr":
+            for w in (self.cb_eng, self.cb_lang, self.cb_fmt, self.chk_song):
+                try:
+                    w.configure(state="disabled")
+                except Exception:
+                    pass
+            self.cb_mt.configure(values=[x[0] for x in OCR_MT_CHOICES], state="readonly")
+            if self.var_mt.get() not in [x[0] for x in OCR_MT_CHOICES]:
+                self.var_mt.set(OCR_MT_CHOICES[0][0])
+            self.cb_ocr_out.configure(values=[x[0] for x in OCR_OUTPUTS], state="readonly")
+            self.ocr_box.grid()
+            self.asr_hint.configure(text=i18("OCR 识别硬字幕/画面文字后翻译（适用于有日文对话框 + 中文翻译的视频）：『输出内容』选中日双语 → 日文顶部 + 中文底部；选中文单独 → 只出中文译文；选日文单独 → 只出日文原文、不翻译。"))
+            return
         if mode == "ocr":
             for w in (self.cb_eng, self.cb_lang, self.cb_fmt, self.cb_mt, self.chk_song):
                 try:
@@ -4501,7 +4718,7 @@ class KoeSubGUI(tk.Tk):
                 except Exception:
                     pass
             self.ocr_box.grid()
-            self.asr_hint.configure(text=i18("OCR 只识别硬字幕与画面文字；『OCR 语种包』选识别模型，『输出内容』选单独中文或日文+中文（双语硬字幕），输出同名 ASS / SRT。"))
+            self.asr_hint.configure(text=i18("OCR 只识别硬字幕与画面文字，不翻译；适用于有日文对话框 + 中文翻译的画面：『输出内容』选中日双语（日文顶部 + 中文底部）、中文单独或日文单独；在视频旁输出同名 ASS / SRT 原文。"))
             return
         vals = [i18(x[0]) for x in ENGINES]
         self.cb_eng.configure(values=vals, state="readonly")
@@ -4518,17 +4735,17 @@ class KoeSubGUI(tk.Tk):
                 self.cb_lang.configure(state="disabled")
             except Exception:
                 pass
-            track_opt = self.var_gal_track.get()
-            if track_opt == "中日双语-双轨对照":
-                self.asr_hint.configure(text=i18("双轨对比（中日双语）：最多四行——每轨都是日文在上、中文在下；ASR 在顶部（DefaultTop/Default），OCR 在底部（Default2/Default1 原粉色），处理单个视频。"))
-            elif track_opt == "单独日文对照":
-                self.asr_hint.configure(text=i18("双轨对比（单独日文）：不翻译，只保留 ASR 日文在顶部（DefaultTop）+ OCR 日文在底部（Default2），处理单个视频。"))
-            elif track_opt == "中文对照":
-                self.asr_hint.configure(text=i18("双轨对比（中文对照）：只保留中文——ASR 中文在顶部，OCR 中文（原 Default1 粉色）在底部，处理单个视频。"))
-            elif track_opt == "中文对照（底部）":
-                self.asr_hint.configure(text=i18("双轨对比（中文对照·底部）：两条都在底部——ASR 用 Default、OCR 用 Default1（原粉色），重叠时 ASR 自动抬到 OCR 上方，处理单个视频。"))
+            _track = dict(GAL_TRACK_CHOICES).get(self.var_gal_track.get(), "fuse")
+            if _track == "bi":
+                self.asr_hint.configure(text=i18("双轨对照（OCR / ASR 原文+译文）：最多四行——OCR 画面文字原文+译文、ASR 语音原文+译文各占一轨；ASR 在顶部，OCR 在底部，处理单个视频。"))
+            elif _track == "source":
+                self.asr_hint.configure(text=i18("双轨对照（只要原文）：不翻译，只保留 ASR 语音日文原文（顶部）+ OCR 画面文字原文（底部），处理单个视频。"))
+            elif _track == "zh":
+                self.asr_hint.configure(text=i18("双轨对照（只要译文）：只保留中文——ASR 语音译文在顶部，OCR 画面文字译文在底部，处理单个视频。"))
+            elif _track == "zh_bottom":
+                self.asr_hint.configure(text=i18("双轨对照（只要译文·都在底部）：ASR 译文与 OCR 译文都放在画面底部，重叠时 ASR 自动抬到 OCR 上方，处理单个视频。"))
             else:
-                self.asr_hint.configure(text=i18("OCR 与语音识别互补融合成一条字幕，处理单个视频；要分开对比请在上方「对比方式」选择双轨选项。"))
+                self.asr_hint.configure(text=i18("OCR 画面文字与 ASR 语音识别互补融合成一条字幕（原文+译文），处理单个视频；要分开对照请在上方「对比方式」选双轨选项。"))
         else:
             self.asr_hint.configure(text=i18("C2 最快，MOSS 最准，MOSS 快速兼顾速度与质量。"))
 
@@ -4887,6 +5104,7 @@ class KoeSubGUI(tk.Tk):
         ex = tk.Frame(lower, bg=C_BG)
         sbtn(ex, "导出 SRT", lambda: self._export_subtitle("srt"), primary=True).pack(side="left")
         sbtn(ex, "导出 ASS", lambda: self._export_subtitle("ass")).pack(side="left", padx=(6, 0))
+        sbtn(ex, "打开视频文件夹", self._open_video_folder).pack(side="left", padx=(6, 0))
         ex_opt = tk.Frame(lower, bg=C_BG)
         tk.Label(ex_opt, text="导出内容", bg=C_BG, fg=C_MUTED, font=F(9)).pack(side="left")
         self.var_export_style = tk.StringVar(
@@ -5080,6 +5298,10 @@ class KoeSubGUI(tk.Tk):
         if not path or not path.exists():
             return
         self.preview_video = path
+        try:
+            self._vocab_load_series_now()
+        except Exception:
+            pass
         self._frame_gen += 1
         self._frame_busy = False
         self._frame_pending = None
@@ -5729,9 +5951,24 @@ class KoeSubGUI(tk.Tk):
             return rx, ry, rw, rh
         return x0, y0, x1 - x0, y1 - y0
 
-    def _sub_cue_lines(self, txt: str, ja_top: bool = False):
-        """把一条字幕文本拆成要画的 (文本, 语言) 行列表。"""
+    def _sub_cue_lines(self, txt: str, ja_top: bool = False, flags=None):
+        """把一条字幕文本拆成要画的 (文本, 语言) 行列表。
+        flags 存在时逐行以音轨 flag 为准：0=原声/日文轨(顶部)，1=译文/中文轨(底部)。"""
         lines = []
+        raw_txt = str(txt).replace("\r\n", "\n").replace("\r", "\n").replace("\\N", "\n")
+        row_lines = [ln.strip() for ln in raw_txt.split("\n") if ln.strip()]
+        if flags and row_lines:
+            fl = normalize_cue_flags("\n".join(row_lines), flags)
+            only_src = all(int(f) == TRACK_SRC for f in fl)
+            # 单语日文（没有同时间轴中文对照）按普通字幕放底部；日文在顶部只用于中日对照
+            src_lang = "ja" if (not only_src or ja_top) else "zh"
+            for ln, f in zip(row_lines, fl):
+                lang = src_lang if int(f) == TRACK_SRC else "zh"
+                if lines and lines[-1][1] == lang:
+                    lines[-1] = (lines[-1][0] + "\n" + ln, lang)
+                else:
+                    lines.append((ln, lang))
+            return lines
         ja, zh = split_cue_languages(txt)
         if ja and zh and ja.strip() != zh.strip():
             lines.append((ja, "ja"))
@@ -5803,18 +6040,25 @@ class KoeSubGUI(tk.Tk):
             txt = str(cue[2]).strip()
             if not txt:
                 continue
-            ja_, zh_ = split_cue_languages(txt)
             key = (str(cue[0]), str(cue[1]))
-            if ja_ and not zh_:
-                pair_langs.setdefault(key, set()).add("ja")
-            elif zh_ and not ja_:
-                pair_langs.setdefault(key, set()).add("zh")
+            flags_ = cue_flags(cue)
+            if flags_:
+                flset = {"ja" if int(f) == 0 else "zh" for f in flags_}
+                if len(flset) == 1:
+                    pair_langs.setdefault(key, set()).update(flset)
+            else:
+                ja_, zh_ = split_cue_languages(txt)
+                if ja_ and not zh_:
+                    pair_langs.setdefault(key, set()).add("ja")
+                elif zh_ and not ja_:
+                    pair_langs.setdefault(key, set()).add("zh")
         for i in active:
             cue = self.preview_cues[i]
             txt = str(cue[2]).strip()
             if not txt:
                 continue
             dual_meta = None
+            cue_fl = cue_flags(cue)
             if len(cue) > 4 and cue[4]:
                 try:
                     meta = cue[4]
@@ -5839,13 +6083,14 @@ class KoeSubGUI(tk.Tk):
                 ja_, zh_ = split_cue_languages(txt)
                 ja_top = bool(ja_ and not zh_ and "zh" in pair_langs.get(
                     (str(cue[0]), str(cue[1])), set()))
-                lines = self._sub_cue_lines(txt, ja_top=ja_top)
+                lines = self._sub_cue_lines(txt, ja_top=ja_top, flags=cue_fl)
                 anchors = None
             if not lines:
                 continue
             items.append((i, lines, pos, anchors))
             sig_items.append((i, txt, tuple(pos) if pos else None,
-                              tuple(l[1] for l in lines), tuple(anchors) if anchors else None))
+                              tuple(l[1] for l in lines), tuple(anchors) if anchors else None,
+                              tuple(cue_fl) if cue_fl else None))
         if not items:
             _clear()
             return
@@ -5872,8 +6117,8 @@ class KoeSubGUI(tk.Tk):
         def _style(lang):
             return SUB_STYLES.get(lang) or SUB_STYLES["zh"]
 
-        def _font(s):
-            px_size = float(s.get("size", 48)) * k * max(0.5, float(s.get("scale_y", 100)) / 100.0)
+        def _font(s, factor=1.0):
+            px_size = float(s.get("size", 48)) * k * float(factor) * max(0.5, float(s.get("scale_y", 100)) / 100.0)
             pt = max(4, int(round(px_size / max(0.5, tk_sc))))
             fam = str(s.get("font") or "Microsoft YaHei")
             stl = []
@@ -5887,15 +6132,60 @@ class KoeSubGUI(tk.Tk):
                 stl.append("overstrike")
             return (fam, pt, " ".join(stl)) if stl else (fam, pt)
 
+        def _layout_block(text, style, max_w, max_h):
+            """按视频可见宽度折行并测量整块高度；过长时缩小字号，保证字幕完整落在视频画面内。"""
+            raw = str(text or "").replace("\r\n", "\n").replace("\r", "\n")
+            factor = 1.0
+            best = None
+            for _ in range(14):
+                fnt = _font(style, factor)
+                try:
+                    fo = tkfont.Font(root=c, font=fnt)
+                except Exception:
+                    fo = tkfont.Font(font=fnt)
+                rows = []
+                for para in raw.split("\n"):
+                    para = para.rstrip()
+                    if not para:
+                        rows.append("")
+                        continue
+                    cur = ""
+                    for ch in para:
+                        if cur and fo.measure(cur + ch) > max_w:
+                            rows.append(cur)
+                            cur = ch
+                        else:
+                            cur += ch
+                    if cur:
+                        rows.append(cur)
+                if not rows:
+                    rows = [""]
+                line_h = max(1, int(fo.metrics("linespace")))
+                total_h = line_h * len(rows)
+                widest = max((int(fo.measure(x)) for x in rows), default=0)
+                best = (fnt, "\n".join(rows), float(total_h), float(widest))
+                if widest <= max_w and total_h <= max_h:
+                    break
+                sw = max_w / max(1.0, float(widest))
+                sh = max_h / max(1.0, float(total_h))
+                nxt = factor * min(0.96, max(0.55, min(sw, sh)))
+                if abs(nxt - factor) < 0.005 or nxt < 0.22:
+                    break
+                factor = nxt
+            return best
+
         def _h(s):
             return float(s.get("size", 48)) * 1.15 * k * max(0.5, float(s.get("scale_y", 100)) / 100.0)
 
-        wrap = max(120, int(rw * 0.90))
+        # 字幕只能画在可见视频画面内（不能越到画布黑边/被裁掉）
+        wrap = max(40, int(vw * 0.92))
+        max_block_h = max(20.0, vh * 0.42)
         gap = max(2.0, rh * float(SUB_STYLES.get("gap", 10)) / 1080.0)
         for idx, lines, pos, anchors in items:
             prim_lang = "zh" if any(l == "zh" for _t, l in lines) else ("ja" if any(l == "ja" for _t, l in lines) else lines[0][1])
             prim_idx = next((ii for ii, (_t, l) in enumerate(lines) if l == prim_lang), 0)
-            hs = [_h(_style(l)) for _t, l in lines]
+            layouts = [_layout_block(tx_, _style(lg_), float(wrap), max_block_h) for tx_, lg_ in lines]
+            hs = [ly[2] for ly in layouts]
             ys = []
             x_cols = []
             if anchors:
@@ -5953,9 +6243,8 @@ class KoeSubGUI(tk.Tk):
                 yb = sum(ys) / len(ys)
 
             groups = []
-            for (text, lang), cy_ in zip(lines, ys):
+            for (text, lang), (fnt, draw_txt, _bh, _bw), cy_ in zip(lines, layouts, ys):
                 s_ = _style(lang)
-                fnt = _font(s_)
                 angle = _sf(s_.get("angle", 0))
                 ow_px = max(0.0, _sf(s_.get("outline_w", 0))) * k
                 sh_px = max(0.0, _sf(s_.get("shadow_w", 0))) * k
@@ -5970,7 +6259,7 @@ class KoeSubGUI(tk.Tk):
                             pass
                     return c.create_text(x_, y_, **kw)
 
-                main = _ct(text, s_.get("color", "#FFFFFF"), cx, cy_, "subov_text")
+                main = _ct(draw_txt, s_.get("color", "#FFFFFF"), cx, cy_, "subov_text")
                 group = [main]
                 if s_.get("opaque"):
                     bb = c.bbox(main) or (cx - 40, cy_ - 12, cx + 40, cy_ + 12)
@@ -5985,13 +6274,32 @@ class KoeSubGUI(tk.Tk):
                         for ox, oy in ((-rr, 0), (rr, 0), (0, -rr), (0, rr),
                                        (-rr * 0.7, -rr * 0.7), (rr * 0.7, -rr * 0.7),
                                        (-rr * 0.7, rr * 0.7), (rr * 0.7, rr * 0.7)):
-                            it = _ct(text, s_.get("outline", "#000000"), cx + ox, cy_ + oy, "subov_shadow")
+                            it = _ct(draw_txt, s_.get("outline", "#000000"), cx + ox, cy_ + oy, "subov_shadow")
                             c.tag_lower(it, main)
                             group.append(it)
                 if sh_px > 0.05:
-                    sh = _ct(text, s_.get("shadow", "#000000"), cx + sh_px, cy_ + sh_px, "subov_shadow")
+                    sh = _ct(draw_txt, s_.get("shadow", "#000000"), cx + sh_px, cy_ + sh_px, "subov_shadow")
                     c.tag_lower(sh, main)
                     group.append(sh)
+                # 兜底：实际 bbox 若仍越过视频可见区域，整体平移回画面内
+                bb0 = c.bbox(main)
+                if bb0:
+                    pad_v = 2.0
+                    dx = dy = 0.0
+                    if bb0[0] < vx + pad_v:
+                        dx = vx + pad_v - bb0[0]
+                    elif bb0[2] > vx + vw - pad_v:
+                        dx = (vx + vw - pad_v) - bb0[2]
+                    if bb0[1] < vy + pad_v:
+                        dy = vy + pad_v - bb0[1]
+                    elif bb0[3] > vy + vh - pad_v:
+                        dy = (vy + vh - pad_v) - bb0[3]
+                    if abs(dx) > 0.5 or abs(dy) > 0.5:
+                        for it in group:
+                            try:
+                                c.move(it, dx, dy)
+                            except Exception:
+                                pass
                 groups.append((group, main, s_.get("color", "#FFFFFF"), lang))
             if not pos:
                 for (text, lang), _cy, col, (group, gmain, _col, _lang) in zip(lines, ys, x_cols, groups):
@@ -6718,10 +7026,14 @@ class KoeSubGUI(tk.Tk):
 
     def _cue_row_values(self, i: int, c) -> tuple:
         st, en, tx = c[0], c[1], c[2]
-        return (i + 1, st, en, cue_cps(c), cue_style_label(tx), str(tx).replace("\n", " / "))
+        return (i + 1, st, en, cue_cps(c), cue_style_label(tx, cue_flags(c)), str(tx).replace("\n", " / "))
 
-    def _cue_row_tags(self, text) -> tuple:
-        lang = sub_lang_of_text(text)
+    def _cue_row_tags(self, cue_or_text, flags=None) -> tuple:
+        text = cue_or_text
+        if isinstance(cue_or_text, (list, tuple)) and len(cue_or_text) >= 3:
+            text = cue_or_text[2]
+            flags = cue_flags(cue_or_text)
+        lang = cue_lang_from_flags(flags) if flags else sub_lang_of_text(text)
         if lang not in getattr(self, "_row_colors", {}):
             lang = "zh"
         return (f"row_{lang}",)
@@ -6741,7 +7053,7 @@ class KoeSubGUI(tk.Tk):
                 if q and q not in str(tx).lower() and q not in str(st).lower() and q not in str(en).lower():
                     continue
                 iid = f"cue{i}"
-                self.tree.insert("", "end", iid=iid, values=self._cue_row_values(i, c), tags=self._cue_row_tags(tx))
+                self.tree.insert("", "end", iid=iid, values=self._cue_row_values(i, c), tags=self._cue_row_tags(c))
                 self._tree_map[iid] = i
                 shown += 1
                 if shown >= 5000:
@@ -6775,7 +7087,7 @@ class KoeSubGUI(tk.Tk):
             if iid not in self._tree_map:
                 continue
             try:
-                tags = ("active",) if i == idx else self._cue_row_tags(self.preview_cues[i][2])
+                tags = ("active",) if i == idx else self._cue_row_tags(self.preview_cues[i])
                 self.tree.item(iid, tags=tags)
             except Exception:
                 pass
@@ -6794,8 +7106,7 @@ class KoeSubGUI(tk.Tk):
         if not auto and self._preview_loaded_path == sub and self.preview_cues:
             return
         raw = parse_subtitle_file(sub)
-        self.preview_cues = [list(c[:3]) + [c[3] if len(c) > 3 else None]
-                             + ([c[4]] if len(c) > 4 else []) for c in raw]
+        self.preview_cues = [list(c) + [None] * max(0, 4 - len(c)) for c in raw]
         self._undo_stack.clear()
         self._redo_stack.clear()
         self._dirty = False
@@ -7148,8 +7459,12 @@ class KoeSubGUI(tk.Tk):
                 return False
         old_cue = self.preview_cues[idx]
         old_pos = old_cue[3] if len(old_cue) > 3 else None
-        new_cue = [sec_to_srt(a), sec_to_srt(b), text, old_pos]
-        if old_cue == new_cue:
+        new_cue = cue_update_text(old_cue, text)
+        new_cue[0] = sec_to_srt(a)
+        new_cue[1] = sec_to_srt(b)
+        new_cue[3] = old_pos
+        if (str(old_cue[0]) == str(new_cue[0]) and str(old_cue[1]) == str(new_cue[1])
+                and str(old_cue[2]) == str(new_cue[2])):
             if not auto:
                 self.var_status.set("内容没有变化")
             return False
@@ -7157,7 +7472,7 @@ class KoeSubGUI(tk.Tk):
         self.preview_cues[idx] = new_cue
         iid = f"cue{idx}"
         if hasattr(self, "tree") and iid in getattr(self, "_tree_map", {}):
-            self.tree.item(iid, values=self._cue_row_values(idx, new_cue), tags=self._cue_row_tags(text))
+            self.tree.item(iid, values=self._cue_row_values(idx, new_cue), tags=self._cue_row_tags(new_cue))
         else:
             self._render_preview()
         if not auto:
@@ -7204,7 +7519,7 @@ class KoeSubGUI(tk.Tk):
             pos = len(self.preview_cues)
             new_start = self._preview_time if self.preview_video else self._fallback_duration()
         self._push_undo()
-        self.preview_cues.insert(pos, [sec_to_srt(new_start), sec_to_srt(new_start + 2.0), "新字幕", None])
+        self.preview_cues.insert(pos, [sec_to_srt(new_start), sec_to_srt(new_start + 2.0), "新字幕", None, None, [TRACK_TRANS]])
         self._preview_selected = pos
         self._render_preview()
         self._select_idx(pos, seek=True)
@@ -7669,7 +7984,9 @@ class KoeSubGUI(tk.Tk):
             na = a if a < nb - 0.02 else max(0.0, nb - 0.5)
             label = "结束"
         self._push_undo()
-        self.preview_cues[idx] = [sec_to_srt(na), sec_to_srt(nb), cue[2], cue[3] if len(cue) > 3 else None]
+        nc = list(cue)
+        nc[0], nc[1] = sec_to_srt(na), sec_to_srt(nb)
+        self.preview_cues[idx] = nc
         self._after_cue_change(idx)
         self.var_status.set(f"第 {idx + 1} 条字幕{label}时间已设为 {self._fmt_ui_time(t)}")
 
@@ -7706,8 +8023,12 @@ class KoeSubGUI(tk.Tk):
             return
         self._push_undo()
         pos = cue[3] if len(cue) > 3 else None
-        self.preview_cues[idx] = [sec_to_srt(a), sec_to_srt(t), left, pos]
-        self.preview_cues.insert(idx + 1, [sec_to_srt(t), sec_to_srt(b), right, None])
+        left_cue = cue_update_text(cue, left)
+        left_cue[0], left_cue[1], left_cue[3] = sec_to_srt(a), sec_to_srt(t), pos
+        right_cue = cue_update_text(cue, right)
+        right_cue[0], right_cue[1], right_cue[3] = sec_to_srt(t), sec_to_srt(b), None
+        self.preview_cues[idx] = left_cue
+        self.preview_cues.insert(idx + 1, right_cue)
         self._after_cue_change(idx)
         self.var_status.set(f"已在 {self._fmt_ui_time(t)} 处拆分为第 {idx + 1}、{idx + 2} 两条")
 
@@ -7731,8 +8052,14 @@ class KoeSubGUI(tk.Tk):
         t1 = str(cur[2]).strip()
         t2 = str(nxt[2]).strip()
         merged = (t1 + "\n" + t2) if (t1 and t2 and t1 != t2) else (t1 or t2)
+        if t1 and t2 and t1 != t2:
+            merged_flags = (normalize_cue_flags(t1, cue_flags(cur))
+                            + normalize_cue_flags(t2, cue_flags(nxt)))
+        else:
+            merged_flags = normalize_cue_flags(merged, cue_flags(cur) or cue_flags(nxt))
         self._push_undo()
-        self.preview_cues[idx] = [cur[0], sec_to_srt(max(b1, b2)), merged, cur[3] if len(cur) > 3 else None]
+        self.preview_cues[idx] = [cur[0], sec_to_srt(max(b1, b2)), merged,
+                                  cur[3] if len(cur) > 3 else None, None, merged_flags]
         del self.preview_cues[idx + 1]
         self._after_cue_change(idx)
         self.var_status.set(f"已合并第 {idx + 1} 与第 {idx + 2} 条")
@@ -8007,7 +8334,9 @@ class KoeSubGUI(tk.Tk):
                 b = max(0.0, b + delta)
             if b <= a:
                 b = a + 0.5
-            self.preview_cues[i] = [sec_to_srt(a), sec_to_srt(b), c[2], c[3] if len(c) > 3 else None]
+            nc = list(c)
+            nc[0], nc[1] = sec_to_srt(a), sec_to_srt(b)
+            self.preview_cues[i] = nc
         self._after_cue_change(self._preview_selected)
         return len(targets)
 
@@ -8024,7 +8353,7 @@ class KoeSubGUI(tk.Tk):
             if find in tx:
                 count += tx.count(find)
                 tx = tx.replace(find, repl)
-            new_cues.append([c[0], c[1], tx, c[3] if len(c) > 3 else None])
+            new_cues.append(cue_update_text(c, tx))
         if count <= 0:
             return 0
         self._push_undo()
@@ -8196,18 +8525,34 @@ class KoeSubGUI(tk.Tk):
             raw = str(tx).replace("\r\n", "\n").replace("\r", "\n").strip()
             parts_txt = [p_.strip() for p_ in raw.split("\n") if p_.strip()] or [raw]
             orig_styles = groups[i][1] if i < len(groups) else []
-            if len(parts_txt) >= 2:
-                ja_t = parts_txt[0].replace("\n", r"\N")
-                zh_t = r"\N".join(parts_txt[1:])
+            flags = cue_flags(c)
+            if flags:
+                ja_s, zh_s = split_cue_by_flags(raw, flags)
+            elif len(parts_txt) >= 2:
+                ja_s, zh_s = parts_txt[0], "\n".join(parts_txt[1:])
+            else:
+                ja_s, zh_s = split_cue_languages(raw)
+            ja_lines = [x for x in ja_s.split("\n") if x.strip()]
+            zh_lines = [x for x in zh_s.split("\n") if x.strip()]
+            ov_ja = ov_zh = ""
+            if pos:
+                ov_ja = "{\\an5\\pos(%d,%d)}" % (int(pos[0]), int(pos[1]) - 26)
+                ov_zh = "{\\an5\\pos(%d,%d)}" % (int(pos[0]), int(pos[1]) + 26)
+            if ja_lines and zh_lines:
+                ja_t = r"\N".join(ja_lines)
+                zh_t = r"\N".join(zh_lines)
                 s_ja = orig_styles[0] if orig_styles else (ja_style or "Default")
                 s_zh = orig_styles[1] if len(orig_styles) >= 2 else (zh_style or s_ja)
-                if pos:
-                    ov_ja = "{\\an5\\pos(%d,%d)}" % (int(pos[0]), int(pos[1]) - 26)
-                    ov_zh = "{\\an5\\pos(%d,%d)}" % (int(pos[0]), int(pos[1]) + 26)
-                else:
-                    ov_ja = ov_zh = ""
                 new_dialogues.append("Dialogue: 1,%s,%s,%s,,0,0,0,,%s%s" % (t0, t1, s_ja, ov_ja, ja_t))
                 new_dialogues.append("Dialogue: 0,%s,%s,%s,,0,0,0,,%s%s" % (t0, t1, s_zh, ov_zh, zh_t))
+            elif ja_lines:
+                s_ja = orig_styles[0] if orig_styles else (ja_style or "Default")
+                ov = ov_ja if pos else ""
+                new_dialogues.append("Dialogue: 1,%s,%s,%s,,0,0,0,,%s%s" % (t0, t1, s_ja, ov, r"\N".join(ja_lines)))
+            elif zh_lines:
+                s_zh = orig_styles[0] if orig_styles else (zh_style or ja_style or "Default")
+                ov = ov_zh if pos else ""
+                new_dialogues.append("Dialogue: 0,%s,%s,%s,,0,0,0,,%s%s" % (t0, t1, s_zh, ov, r"\N".join(zh_lines)))
             else:
                 s0 = orig_styles[0] if orig_styles else (zh_style or ja_style or "Default")
                 ov = "{\\an5\\pos(%d,%d)}" % (int(pos[0]), int(pos[1])) if pos else ""
@@ -9463,6 +9808,24 @@ class KoeSubGUI(tk.Tk):
         except Exception:
             pass
 
+    def _on_hide_txt_json_toggled(self):
+        on = bool(self.var_hide_txt_json.get())
+        GUI_PREFS["hide_txt_json"] = on
+        try:
+            cfg = read_config()
+            cfg.setdefault("gui", {})["hide_txt_json"] = on
+            save_config(cfg)
+        except Exception:
+            pass
+        try:
+            self._vocab_reload_catalog()
+        except Exception:
+            pass
+        try:
+            self.var_status.set("已" + ("隐藏" if on else "显示") + " TXT / JSON 词表项（后续也不再自动生成）")
+        except Exception:
+            pass
+
     def _save_appearance(self):
         try:
             size = int(self.var_font_size.get())
@@ -9479,6 +9842,7 @@ class KoeSubGUI(tk.Tk):
         g["pet_company"] = bool(self.var_pet_company.get())
         g["pet_scale"] = _choice_key(PET_SCALE_CHOICES, self.var_pet_scale.get(), "m")
         g["custom_cursor"] = bool(self.var_custom_cursor.get())
+        g["hide_txt_json"] = bool(self.var_hide_txt_json.get())
         g["theme"] = dict(THEME_CHOICES).get(self.var_theme_label.get(), "studio")
         try:
             save_config(cfg)
@@ -9510,6 +9874,7 @@ class KoeSubGUI(tk.Tk):
         self.var_pet_company.set(True)
         self.var_pet_scale.set(i18("中"))
         self.var_custom_cursor.set(True)
+        self.var_hide_txt_json.set(False)
         self.var_theme_label.set(i18(THEME_CHOICES[0][0]))
         self._update_theme_swatches()
         self.var_font_family.set(_DEFAULT_UI_FONT)
@@ -9630,7 +9995,8 @@ class KoeSubGUI(tk.Tk):
         cn_hdr = {"原文", "译文", "原句", "译句", "错", "对", "错误", "正确", "错误文本", "正确文本",
                   "备注", "备注/语境", "日文", "中文", "说明", "来源", "错听文本", "正确日文",
                   "中文名", "日文名", "英文名/罗马名", "英文名", "罗马名", "中文译名", "别名",
-                  "适用范围", "文本", "替换", "分类", "类型", "匹配方式", "启用"}
+                  "适用范围", "文本", "替换", "分类", "类型", "匹配方式", "启用",
+                  "日文原文", "错误译文", "错听写法", "错听/错字", "正确写法", "错", "错听"}
         ascii_hdr = {"ja", "zh", "bad", "good", "note", "mode", "ratio", "src", "dst", "from", "to",
                      "a", "b", "jp", "type", "lang", "source", "text", "scope_type", "scope_value", "hits",
                      "series_key", "ja_key", "series_id", "canonical", "alias", "group_id", "source_line",
@@ -9676,8 +10042,8 @@ class KoeSubGUI(tk.Tk):
             data = data[:max_rows]
         return {"bom": bom, "comments": comments, "header": header, "rows": data}
 
-    def _vocab_item(self, group: str, fmt: str, key: str, label: str, path: Path, desc: str, nsfw: bool = False) -> dict:
-        return {"group": group, "fmt": fmt, "key": key, "label": label, "path": Path(path), "desc": desc, "nsfw": nsfw}
+    def _vocab_item(self, group: str, fmt: str, key: str, label: str, path: Path, desc: str, nsfw: bool = False, editable_xlsx: bool = False) -> dict:
+        return {"group": group, "fmt": fmt, "key": key, "label": label, "path": Path(path), "desc": desc, "nsfw": nsfw, "editable_xlsx": editable_xlsx}
 
     def _vocab_catalog(self) -> list[dict]:
         vr = self._vocab_root()
@@ -9697,9 +10063,9 @@ class KoeSubGUI(tk.Tk):
             self._vocab_item("翻译术语库", "table", "words_ext", "扩展词表（大）", vr / "out" / "words_ext.tsv", "日语词典扩展词表（日文 → 读音/中文）。"),
             self._vocab_item("翻译术语库", "table", "tm", "翻译记忆 tm.tsv（大）", vr / "out" / "tm.tsv", "翻译记忆库（日文 → 中文句对），供翻译时参考。"),
             # ---- 日语纠错库
-            self._vocab_item("日语纠错库（识别 / OCR）", "table", "asr_fix_all", "全局识别纠错", vr / "asr_fix_all.tsv", "语音识别结果全局替换：错误文<TAB>正确文（每行一条，# 开头为注释）。"),
+            self._vocab_item("日语纠错库（识别 / OCR）", "table", "asr_fix_all", "全局识别纠错", vr / "asr_fix_all.xlsx", "语音识别结果全局替换：错听/错字 → 正确写法；界面可直接增删改查，保存为带格式 xlsx。", editable_xlsx=True),
             self._vocab_item("日语纠错库（识别 / OCR）", "table", "asr_fixes", "ASR 纠错（带作用域）", L / "asr_fixes.tsv", "带 scope_type / scope_value 的识别纠错，只在对应作用域内生效。"),
-            self._vocab_item("日语纠错库（识别 / OCR）", "table", "ocr_fix_global", "OCR 全局形近字纠错", vr / "ocr_fix_global.tsv", "OCR 硬字幕识别的形近字 / 乱码修正：错误文本<TAB>正确文本（# 开头为注释）。"),
+            self._vocab_item("日语纠错库（识别 / OCR）", "table", "ocr_fix_global", "OCR 全局形近字纠错", vr / "ocr_fix_global.xlsx", "OCR 硬字幕识别的形近字 / 乱码修正：错听/错字 → 正确写法；界面可直接编辑。", editable_xlsx=True),
             self._vocab_item("日语纠错库（识别 / OCR）", "table", "ocr_fix_xlsx", "纠错表.xlsx", vr / "纠错表.xlsx", "表格形式的纠错表（xlsx）：界面只读预览，点击「打开当前文件」用系统表格软件编辑后重新加载。"),
             self._vocab_item("日语纠错库（识别 / OCR）", "table", "japan_dict", "日语词典 japan_dict.txt", vr / "japan_dict.txt", "日语词典（每行一条），供分词/纠错参考。"),
             # ---- NSFW 词库
@@ -9720,21 +10086,71 @@ class KoeSubGUI(tk.Tk):
             # ---- 角色 / 系列术语库（Bangumi 官方角色名与专名）
             self._vocab_item("角色 / 系列术语库", "table", "series_terms", "角色 / 系列术语库（大）", vr / "characters" / "series_terms.tsv", "各番角色名与专有名词（series_id → 日文 / 中文 → 类型）。"),
         ]
+        # ---- 番剧词库（每番 terms.xlsx / asr_fix.xlsx，GUI 直接编辑）
+        series_items = []
+        sroot = vr / "series"
+        try:
+            if sroot.is_dir():
+                dirs = []
+                for d in sorted(sroot.iterdir()):
+                    if not d.is_dir() or d.name == "_dirs":
+                        continue
+                    if d.name == "_未识别":
+                        for u in sorted(d.iterdir()):
+                            if u.is_dir():
+                                dirs.append((u, "未识别 · " + u.name.split("__")[0], str(u.relative_to(sroot))))
+                    else:
+                        dirs.append((d, d.name, d.name))
+                for d, disp, rel in dirs:
+                    tp, fp = d / "terms.xlsx", d / "asr_fix.xlsx"
+                    sp = d / "sentences.xlsx"
+                    if not tp.exists() and not fp.exists() and not sp.exists():
+                        continue
+                    for _kind, _path, _suffix, _desc in (
+                        ("terms", tp, "术语", "列：日文原文 / 中文译名 / 错误译文 / 错听写法。写好日文原文+中文译名即为固定译名；错听写法多个用英文逗号。界面可直接增删改查，保存为带格式 xlsx。"),
+                        ("asr_fix", fp, "识别纠错", "列：错听/错字 → 正确写法。长词优先；错听整词写成正确日文，保存后下次识别/重跑立即生效。界面可直接增删改查，保存为带格式 xlsx。"),
+                        ("sentences", sp, "指定句子翻译", "列：日文原文 / 中文译文。人工指定句子或短语的翻译；整句命中直接采用，短语在翻译前直替换，优先于模型和普通术语；不参与 ASR 日文纠错。界面可直接增删改查并保存。"),
+                    ):
+                        _it = self._vocab_item(
+                            "番剧词库（每番可直接编辑）", "table", "series::%s::%s" % (rel, _kind),
+                            "%s · %s" % (disp, _suffix), _path, _desc, editable_xlsx=True)
+                        _it["series_rel"] = rel
+                        _it["series_name"] = disp
+                        series_items.append(_it)
+        except Exception:
+            pass
+        if series_items:
+            try:
+                at = next(i for i, it in enumerate(items) if it.get("group") == "翻译风格与语料")
+            except StopIteration:
+                at = len(items)
+            items[at:at] = series_items
+
         cdir = self._vocab_custom_dir()
         try:
             for p in sorted(cdir.glob("*")):
-                if p.is_file() and p.suffix.lower() in (".tsv", ".txt", ".md"):
+                if p.is_file() and p.suffix.lower() in (".tsv", ".xlsx", ".txt", ".md"):
+                    is_txt = p.suffix.lower() in (".txt", ".md")
                     items.append(self._vocab_item(
-                        "自定义词表", "text" if p.suffix.lower() in (".txt", ".md") else "table",
+                        "自定义词表", "text" if is_txt else "table",
                         "custom::" + p.name, p.stem, p,
-                        "自己新增的词表（init/vocab/custom/）。可自由增删改查；如需参与识别/翻译，把条目整理进上方对应的纠错库或术语库。"))
+                        "自己新增的词表（init/vocab/custom/）。可自由增删改查；如需参与识别/翻译，把条目整理进上方对应的纠错库或术语库。",
+                        editable_xlsx=(p.suffix.lower() == ".xlsx")))
         except Exception:
             pass
+        if bool(GUI_PREFS.get("hide_txt_json", False)):
+            items = [it for it in items
+                     if Path(str(it.get("path") or "")).suffix.lower() not in (".txt", ".json")]
         return items
 
     def _build_glossary_page(self):
         page = self._make_page("glossary")
         self._vocab_items = {}
+        self._vocab_full_catalog = []
+        self._vocab_visible_series = list(GUI_PREFS.get("vocab_visible_series") or [])
+        self._vocab_hidden_globals = set(GUI_PREFS.get("vocab_hidden_globals") or [])
+        self._vocab_detected_series = None
+        self._vocab_last_auto_series = None
         self._vocab_nav_map = []
         self._vocab_current = None
         self._vocab_all = []
@@ -9760,6 +10176,15 @@ class KoeSubGUI(tk.Tk):
         lh.pack(fill="x", padx=10, pady=(8, 4))
         tk.Label(lh, text="词表导航", bg=C_CARD, fg=C_TEXT, font=F(10, True)).pack(side="left")
         self._button(lh, "⟳", self._vocab_reload_catalog, kind="ghost", padx=6, pady=1).pack(side="right")
+        selbar = tk.Frame(left, bg=C_SOFT, highlightbackground=C_BORDER, highlightthickness=1)
+        selbar.pack(fill="x", padx=8, pady=(0, 6))
+        tk.Label(selbar, text="当前番剧", bg=C_SOFT, fg=C_MUTED, font=F(8), anchor="w").pack(fill="x", padx=8, pady=(6, 0))
+        self.vocab_cur_series_var = tk.StringVar(value="未加载视频 · 请手动选择")
+        tk.Label(selbar, textvariable=self.vocab_cur_series_var, bg=C_SOFT, fg=C_TEXT,
+                 font=F(9, True), anchor="w", justify="left", wraplength=208).pack(fill="x", padx=8, pady=(2, 4))
+        self._button(selbar, "🔍 选择番剧 / 管理全局…", self._vocab_open_picker, kind="primary", padx=6, pady=4).pack(fill="x", padx=8, pady=(0, 4))
+        tk.Label(selbar, text="番剧和全局词表都可单独显示/隐藏\n未加载视频时点上面搜索选择", bg=C_SOFT, fg=C_MUTED,
+                 font=F(7), anchor="w", justify="left").pack(fill="x", padx=8, pady=(0, 6))
         navwrap = tk.Frame(left, bg=C_CARD)
         navwrap.pack(fill="both", expand=True, padx=6, pady=(0, 6))
         self.vocab_nav = tk.Listbox(navwrap, bg=C_CARD, fg=C_TEXT, font=F(9), relief="flat", bd=0, highlightthickness=0,
@@ -9818,14 +10243,420 @@ class KoeSubGUI(tk.Tk):
 
         self._vocab_reload_catalog()
 
+    def _vocab_series_meta(self):
+        out = {}
+        for it in getattr(self, "_vocab_full_catalog", []) or []:
+            rel = it.get("series_rel")
+            if rel and rel not in out:
+                out[rel] = it.get("series_name") or rel
+        return out
+
+    def _vocab_current_video_probe(self):
+        """取当前已加载视频/目标路径；目录则取其中第一个视频或构造探针文件以保留文件夹名。"""
+        cand = []
+        for attr in ("preview_video", "current_file"):
+            p = getattr(self, attr, None)
+            try:
+                if isinstance(p, Path) and p.suffix.lower() in VIDEO_EXT:
+                    cand.append(p)
+            except Exception:
+                pass
+        try:
+            raw = self.var_target.get().strip().strip('"')
+        except Exception:
+            raw = ""
+        if raw:
+            try:
+                p = Path(raw)
+                if p.suffix.lower() in VIDEO_EXT:
+                    cand.append(p)
+                elif p.is_dir():
+                    vids = sorted((x for x in p.iterdir() if x.is_file() and x.suffix.lower() in VIDEO_EXT),
+                                  key=lambda x: x.name.lower())
+                    cand.append(vids[0] if vids else (p / "__vocab_probe__.mp4"))
+            except Exception:
+                pass
+        try:
+            lt = getattr(self, "last_target", None)
+            if isinstance(lt, Path):
+                if lt.suffix.lower() in VIDEO_EXT:
+                    cand.append(lt)
+                elif lt.is_dir():
+                    vids = sorted((x for x in lt.iterdir() if x.is_file() and x.suffix.lower() in VIDEO_EXT),
+                                  key=lambda x: x.name.lower())
+                    cand.append(vids[0] if vids else (lt / "__vocab_probe__.mp4"))
+        except Exception:
+            pass
+        return cand[0] if cand else None
+
+    def _vocab_detect_current_series(self, probe):
+        if not probe:
+            return None
+        try:
+            vr = self._vocab_root()
+            if str(vr) not in sys.path:
+                sys.path.insert(0, str(vr))
+            import series_terms as _ST
+            entry, _cands, _how = _ST._find_entry(str(probe))
+            if not entry:
+                return None
+            sroot = vr / "series"
+            existing = {}
+            try:
+                if sroot.is_dir():
+                    for d in sroot.iterdir():
+                        if d.is_dir() and d.name not in ("_dirs", "_未识别"):
+                            existing[d.name] = d.name
+            except Exception:
+                existing = {}
+            rel = None
+            for nm in (entry.get("canonical"), entry.get("id")):
+                nm = str(nm or "").strip()
+                if not nm:
+                    continue
+                if nm in existing:
+                    rel = nm
+                    break
+                safe = _ST._safe(nm)
+                if safe in existing:
+                    rel = safe
+                    break
+            if rel is None:
+                nm = str(entry.get("canonical") or entry.get("id") or "").strip()
+                if not nm:
+                    return None
+                rel = _ST._safe(nm)
+            folder = sroot / rel
+            try:
+                if not folder.exists() or not all((folder / fn).exists() for fn in ("terms.xlsx", "asr_fix.xlsx", "sentences.xlsx")):
+                    _ST.ensure_vocab_files(folder, rel, fallback=bool(entry.get("_folder_fallback")))
+            except Exception:
+                pass
+            return rel
+        except Exception:
+            return None
+
+    def _vocab_save_prefs(self):
+        try:
+            GUI_PREFS["vocab_visible_series"] = list(self._vocab_visible_series)
+            GUI_PREFS["vocab_hidden_globals"] = sorted(self._vocab_hidden_globals)
+            cfg = read_config()
+            g = cfg.setdefault("gui", {})
+            g["vocab_visible_series"] = list(self._vocab_visible_series)
+            g["vocab_hidden_globals"] = sorted(self._vocab_hidden_globals)
+            save_config(cfg)
+        except Exception:
+            pass
+
+    def _vocab_update_selector_summary(self):
+        var = getattr(self, "vocab_cur_series_var", None)
+        if var is None:
+            return
+        det = getattr(self, "_vocab_detected_series", None)
+        meta = self._vocab_series_meta()
+        if det:
+            disp = meta.get(det, det)
+            vis = det in (self._vocab_visible_series or [])
+            txt = "当前番剧：" + disp + ("" if vis else "（已隐藏）")
+        else:
+            vis = [x for x in (self._vocab_visible_series or []) if x]
+            if vis:
+                txt = "未加载视频 · 已选：" + meta.get(vis[0], vis[0])
+                if len(vis) > 1:
+                    txt += " 等 %d 部" % len(vis)
+            else:
+                txt = "未加载视频 · 请手动选择"
+        try:
+            var.set(txt[:90])
+        except Exception:
+            pass
+
+    def _vocab_sync_current_series(self):
+        probe = self._vocab_current_video_probe()
+        pkey = str(probe) if probe else ""
+        if getattr(self, "_vocab_probe_key", None) != pkey:
+            self._vocab_probe_key = pkey
+            self._vocab_detected_series = self._vocab_detect_current_series(probe) if probe else None
+        rel = getattr(self, "_vocab_detected_series", None)
+        if rel and rel != getattr(self, "_vocab_last_auto_series", None):
+            if rel not in self._vocab_visible_series:
+                self._vocab_visible_series.append(rel)
+            self._vocab_last_auto_series = rel
+            self._vocab_save_prefs()
+        self._vocab_update_selector_summary()
+
+    def _vocab_on_page_shown(self):
+        if not getattr(self, "vocab_nav", None):
+            return
+        try:
+            if not self.vocab_nav.winfo_exists():
+                return
+        except Exception:
+            return
+        probe = self._vocab_current_video_probe()
+        if str(probe or "") != str(getattr(self, "_vocab_probe_key", "") or ""):
+            self._vocab_probe_key = None
+            self._vocab_reload_catalog()
+        else:
+            self._vocab_update_selector_summary()
+
+    def _vocab_load_series_now(self):
+        """加载视频后若正在看词库页，立即同步当前番剧。"""
+        try:
+            self._vocab_probe_key = None
+            self._vocab_detected_series = None
+            if getattr(self, "_current_page", None) == "glossary" and getattr(self, "vocab_nav", None) is not None:
+                self._vocab_reload_catalog()
+        except Exception:
+            pass
+
+    def _vocab_set_iid_visible(self, iid: str, show: bool):
+        if iid.startswith("s::"):
+            rel = iid[3:]
+            if show:
+                if rel not in self._vocab_visible_series:
+                    self._vocab_visible_series.append(rel)
+            else:
+                self._vocab_visible_series = [x for x in self._vocab_visible_series if x != rel]
+        elif iid.startswith("g::"):
+            key = iid[3:]
+            if show:
+                self._vocab_hidden_globals.discard(key)
+            else:
+                self._vocab_hidden_globals.add(key)
+
+    def _vocab_open_picker(self):
+        win_old = getattr(self, "_vocab_picker_win", None)
+        if win_old is not None:
+            try:
+                if win_old.winfo_exists():
+                    win_old.lift()
+                    win_old.focus_set()
+                    return
+            except Exception:
+                self._vocab_picker_win = None
+        if getattr(self, "_vocab_dirty", False):
+            ans = messagebox.askyesnocancel("术语库", "当前词表有未保存的修改，是否保存后再打开选择器？\n「是」保存并继续 · 「否」放弃修改 · 「取消」留在当前词表")
+            if ans is None:
+                return
+            if ans and not self._vocab_save():
+                return
+            self._vocab_dirty = False
+        self._vocab_reload_catalog()
+        full = list(getattr(self, "_vocab_full_catalog", []) or [])
+        top = tk.Toplevel(self)
+        self._vocab_picker_win = top
+        top.title("选择显示的番剧 / 全局词表")
+        top.configure(bg=C_CARD)
+        top.transient(self)
+        top.grab_set()
+        def close():
+            try:
+                top.grab_release()
+            except Exception:
+                pass
+            self._vocab_picker_win = None
+            top.destroy()
+        top.protocol("WM_DELETE_WINDOW", close)
+        body = tk.Frame(top, bg=C_CARD)
+        body.pack(fill="both", expand=True, padx=14, pady=12)
+        tk.Label(body, text="搜索番名 / 全局词表名；点任意一行任意位置即可切换显示/隐藏（Ctrl / Shift 可多选后批量操作）。加载视频后会自动显示当前番剧（★）。",
+                 bg=C_CARD, fg=C_MUTED, font=F(9), anchor="w", justify="left").pack(fill="x")
+        sv = tk.StringVar()
+        ent = tk.Entry(body, textvariable=sv, font=F(10), relief="solid", bd=1, highlightthickness=0)
+        ent.pack(fill="x", pady=(6, 8), ipady=4)
+        lw = tk.Frame(body, bg=C_CARD)
+        lw.pack(fill="both", expand=True)
+        cols = ("state", "kind", "name")
+        try:
+            tstyle = ttk.Style(top)
+            tstyle.configure("VocabPicker.Treeview", font=F(10), rowheight=36)
+            tstyle.configure("VocabPicker.Treeview.Heading", font=F(10))
+        except Exception:
+            pass
+        tv = ttk.Treeview(lw, columns=cols, show="headings", selectmode="extended", height=20,
+                          style="VocabPicker.Treeview")
+        tv.heading("state", text="")
+        tv.heading("kind", text="类别")
+        tv.heading("name", text="番剧 / 全局词表")
+        tv.column("state", width=52, minwidth=46, anchor="center", stretch=False)
+        tv.column("kind", width=190, minwidth=140, anchor="w", stretch=False)
+        tv.column("name", width=600, minwidth=300, anchor="w", stretch=True)
+        vsb = ttk.Scrollbar(lw, orient="vertical", command=tv.yview)
+        tv.configure(yscrollcommand=vsb.set)
+        vsb.pack(side="right", fill="y")
+        tv.pack(side="left", fill="both", expand=True)
+        status_var = tk.StringVar()
+        def refresh(preserve=None, select_current=False):
+            old_sel = list(preserve) if preserve is not None else list(tv.selection())
+            try:
+                tv.delete(*tv.get_children())
+            except Exception:
+                pass
+            q = sv.get().strip().lower()
+            series = []
+            seen = set()
+            for it in full:
+                rel = it.get("series_rel")
+                if rel and rel not in seen:
+                    seen.add(rel)
+                    series.append((rel, it.get("series_name") or rel))
+            series.sort(key=lambda x: x[0].casefold())
+            n_series = 0
+            for rel, disp in series:
+                if q and q not in disp.lower() and q not in rel.lower():
+                    continue
+                vis = rel in self._vocab_visible_series
+                star = "★ " if rel == getattr(self, "_vocab_detected_series", None) else ""
+                try:
+                    tv.insert("", "end", iid="s::" + rel,
+                              values=("☑" if vis else "☐", "番剧词库", star + disp))
+                    n_series += 1
+                except Exception:
+                    pass
+            n_global = 0
+            for it in full:
+                key = str(it.get("key") or "")
+                if key.startswith("series::"):
+                    continue
+                if q and q not in str(it.get("label") or "").lower() and q not in str(it.get("group") or "").lower() and q not in key.lower():
+                    continue
+                vis = key not in self._vocab_hidden_globals
+                try:
+                    tv.insert("", "end", iid="g::" + key,
+                              values=("☑" if vis else "☐", "全局 · " + str(it.get("group") or ""), it.get("label") or key))
+                    n_global += 1
+                except Exception:
+                    pass
+            keep = []
+            for iid in old_sel:
+                if tv.exists(iid):
+                    keep.append(iid)
+            if keep:
+                tv.selection_set(keep)
+                tv.see(keep[0])
+            elif select_current and getattr(self, "_vocab_detected_series", None):
+                ciid = "s::" + self._vocab_detected_series
+                if tv.exists(ciid):
+                    tv.selection_set(ciid)
+                    tv.see(ciid)
+            status_var.set("搜索到 %d 项（番剧 %d 部，全局词表 %d 项）" % (n_series + n_global, n_series, n_global))
+        def apply_one(iid, show):
+            self._vocab_set_iid_visible(iid, show)
+        def apply_selected(show):
+            sel = list(tv.selection())
+            if not sel:
+                messagebox.showinfo("词库显示", "请先在列表中选择一项或多项（Ctrl / Shift 可多选）。", parent=top)
+                return
+            for iid in sel:
+                apply_one(iid, show)
+            self._vocab_save_prefs()
+            self._vocab_reload_catalog()
+            refresh(preserve=sel)
+        def toggle_row(_e=None):
+            iid = tv.identify_row(_e.y) if _e is not None else ""
+            if _e is not None:
+                try:
+                    region = tv.identify_region(_e.x, _e.y)
+                    if region not in ("cell", "tree"):
+                        return "break"
+                except Exception:
+                    pass
+            if not iid and _e is not None:
+                iid = tv.focus()
+            if not iid:
+                return "break"
+            # 单击整行任意位置切换该行显示/隐藏（不再要求精准点小勾选框或双击）
+            if iid.startswith("s::"):
+                cur_vis = iid[3:] in self._vocab_visible_series
+            elif iid.startswith("g::"):
+                cur_vis = iid[3:] not in self._vocab_hidden_globals
+            else:
+                cur_vis = False
+            apply_one(iid, not cur_vis)
+            self._vocab_save_prefs()
+            self._vocab_reload_catalog()
+            refresh()
+            return "break"
+        def show_current_only():
+            det = getattr(self, "_vocab_detected_series", None)
+            if not det:
+                messagebox.showinfo("词库显示", "当前没有检测到加载视频的番名；请先加载视频，或在列表里手动选择。", parent=top)
+                return
+            self._vocab_visible_series = [det]
+            self._vocab_save_prefs()
+            self._vocab_reload_catalog()
+            refresh(preserve=["s::" + det])
+        ent.bind("<KeyRelease>", lambda _e: refresh())
+        tv.bind("<ButtonRelease-1>", toggle_row)
+        tv.bind("<Return>", toggle_row)
+        top.bind("<Escape>", lambda _e: close())
+        bar = tk.Frame(body, bg=C_CARD)
+        bar.pack(fill="x", pady=(8, 0))
+        self._button(bar, "显示选中", lambda: apply_selected(True), kind="primary").pack(side="left")
+        self._button(bar, "隐藏选中", lambda: apply_selected(False)).pack(side="left", padx=(6, 0))
+        self._button(bar, "仅显示当前番剧", show_current_only, kind="ghost").pack(side="left", padx=(6, 0))
+        hide_var = tk.BooleanVar(value=bool(GUI_PREFS.get("hide_txt_json", False)))
+        def toggle_hide_txt_json():
+            on = bool(hide_var.get())
+            GUI_PREFS["hide_txt_json"] = on
+            try:
+                cfg = read_config()
+                cfg.setdefault("gui", {})["hide_txt_json"] = on
+                save_config(cfg)
+            except Exception:
+                pass
+            if hasattr(self, "var_hide_txt_json"):
+                try:
+                    self.var_hide_txt_json.set(on)
+                except Exception:
+                    pass
+            self._vocab_reload_catalog()
+            refresh()
+        NiceCheck(bar, text="不显示 TXT / JSON（不再生成）", variable=hide_var,
+                  command=toggle_hide_txt_json, bg=C_CARD, activebackground=C_CARD, fg=C_TEXT,
+                  selectcolor=C_ACCENT, font=F(9), anchor="w", cursor="hand2").pack(side="left", padx=(12, 0))
+        self._button(bar, "关闭", close, kind="ghost").pack(side="right")
+        tk.Label(body, textvariable=status_var, bg=C_CARD, fg=C_MUTED, font=F(8), anchor="w").pack(fill="x", pady=(6, 0))
+        self._center_toplevel(top, width=960, height=720, min_w=760, min_h=560)
+        refresh(select_current=True)
+        ent.focus_set()
+
     def _vocab_reload_catalog(self, select_key: str | None = None):
         if not hasattr(self, "vocab_nav") or not self.vocab_nav.winfo_exists():
             return
         cur = select_key or getattr(self, "_vocab_current", None)
-        _all_items = self._vocab_catalog()
+        self._vocab_sync_current_series()
+        _full_items = self._vocab_catalog()
         if not self._nsfw_on():
-            _all_items = [it for it in _all_items if not it.get("nsfw")]
+            _full_items = [it for it in _full_items if not it.get("nsfw")]
+        self._vocab_full_catalog = list(_full_items)
+        vis = set(getattr(self, "_vocab_visible_series", []) or [])
+        hidden = set(getattr(self, "_vocab_hidden_globals", set()) or set())
+        _all_items = []
+        for it in _full_items:
+            key = str(it.get("key") or "")
+            if key.startswith("series::"):
+                if it.get("series_rel") in vis:
+                    _all_items.append(it)
+            elif key not in hidden:
+                _all_items.append(it)
         self._vocab_items = {it["key"]: it for it in _all_items}
+        self._vocab_update_selector_summary()
+        if not self._vocab_items:
+            self._vocab_current = None
+            self._vocab_nav_map = []
+            lb = self.vocab_nav
+            lb.delete(0, "end")
+            lb.insert("end", "")
+            lb.insert("end", "（当前没有显示任何词表）")
+            lb.insert("end", "点上方「选择番剧 / 管理全局…」")
+            self.vocab_title_var.set("词表导航")
+            self.vocab_path_var.set("")
+            self.vocab_desc_var.set("未显示任何词表。点击左侧上方按钮搜索并选择要显示的番剧或全局词表。")
+            self._vocab_show_text("当前没有显示任何词表。\n\n点击左侧「🔍 选择番剧 / 管理全局…」搜索并显示。", editable=False)
+            self.vocab_status_var.set("未显示词表")
+            return
         if cur and cur not in self._vocab_items:
             cur = None
             self._vocab_current = None
@@ -9932,7 +10763,11 @@ class KoeSubGUI(tk.Tk):
             self._vocab_load_table(item, path)
         elif suffix == ".xlsx":
             self._vocab_load_table(item, path)
-            self.vocab_status_var.set("xlsx 表格（只读预览）：可用「打开当前文件」在 Excel / WPS 中编辑后重新加载")
+            if getattr(self, "_vocab_editable", False):
+                self._vocab_readonly_note = ""
+                self.vocab_status_var.set("xlsx 表格：可直接双击编辑 / 新增 / 删除，点「保存修改」写回（保留居中与自适应列宽格式）")
+            else:
+                self.vocab_status_var.set("xlsx 表格（只读预览）：可用「打开当前文件」在 Excel / WPS 中编辑后重新加载")
         elif suffix == ".py":
             self._vocab_set_dirty(False)
             try:
@@ -10062,11 +10897,11 @@ class KoeSubGUI(tk.Tk):
             self._vocab_header_n = 0
             self._vocab_headers = ["列%d" % (i + 1) for i in range(maxw)]
         self._vocab_all = [list(r) + [""] * (maxw - len(r)) for r in rows]
-        self._vocab_editable = (not big) and (not is_xlsx)
+        self._vocab_editable = (not big) and ((not is_xlsx) or bool(item.get("editable_xlsx")))
         self._vocab_is_big = bool(big) and (not is_xlsx)
         self._vocab_full_path = path if (big and not is_xlsx) else None
         self._vocab_full_total = len(self._vocab_all)
-        if is_xlsx:
+        if is_xlsx and not self._vocab_editable:
             note = "xlsx 表格（只读预览）：可用「打开当前文件」在 Excel / WPS 中编辑后保存，再点「重新加载」。"
             if big:
                 note = "文件较大（%.1f MB），只读预览前 %d 行；" % (size / 1048576.0, len(self._vocab_all)) + note
@@ -10530,12 +11365,30 @@ class KoeSubGUI(tk.Tk):
             return False
         path: Path = item["path"]
         try:
-            if item["fmt"] == "text" or item["path"].suffix.lower() not in (".tsv", ".csv"):
+            if item["fmt"] == "text" or item["path"].suffix.lower() not in (".tsv", ".csv", ".xlsx"):
                 txt = self.vocab_text.get("1.0", "end-1c")
                 if txt and not txt.endswith("\n"):
                     txt += "\n"
                 self._vocab_backup(path)
                 path.write_text(txt, encoding="utf-8")
+            elif path.suffix.lower() == ".xlsx":
+                self._vocab_backup(path)
+                headers = (self._vocab_headers[:self._vocab_header_n]
+                           if (self._vocab_has_header and self._vocab_header_n)
+                           else ["列%d" % (i + 1) for i in range(len(self._vocab_headers) or 2)])
+                key = str(item.get("key") or "")
+                sheet = ("术语" if key.endswith("::terms") else
+                         ("识别纠错" if (key.endswith("::asr_fix") or key == "asr_fix_all") else
+                          ("指定句子翻译" if key.endswith("::sentences") else
+                           ("OCR纠错" if key == "ocr_fix_global" else "词库"))))
+                try:
+                    vr = self._vocab_root()
+                    if str(vr) not in sys.path:
+                        sys.path.insert(0, str(vr))
+                    from xlsx_io import write_table as _xlsx_write
+                except Exception as e:
+                    raise RuntimeError("缺少 xlsx 写入模块 openpyxl/xlsx_io：%s" % e)
+                _xlsx_write(path, headers, self._vocab_all, sheet=sheet)
             else:
                 self._vocab_backup(path)
                 out = list(self._vocab_comments)
@@ -10584,21 +11437,26 @@ class KoeSubGUI(tk.Tk):
         self._open_path(item["path"])
 
     def _vocab_new_table(self):
-        name = self._vocab_prompt("新建词表", "输入词表名称（将创建 init/vocab/custom/<名称>.tsv，列为：原文 / 译文）")
+        name = self._vocab_prompt("新建词表", "输入词表名称（将创建 init/vocab/custom/<名称>.xlsx，列为：原文 / 译文）")
         if not name:
             return
         safe = re.sub(r'[\\/:*?"<>|]+', "_", str(name)).strip()
         if not safe:
             return
-        if not safe.lower().endswith(".tsv"):
-            safe += ".tsv"
+        if safe.lower().endswith(".xlsx"):
+            safe = safe[:-5]
+        safe += ".xlsx"
         path = self._vocab_custom_dir() / safe
         if path.exists():
             messagebox.showinfo("术语库", "已存在同名词表：%s" % safe)
             self._vocab_reload_catalog(select_key="custom::" + safe)
             return
         try:
-            path.write_text("原文\t译文\n", encoding="utf-8")
+            vr = self._vocab_root()
+            if str(vr) not in sys.path:
+                sys.path.insert(0, str(vr))
+            from xlsx_io import write_table as _xlsx_write
+            _xlsx_write(path, ["原文", "译文"], [], sheet="词表")
         except Exception as e:
             messagebox.showerror("术语库", "创建失败：%s" % e)
             return
@@ -11049,6 +11907,14 @@ class KoeSubGUI(tk.Tk):
             args += ["--song" if self.var_song.get() else "--no-song"]
             if self.var_force.get():
                 args += ["--force"]
+        elif mode == "ocr_tr":
+            script = INIT / "flow_ocr.py"
+            om = _pair_code(self.var_ocr_mode.get(), OCR_MODES, OCR_MODES[0][1])
+            of = _pair_code(self.var_ocr_fmt.get(), OCR_FMTS, OCR_FMTS[2][1])
+            oo = _pair_code(self.var_ocr_out.get(), OCR_OUTPUTS, OCR_OUTPUTS[0][1])
+            mt = _pair_code(self.var_mt.get(), OCR_MT_CHOICES, "gal37vk")
+            args = [target, "--fmt", of, "--mode", om,
+                    "--ocr-out", oo, "--lang", self._ocr_lang_code(), "--mt", mt]
         elif mode == "ocr":
             script = INIT / "flow_ocr.py"
             om = _pair_code(self.var_ocr_mode.get(), OCR_MODES, OCR_MODES[0][1])
@@ -11081,13 +11947,8 @@ class KoeSubGUI(tk.Tk):
                 args += ["--force"]
         else:
             track_opt = self.var_gal_track.get()
-            dual_layout = {
-                "中日双语-双轨对照": "bi",
-                "单独日文对照": "source",
-                "中文对照": "zh",
-                "中文对照（底部）": "zh_bottom",
-            }.get(track_opt)
-            dual = dual_layout is not None
+            dual_layout = dict(GAL_TRACK_CHOICES).get(track_opt)
+            dual = dual_layout not in (None, "fuse")
             mode_cn = "双轨对比" if dual else "融合"
             if Path(target).is_dir():
                 messagebox.showwarning("KoeSub", f"Galgame {mode_cn}模式一次处理一个视频文件，请选择具体视频。")
@@ -11341,6 +12202,24 @@ class KoeSubGUI(tk.Tk):
             folder = p if p.is_dir() else p.parent
             if folder.exists():
                 self._open_path(folder)
+
+    def _open_video_folder(self):
+        """打开当前预览视频所在文件夹；未加载视频时回退到当前输入路径。"""
+        vp = getattr(self, "preview_video", None)
+        if vp is not None:
+            p = Path(vp)
+            folder = p if p.is_dir() else p.parent
+            if folder.exists():
+                self._open_path(folder)
+                return
+        raw = self.var_target.get().strip().strip('"')
+        if raw:
+            p = Path(raw)
+            folder = p if p.is_dir() else p.parent
+            if folder.exists():
+                self._open_path(folder)
+                return
+        messagebox.showinfo("KoeSub", "还没有打开视频，无法定位视频文件夹。")
 
     def _open_video(self):
         raw = self.var_target.get().strip().strip('"')

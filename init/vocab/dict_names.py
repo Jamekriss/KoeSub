@@ -1,4 +1,4 @@
-# -*- coding: utf-8 -*-
+﻿# -*- coding: utf-8 -*-
 """
 动漫专名词库（从本地双语字幕自动挖掘 + 人工复核）
 生成来源：100.3 万条日→中句对，8427 部双语字幕
@@ -363,9 +363,11 @@ def fix_series_homophone_names(text: str) -> str:
                     break
                 a, b = bounds[k][0], bounds[k + len(reading) - 1][1]
                 cand = text[a:b]
+                # 允许纯假名读音（如 ASR 输出「いぬやしゃ」）也按人名读音归一为官方写法「犬夜叉」；
+                # 仍要求读音长度 >=4 且与官方名读音完全一致，避免误伤短假名词。
                 if (cand != official and cand.replace(' ', '') not in surfaces
                         and cand not in surfaces
-                        and _re.search(r'[\u4e00-\u9fff\u30a0-\u30ff]', cand)):
+                        and _re.search(r'[\u3040-\u30ff\u4e00-\u9fff]', cand)):
                     cands.append((a, b, official))
                 p = k + 1
         if not cands:
@@ -468,7 +470,8 @@ def _exact_cn(term: str):
     term = (term or '').strip()
     if not term:
         return None
-    for d in (FULL, TERMS, KANA_NAMES, SERIES_TERMS):
+    # 单部番优先于全局：同名日文人名/术语以本番 terms.xlsx 为准，番里没有才用全局
+    for d in (SERIES_TERMS, KANA_NAMES, TERMS, FULL):
         if term in d and d[term] and (d[term] != term or _re.search(r'[\u4e00-\u9fff]', term)):
             return d[term]
     return None
@@ -518,12 +521,12 @@ def post_fix(text: str, src: str = None) -> str:
         # 直接按词库写回，保证名字 100% 正确。
         text = cv(_name_only)
     else:
-        for bad in sorted(SERIES_POST_FIX, key=len, reverse=True):
-            good = SERIES_POST_FIX[bad]
+        # 错译纠正：全局 + 本番合并，同 key 本番覆盖全局，长词优先
+        _post = dict(POST_FIX)
+        _post.update(SERIES_POST_FIX)
+        for bad in sorted(_post, key=len, reverse=True):
+            good = _post[bad]
             if bad and bad in text:
-                text = text.replace(bad, good)
-        for bad, good in POST_FIX.items():
-            if bad in text:
                 text = text.replace(bad, good)
         # 「靴を斜めにしても転ばない」= 斜着蹬冰也不摔，模型每次都理解成"把鞋子斜着放"
         if "鞋子" in text and "摔倒" in text:
@@ -577,9 +580,18 @@ _KANA_FULL = _re.compile(r'^[\u3040-\u309f\u30a0-\u30ff]+$')
 def protect_plain(text: str):
     """兜底：直接替换成中文（模型仍会改写术语，但不破坏句子）
     注意：短假名专名必须加边界，否则「リン」会把「オリンピック」劈成「オ玲ピック」。"""
-    cands = ([(j, z) for j, z in FULL.items() if len(j) >= 2]
-             + list(SERIES_TERMS.items())
-             + [(k, v) for k, v in KANA_NAMES.items()])
+    # 优先级：本番 SERIES_TERMS > 全局 KANA_NAMES/TERMS/FULL
+    # 同一日文名若本番与全局译法不同，本番覆盖全局；本番没有才落到全局
+    merged = {}
+    for d in (FULL, TERMS):
+        for j, z in d.items():
+            if len(j) >= 2 and z:
+                merged[j] = z
+    for d in (KANA_NAMES, SERIES_TERMS):
+        for j, z in d.items():
+            if j and z:
+                merged[j] = z          # 本番最后写入，覆盖全局
+    cands = list(merged.items())
     cands.sort(key=lambda x: -len(x[0]))
     out = text
     for j, z in cands:

@@ -1,4 +1,4 @@
-# -*- coding: utf-8 -*-
+﻿# -*- coding: utf-8 -*-
 """从 Bangumi + Wikipedia + 萌娘百科生成一部番的术语表。
 
 用法：
@@ -36,6 +36,17 @@ from sources.wikipedia import build_wikipedia  # noqa: E402
 from sources.moegirl import build_moegirl  # noqa: E402
 
 SERIES_DIR = HERE / "series"
+
+def _hide_txt_json_enabled() -> bool:
+    try:
+        cfg = json.loads((INIT.parent / "config.json").read_text(encoding="utf-8"))
+        g = cfg.get("gui") if isinstance(cfg, dict) else {}
+        return bool((g or {}).get("hide_txt_json", False))
+    except Exception:
+        return False
+
+
+
 GENERIC = re.compile(r"(の侍女|の下女|の使用人|の正妻|の妾|の父|の母|の兄|の弟|の姉|の妹|"
                      r"長男|次男|末っ子|三男|四男|長女|次女|三女|四女|"
                      r"母親|父親|旁白|ナレーション|"
@@ -370,11 +381,12 @@ def build(title: str, *, title_ja: str | None = None, year: int | None = None,
             f.write("ja\tzh\tbad_zh\ttype\tnote\n")
             for r in real:
                 f.write(f"{r['ja']}\t{r['zh']}\t\t{r['type']}\t{r['note']}\n")
-        meta = {k: v for k, v in result.items() if k not in ("rows", "conflicts")}
-        (outdir / "meta.json").write_text(json.dumps(meta, ensure_ascii=False, indent=1),
-                                          encoding="utf-8")
         result["terms_path"] = str(tsv)
-        result["meta_path"] = str(outdir / "meta.json")
+        if not _hide_txt_json_enabled():
+            meta = {k: v for k, v in result.items() if k not in ("rows", "conflicts")}
+            (outdir / "meta.json").write_text(json.dumps(meta, ensure_ascii=False, indent=1),
+                                              encoding="utf-8")
+            result["meta_path"] = str(outdir / "meta.json")
         log(f"[写入] {tsv}（{len(real)} 条）")
 
     return result
