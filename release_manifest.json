@@ -1,142 +1,346 @@
 {
-  "tag": "v0.7.3",
-  "release_id": 499843420,
+  "tag": "v0.7.4",
+  "release_id": 502694134,
   "assets": [
     {
-      "name": "KoeSub-v0.7.3-Integration-Pack-With-Models.7z.001",
-      "size": 1992294400,
-      "sha256": "1ecd5903f0e21e821f5e80387a8398f1f436a9367053e6c497563e352f468690",
-      "chunks": [
-        "https://aka.doubaocdn.com/s/lP4eK2ZVVl",
-        "https://aka.doubaocdn.com/s/VzZVIAjJJX",
-        "https://aka.doubaocdn.com/s/ho209uU84V",
-        "https://aka.doubaocdn.com/s/FrMhpEljuJ",
-        "https://aka.doubaocdn.com/s/lrJQR8s0wP",
-        "https://aka.doubaocdn.com/s/141jDIhuu8"
-      ]
+      "name": "[261230-12534]KoeSub-v0.7.4 -Integration-Pack-With-Models.7z.001",
+      "size": 1047527424,
+      "sha256": "af04f8737e57bbc676604d68d5fe2f901859a814fc43361bdc524554387b7bc7"
     },
     {
-      "name": "KoeSub-v0.7.3-Integration-Pack-With-Models.7z.002",
-      "size": 1992294400,
-      "sha256": "c260512b761f142047ee5272d35951654230cd84afd3d2eab55423fac4e87564",
-      "chunks": [
-        "https://aka.doubaocdn.com/s/TQgei0FRDJ",
-        "https://aka.doubaocdn.com/s/fbAy9KJTuL",
-        "https://aka.doubaocdn.com/s/9Wf0wQDRAm",
-        "https://aka.doubaocdn.com/s/TzV7OF3Wlp",
-        "https://aka.doubaocdn.com/s/lIAijU1R9y",
-        "https://aka.doubaocdn.com/s/aiUIRxQWq4"
-      ]
+      "name": "[261230-12534]KoeSub-v0.7.4 -Integration-Pack-With-Models.7z.002",
+      "size": 1047527424,
+      "sha256": "2f724e1f310025e1b931dc5dfac4328e303731f634e9ba6b7a240528c2f54167"
     },
     {
-      "name": "KoeSub-v0.7.3-Integration-Pack-With-Models.7z.003",
-      "size": 1992294400,
-      "sha256": "abbe7b77d40dcf6bbb33c21acb09c14728985904d39bd61a77288ccfaa80b131",
-      "chunks": [
-        "https://aka.doubaocdn.com/s/8v0V21d6H1",
-        "https://aka.doubaocdn.com/s/3ytPNoaOE0",
-        "https://aka.doubaocdn.com/s/fQjtgZgEYN",
-        "https://aka.doubaocdn.com/s/ePk32VVtb0",
-        "https://aka.doubaocdn.com/s/fLep2p80Au",
-        "https://aka.doubaocdn.com/s/hC1IBi12pY"
-      ]
+      "name": "[261230-12534]KoeSub-v0.7.4 -Integration-Pack-With-Models.7z.003",
+      "size": 1047527424,
+      "sha256": "b5f7469dd40e9c72e3eb8e854b59abd66b8c8f8f37d3f0d7a291cfc0539a6bff"
     },
     {
-      "name": "KoeSub-v0.7.3-Integration-Pack-With-Models.7z.004",
-      "size": 1992294400,
-      "sha256": "812037c65a310c3b41560e6566a9af3547ccb7f7ffbc1f1d09f50aeb393f9f44",
-      "chunks": [
-        "https://aka.doubaocdn.com/s/Ci8YNEEuVn",
-        "https://aka.doubaocdn.com/s/frdrs7FXhK",
-        "https://aka.doubaocdn.com/s/ufO2owTX9d",
-        "https://aka.doubaocdn.com/s/dBFJKU56KI",
-        "https://aka.doubaocdn.com/s/J7eyuyY2N6",
-        "https://aka.doubaocdn.com/s/D9o9SnaYuX"
-      ]
+      "name": "[261230-12534]KoeSub-v0.7.4 -Integration-Pack-With-Models.7z.004",
+      "size": 1047527424,
+      "sha256": "54c54ffd4026a2c1f3017a50d9f64f316575c453489983c63db6183160f92a02"
     },
     {
-      "name": "KoeSub-v0.7.3-Integration-Pack-With-Models.7z.005",
-      "size": 1992294400,
-      "sha256": "678d28f0a3fbeb3ceed0294f09e2d03980144d4c997d39745a58eb038817da22",
-      "chunks": [
-        "https://aka.doubaocdn.com/s/7ISZcFAPtF",
-        "https://aka.doubaocdn.com/s/HGDUM227La",
-        "https://aka.doubaocdn.com/s/r384VI0CN7",
-        "https://aka.doubaocdn.com/s/02yPcfEZGA",
-        "https://aka.doubaocdn.com/s/HUm3nl4BQE",
-        "https://aka.doubaocdn.com/s/UUVkRvXKVN"
-      ]
+      "name": "[261230-12534]KoeSub-v0.7.4 -Integration-Pack-With-Models.7z.005",
+      "size": 1047527424,
+      "sha256": "d333488a114c5f3fc4c7dd21f372774cac675a2ab2507f5092b713d370bd2221"
     },
     {
-      "name": "KoeSub-v0.7.3-Integration-Pack-With-Models.7z.006",
-      "size": 1992294400,
-      "sha256": "470429830497b05bf0fc836eb1cd85beb7da907bdb82983eaad25afa95ea0f72",
-      "chunks": [
-        "https://aka.doubaocdn.com/s/o9ZH7MePKz",
-        "https://aka.doubaocdn.com/s/4GVvxANwOB",
-        "https://aka.doubaocdn.com/s/Y3a2cM92iS",
-        "https://aka.doubaocdn.com/s/eZbOl7DVsl",
-        "https://aka.doubaocdn.com/s/HnVwSN7tXu",
-        "https://aka.doubaocdn.com/s/zRVcGbkNKa"
-      ]
+      "name": "[261230-12534]KoeSub-v0.7.4 -Integration-Pack-With-Models.7z.006",
+      "size": 1047527424,
+      "sha256": "89d27d870c4f5f039e402bb200f7aa7c7195f1b551ef1e1a6541dd619276444a"
     },
     {
-      "name": "KoeSub-v0.7.3-Integration-Pack-With-Models.7z.007",
-      "size": 1992294400,
-      "sha256": "2ac1a2ef081c87207410c664f465440dc1cdbb33a52b00bc0f10adbabf909c30",
-      "chunks": [
-        "https://aka.doubaocdn.com/s/xcPi5znEkF",
-        "https://aka.doubaocdn.com/s/h06767XbXj",
-        "https://aka.doubaocdn.com/s/945uV47551",
-        "https://aka.doubaocdn.com/s/Vc8Z2zDLuN",
-        "https://aka.doubaocdn.com/s/wHJ7fx33zP",
-        "https://aka.doubaocdn.com/s/QKzWnElXfg"
-      ]
+      "name": "[261230-12534]KoeSub-v0.7.4 -Integration-Pack-With-Models.7z.007",
+      "size": 1047527424,
+      "sha256": "4bb040aaa186e432842cf69eeb7ac554228a48b9d8b98fc0cdc112c77e0a0e91"
     },
     {
-      "name": "KoeSub-v0.7.3-Integration-Pack-With-Models.7z.008",
-      "size": 1992294400,
-      "sha256": "c18d359b647a23b262e281ae93ca03041b1410a443af61b2b5554f721fc2c3f8",
-      "chunks": [
-        "https://aka.doubaocdn.com/s/uaRXZTGUj8",
-        "https://aka.doubaocdn.com/s/2t7L2tozUi",
-        "https://aka.doubaocdn.com/s/xlKEpV2UwO",
-        "https://aka.doubaocdn.com/s/hfkFDwUxV2",
-        "https://aka.doubaocdn.com/s/o0rGCJ0nYH",
-        "https://aka.doubaocdn.com/s/mmawuqSJ2Z"
-      ]
+      "name": "[261230-12534]KoeSub-v0.7.4 -Integration-Pack-With-Models.7z.008",
+      "size": 1047527424,
+      "sha256": "9cb32f1165d6937232f506447f6bddcf806ce1cb816664eb3692ebf8a2aa50ce"
     },
     {
-      "name": "KoeSub-v0.7.3-Integration-Pack-With-Models.7z.009",
-      "size": 1120697990,
-      "sha256": "9853ddee27790f8450da19c1fa7770f5039e226c41bc13736361748430dc3552",
-      "chunks": [
-        "https://aka.doubaocdn.com/s/9mch2Do4zC",
-        "https://aka.doubaocdn.com/s/5VcSkcnpKd",
-        "https://aka.doubaocdn.com/s/2eDRiqwt6y",
-        "https://aka.doubaocdn.com/s/DAzbQubAlQ"
-      ]
+      "name": "[261230-12534]KoeSub-v0.7.4 -Integration-Pack-With-Models.7z.009",
+      "size": 1047527424,
+      "sha256": "66bfde71ab8f45e023c9c108fa7f58c6a8f65f605234d87926d488430a96096f"
     },
     {
-      "name": "KoeSub-v0.7.3-No-Models.7z.001",
-      "size": 1992294400,
-      "sha256": "54c83bf1d022b00166c5ff1d99da3961e1f6054553e14914ddeb9d4511f7118e",
-      "chunks": [
-        "https://aka.doubaocdn.com/s/viqznzkp2B",
-        "https://aka.doubaocdn.com/s/gEikSFs5tr",
-        "https://aka.doubaocdn.com/s/MH4v23tgQk",
-        "https://aka.doubaocdn.com/s/rb6UqdfPrL",
-        "https://aka.doubaocdn.com/s/F3pLyV8Iny",
-        "https://aka.doubaocdn.com/s/q5y1iuDXVF"
-      ]
+      "name": "[261230-12534]KoeSub-v0.7.4 -Integration-Pack-With-Models.7z.010",
+      "size": 1047527424,
+      "sha256": "bca51f2f73c7dc92d4afd37307b5c869043d17372a1edc3c8430dfbfa54167c3"
     },
     {
-      "name": "KoeSub-v0.7.3-No-Models.7z.002",
-      "size": 357316472,
-      "sha256": "df604f190270d2811b242a607b1e8c27913167da66be9e120fccdb13f13ea76c",
-      "chunks": [
-        "https://aka.doubaocdn.com/s/aGzVUufwCi"
-      ]
+      "name": "[261230-12534]KoeSub-v0.7.4 -Integration-Pack-With-Models.7z.011",
+      "size": 1047527424,
+      "sha256": "bbf563403ee55df71aa9dcccc371e2022c63d6af4d256334b2a1ce192078a3e4"
+    },
+    {
+      "name": "[261230-12534]KoeSub-v0.7.4 -Integration-Pack-With-Models.7z.012",
+      "size": 1047527424,
+      "sha256": "2e909c862c8926ef67f32f8620f710324fa70bebeb27c3b538a1d52cb542b7bc"
+    },
+    {
+      "name": "[261230-12534]KoeSub-v0.7.4 -Integration-Pack-With-Models.7z.013",
+      "size": 1047527424,
+      "sha256": "57aff5bfd3dbc880959a8f193826e6e13cdff38be106faf9f4298726ecf46053"
+    },
+    {
+      "name": "[261230-12534]KoeSub-v0.7.4 -Integration-Pack-With-Models.7z.014",
+      "size": 1047527424,
+      "sha256": "930cdbff6c48a0dcd620defd1fd32b3f01ad8a6d644524f7524326891dea64b7"
+    },
+    {
+      "name": "[261230-12534]KoeSub-v0.7.4 -Integration-Pack-With-Models.7z.015",
+      "size": 1047527424,
+      "sha256": "8563e2bddd80b8dcbc2c62a57d1523e7dcec4e37703fe887acbf1b3eadb34419"
+    },
+    {
+      "name": "[261230-12534]KoeSub-v0.7.4 -Integration-Pack-With-Models.7z.016",
+      "size": 1047527424,
+      "sha256": "2b711e03d03ad22fcf460c3f5d591b931ffa1088dc68ae9cff37a9f3d1d0ff2f"
+    },
+    {
+      "name": "[261230-12534]KoeSub-v0.7.4 -Integration-Pack-With-Models.7z.017",
+      "size": 1047527424,
+      "sha256": "560e7970d5dc714552f84c327b4ba063c5399a73641667f604a84091b52af240"
+    },
+    {
+      "name": "[261230-12534]KoeSub-v0.7.4 -Integration-Pack-With-Models.7z.018",
+      "size": 1047527424,
+      "sha256": "a11787f9a8b0503bdf0141ca303ee4baae3622efa07ed8c899b88912831cfebc"
+    },
+    {
+      "name": "[261230-12534]KoeSub-v0.7.4 -Integration-Pack-With-Models.7z.019",
+      "size": 1047527424,
+      "sha256": "3505c62c67046553f8b20e3ad499e986594addb268c6bde537d0b9304ccd262f"
+    },
+    {
+      "name": "[261230-12534]KoeSub-v0.7.4 -Integration-Pack-With-Models.7z.020",
+      "size": 1047527424,
+      "sha256": "3ff04ccd85be683ef126e3fdddaafcdf908c2d7b0bda01642b345c59c7f7ff7e"
+    },
+    {
+      "name": "[261230-12534]KoeSub-v0.7.4 -Integration-Pack-With-Models.7z.021",
+      "size": 1047527424,
+      "sha256": "f37c685794ea21cf71fcb1a5f152cd8c53bf58967d2343f808cedd7cbd47cb9c"
+    },
+    {
+      "name": "[261230-12534]KoeSub-v0.7.4 -Integration-Pack-With-Models.7z.022",
+      "size": 1047527424,
+      "sha256": "af9ab86032ca09d6fac87477a1bb624fb4a42302ac51e6778789b115b57b935e"
+    },
+    {
+      "name": "[261230-12534]KoeSub-v0.7.4 -Integration-Pack-With-Models.7z.023",
+      "size": 1047527424,
+      "sha256": "71ec5c18ba3636caae88a4f44bc9e39858c9284de01e06eb3060db0c267e378d"
+    },
+    {
+      "name": "[261230-12534]KoeSub-v0.7.4 -Integration-Pack-With-Models.7z.024",
+      "size": 1047527424,
+      "sha256": "f93b356f208a9e4e75a269c1545998ab9c17691df02c6b42952b50b07b9669ce"
+    },
+    {
+      "name": "[261230-12534]KoeSub-v0.7.4 -Integration-Pack-With-Models.7z.025",
+      "size": 1047527424,
+      "sha256": "053d6920d59b57113272f6fbcb9fe50693ef653fb586f0f99b392d6584b31b3c"
+    },
+    {
+      "name": "[261230-12534]KoeSub-v0.7.4 -Integration-Pack-With-Models.7z.026",
+      "size": 1047527424,
+      "sha256": "46f923b44b0a02a45cfd98840100c7d9712cf99880a25677b408d3d6f6a69e8b"
+    },
+    {
+      "name": "[261230-12534]KoeSub-v0.7.4 -Integration-Pack-With-Models.7z.027",
+      "size": 1047527424,
+      "sha256": "5db9501a6ed76a74b6a9736966b5fae30bd96953d40d4ba3a8162c953f0868d9"
+    },
+    {
+      "name": "[261230-12534]KoeSub-v0.7.4 -Integration-Pack-With-Models.7z.028",
+      "size": 1047527424,
+      "sha256": "0879b1e38a533a827a1209ef64be84db83e9018869dab6cb27a8b89eee969272"
+    },
+    {
+      "name": "[261230-12534]KoeSub-v0.7.4 -Integration-Pack-With-Models.7z.029",
+      "size": 1047527424,
+      "sha256": "3b4fea3de735bf8afe1f858b226756aa0a6797f324892bbc10aa1c8128cf8b08"
+    },
+    {
+      "name": "[261230-12534]KoeSub-v0.7.4 -Integration-Pack-With-Models.7z.030",
+      "size": 1047527424,
+      "sha256": "ffafcc322f8591444a3e999a77689df8627c716a3e86d8a11b4a2658113c4268"
+    },
+    {
+      "name": "[261230-12534]KoeSub-v0.7.4 -Integration-Pack-With-Models.7z.031",
+      "size": 1047527424,
+      "sha256": "b5633c9bebc194fd629a914e7e2f63f27e1bb347b273d252d9bf4e8db8133ec8"
+    },
+    {
+      "name": "[261230-12534]KoeSub-v0.7.4 -Integration-Pack-With-Models.7z.032",
+      "size": 1047527424,
+      "sha256": "9ced39e6b7770a12ea019cfe74413eb90c82c8bc66a78fad578b8341b80179eb"
+    },
+    {
+      "name": "[261230-12534]KoeSub-v0.7.4 -Integration-Pack-With-Models.7z.033",
+      "size": 1047527424,
+      "sha256": "eb124477d75baf3c132d43e18cd64bcedcc3a9c8e641a9e9bef0ee150125468f"
+    },
+    {
+      "name": "[261230-12534]KoeSub-v0.7.4 -Integration-Pack-With-Models.7z.034",
+      "size": 1047527424,
+      "sha256": "f40e44c8826dfa4107ab3775226215bd273ae6b44e9d9ecb41413c9a414a7150"
+    },
+    {
+      "name": "[261230-12534]KoeSub-v0.7.4 -Integration-Pack-With-Models.7z.035",
+      "size": 1047527424,
+      "sha256": "f16000e2f68e0e88cf215a02c88a4815c3f3b47d164f018fd2ee4f8e4f81b2d5"
+    },
+    {
+      "name": "[261230-12534]KoeSub-v0.7.4 -Integration-Pack-With-Models.7z.036",
+      "size": 1047527424,
+      "sha256": "71622fb508a1d2a014cb0f2eff57a5ff84626f84e1ea75dbf1052ce4ab0c3166"
+    },
+    {
+      "name": "[261230-12534]KoeSub-v0.7.4 -Integration-Pack-With-Models.7z.037",
+      "size": 1047527424,
+      "sha256": "e219f16014a04603fb2e363e85b5917cc97fda90fce6f6b39b85f2f493b4b34a"
+    },
+    {
+      "name": "[261230-12534]KoeSub-v0.7.4 -Integration-Pack-With-Models.7z.038",
+      "size": 1047527424,
+      "sha256": "3785427aae4a76487813ed55cfba03076f7ea87f91958358448d7a879844f9d1"
+    },
+    {
+      "name": "[261230-12534]KoeSub-v0.7.4 -Integration-Pack-With-Models.7z.039",
+      "size": 1047527424,
+      "sha256": "7b62975e8dfe065a35a23b6a93cc1de5b8bacbbd7e8bee29cf3c6530fca59386"
+    },
+    {
+      "name": "[261230-12534]KoeSub-v0.7.4 -Integration-Pack-With-Models.7z.040",
+      "size": 1047527424,
+      "sha256": "3356ec84ca8bd514b0671729cb46785d994e94058e6b3d063c9a2d639d30f727"
+    },
+    {
+      "name": "[261230-12534]KoeSub-v0.7.4 -Integration-Pack-With-Models.7z.041",
+      "size": 1047527424,
+      "sha256": "4b1a1a396cbdc64fea1d174ed1034cbb601f64ea33454027c4ad4a1ae4c1002c"
+    },
+    {
+      "name": "[261230-12534]KoeSub-v0.7.4 -Integration-Pack-With-Models.7z.042",
+      "size": 1047527424,
+      "sha256": "b4b4d65987297e8abffca1de00ac96c2f906a8d7d13ac4675e9990e552b50f37"
+    },
+    {
+      "name": "[261230-12534]KoeSub-v0.7.4 -Integration-Pack-With-Models.7z.043",
+      "size": 1047527424,
+      "sha256": "afa1d3b9588b25b2e6d427f629239cdbe27971a84ae1bbeb2bf6a1780d7e40ee"
+    },
+    {
+      "name": "[261230-12534]KoeSub-v0.7.4 -Integration-Pack-With-Models.7z.044",
+      "size": 1047527424,
+      "sha256": "b7bc7af3c161647a4c45000ee1803b59574e2b4d77e5142ae13569180d0eefb0"
+    },
+    {
+      "name": "[261230-12534]KoeSub-v0.7.4 -Integration-Pack-With-Models.7z.045",
+      "size": 1047527424,
+      "sha256": "cf8eb29229449452727347c5a07fc5e65e50032400707fdf9d587e0b0c527cfb"
+    },
+    {
+      "name": "[261230-12534]KoeSub-v0.7.4 -Integration-Pack-With-Models.7z.046",
+      "size": 1047527424,
+      "sha256": "b561e0b992789a01e79f53bd6f1a274cfb458c20d6174625773214bed5d7997d"
+    },
+    {
+      "name": "[261230-12534]KoeSub-v0.7.4 -Integration-Pack-With-Models.7z.047",
+      "size": 1047527424,
+      "sha256": "de2a2a6c764edb8ae622e060877cce8ea8d0e87db5e367242e059a8013674b39"
+    },
+    {
+      "name": "[261230-12534]KoeSub-v0.7.4 -Integration-Pack-With-Models.7z.048",
+      "size": 1047527424,
+      "sha256": "e786c1b65e3a33f5c6a14a21fb30f0ad17fa0d195c3c2a44cd32dee3638fbf53"
+    },
+    {
+      "name": "[261230-12534]KoeSub-v0.7.4 -Integration-Pack-With-Models.7z.049",
+      "size": 1047527424,
+      "sha256": "82cd9eb03781e635badde693387d4fc34cf0e2d65049e691ddfab58522d2665f"
+    },
+    {
+      "name": "[261230-12534]KoeSub-v0.7.4 -Integration-Pack-With-Models.7z.050",
+      "size": 1047527424,
+      "sha256": "ce9928b56e87c33e885733009c3a73c3e331ecdac63021e8d7eeb6c97231079c"
+    },
+    {
+      "name": "[261230-12534]KoeSub-v0.7.4 -Integration-Pack-With-Models.7z.051",
+      "size": 1047527424,
+      "sha256": "e38211780de16e5c8070d88adfbbc560409375c887c8f9479353afb8327aded8"
+    },
+    {
+      "name": "[261230-12534]KoeSub-v0.7.4 -Integration-Pack-With-Models.7z.052",
+      "size": 1047527424,
+      "sha256": "a1cf14a90ab0742623db987098c4d9e15845b282072872772ab3253df83de510"
+    },
+    {
+      "name": "[261230-12534]KoeSub-v0.7.4 -Integration-Pack-With-Models.7z.053",
+      "size": 1047527424,
+      "sha256": "09872f5ffc9f0ce96e3a0199712e900c2424be730ac1b502a7672bd5b7507e8a"
+    },
+    {
+      "name": "[261230-12534]KoeSub-v0.7.4 -Integration-Pack-With-Models.7z.054",
+      "size": 1047527424,
+      "sha256": "ed15b8938815378159999691e39308917cbe3df1c35e05a2035140220f3d1c09"
+    },
+    {
+      "name": "[261230-12534]KoeSub-v0.7.4 -Integration-Pack-With-Models.7z.055",
+      "size": 1047527424,
+      "sha256": "8d456310d74403aa545f0e4d5fc4f9794470cf7fb130e527bb0ac192b3b2e25b"
+    },
+    {
+      "name": "[261230-12534]KoeSub-v0.7.4 -Integration-Pack-With-Models.7z.056",
+      "size": 1047527424,
+      "sha256": "346f80fa41f5c07c32aa0f5a7c0cacae8325ed7b1d070dad71ce2fa57898bec3"
+    },
+    {
+      "name": "[261230-12534]KoeSub-v0.7.4 -Integration-Pack-With-Models.7z.057",
+      "size": 1047527424,
+      "sha256": "7ddfa85a3a419d3631c84c46633ce7532f845df3681372f23e3001ecdc96a919"
+    },
+    {
+      "name": "[261230-12534]KoeSub-v0.7.4 -Integration-Pack-With-Models.7z.058",
+      "size": 1047527424,
+      "sha256": "278931dba23210e09ede84a61c3781dc6c207da6573a4ffd55871b82b9e34306"
+    },
+    {
+      "name": "[261230-12534]KoeSub-v0.7.4 -Integration-Pack-With-Models.7z.059",
+      "size": 1047527424,
+      "sha256": "a0445d2f8c932b4c00ce4cf94cfb371c7be31b6e974b999575fc8bf04c8c8ec8"
+    },
+    {
+      "name": "[261230-12534]KoeSub-v0.7.4 -Integration-Pack-With-Models.7z.060",
+      "size": 1047527424,
+      "sha256": "7af38645362a7268a2476039acd85b320a7c929b74a2122d64d069668fdf9f2f"
+    },
+    {
+      "name": "[261230-12534]KoeSub-v0.7.4 -Integration-Pack-With-Models.7z.061",
+      "size": 1047527424,
+      "sha256": "76deb8e6960dcd73b312b84abe1ef5acd84689944e1770b9e8b3cd294b500175"
+    },
+    {
+      "name": "[261230-12534]KoeSub-v0.7.4 -Integration-Pack-With-Models.7z.062",
+      "size": 1047527424,
+      "sha256": "2b160168c406de60ae0583c4d46770a696d6cccbde5a79935257520700431fee"
+    },
+    {
+      "name": "[261230-12534]KoeSub-v0.7.4 -Integration-Pack-With-Models.7z.063",
+      "size": 1047527424,
+      "sha256": "20dd5df1a0d5632b463fccaa4543f7215e4ec82cbada90b5fd77ca4746788b5d"
+    },
+    {
+      "name": "[261230-12534]KoeSub-v0.7.4 -Integration-Pack-With-Models.7z.064",
+      "size": 1047527424,
+      "sha256": "3b1b15b0490e6a11bc415dcf058d670e3b80057e74d5b8da20c9bbbabd1d8966"
+    },
+    {
+      "name": "[261230-12534]KoeSub-v0.7.4 -Integration-Pack-With-Models.7z.065",
+      "size": 1047527424,
+      "sha256": "2dd96e4e4786bea440d07106e821156171e0dd33ac44279bc9245817660f7137"
+    },
+    {
+      "name": "[261230-12534]KoeSub-v0.7.4 -Integration-Pack-With-Models.7z.066",
+      "size": 1047527424,
+      "sha256": "2a63b6e7e340d1833e14a8b05e631775a60d941ab919b479d540b38ed4e20f2a"
+    },
+    {
+      "name": "[261230-12534]KoeSub-v0.7.4 -Integration-Pack-With-Models.7z.067",
+      "size": 1047527424,
+      "sha256": "49f70ccd70320e00f841adc1b3758c935c2770cd07dc09c74dfe891999cc6233"
+    },
+    {
+      "name": "[261230-12534]KoeSub-v0.7.4 -Integration-Pack-With-Models.7z.068",
+      "size": 56232927,
+      "sha256": "148b4bf632ed130701f75a650ee6105497ac381ef7ae2b52821bb168b8d08b6c"
     }
   ]
 }
