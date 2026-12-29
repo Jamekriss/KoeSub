@@ -1,0 +1,15 @@
+name: Probe CDN from runner
+on:
+  workflow_dispatch:
+    inputs:
+      url:
+        required: true
+        type: string
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - name: curl probe
+        run: |
+          curl -sS -L --max-time 60 -r 0-2097151 -o /tmp/probe.bin -w 'HTTP=%{http_code} SIZE=%{size_download} SPEED=%{speed_download} TIME=%{time_total}\n' "${{ inputs.url }}"
+          ls -l /tmp/probe.bin
