@@ -1,0 +1,192 @@
+name: Assemble release packs from GitHub parts
+
+on:
+  workflow_dispatch:
+    inputs:
+      parts_release_id:
+        description: Temporary release ID holding 32MiB parts
+        required: true
+        default: '502094811'
+        type: string
+      only_asset:
+        description: Optional single asset name to assemble (empty = all)
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: assemble-release-parts
+  cancel-in-progress: false
+
+jobs:
+  assemble:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download parts, verify and upload final release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: Jamekriss/KoeSub
+          PARTS_ID: ${{ inputs.parts_release_id }}
+          ONLY_ASSET: ${{ inputs.only_asset }}
+        run: |
+          python3 - <<'PY'
+          import hashlib, json, math, os, shutil, subprocess, sys, tempfile, time, urllib.request
+          from concurrent.futures import ThreadPoolExecutor, as_completed
+
+          REPO = os.environ["REPO"]
+          PARTS_ID = os.environ["PARTS_ID"]
+          ONLY = os.environ.get("ONLY_ASSET", "").strip()
+          TOKEN = os.environ["GH_TOKEN"]
+          PART_SIZE = 32 * 1024 * 1024
+          API = f"https://api.github.com/repos/{REPO}"
+
+          def api_json(url):
+              req = urllib.request.Request(url, headers={
+                  "Authorization": f"Bearer {TOKEN}",
+                  "Accept": "application/vnd.github+json",
+                  "User-Agent": "KoeSub-assembler",
+              })
+              with urllib.request.urlopen(req, timeout=60) as r:
+                  return json.loads(r.read().decode())
+
+          def api_delete(url):
+              req = urllib.request.Request(url, method="DELETE", headers={
+                  "Authorization": f"Bearer {TOKEN}",
+                  "Accept": "application/vnd.github+json",
+                  "User-Agent": "KoeSub-assembler",
+              })
+              with urllib.request.urlopen(req, timeout=60) as r:
+                  return r.status
+
+          manifest = json.load(open("release_manifest.json", encoding="utf-8"))
+          assets = manifest["assets"]
+          if ONLY:
+              assets = [a for a in assets if a["name"] == ONLY]
+              if not assets:
+                  raise SystemExit(f"unknown asset in only_asset: {ONLY}")
+
+          # list all staging parts
+          parts = {}
+          page = 1
+          while True:
+              arr = api_json(f"{API}/releases/{PARTS_ID}/assets?per_page=100&page={page}")
+              if not arr:
+                  break
+              for a in arr:
+                  if a["name"].startswith("part-") and a["name"].endswith(".bin"):
+                      parts[a["name"]] = a
+              if len(arr) < 100:
+                  break
+              page += 1
+          print(f"staging parts available: {len(parts)}", flush=True)
+
+          # list current main release assets
+          tag = manifest["tag"]
+          rel = api_json(f"{API}/releases/tags/{tag}")
+          main_assets = {a["name"]: a for a in rel.get("assets", [])}
+          def uploaded(name, size):
+              a = main_assets.get(name)
+              return bool(a and a.get("state") == "uploaded" and a.get("size") == size)
+
+          # validate expected parts exist for target assets that are not yet uploaded
+          plan = []
+          missing = []
+          for ai, asset in enumerate(manifest["assets"]):
+              name = asset["name"]
+              if uploaded(name, asset["size"]):
+                  print(f"SKIP {name} already uploaded", flush=True)
+                  continue
+              if ONLY and name != ONLY:
+                  continue
+              size = asset["size"]
+              n = math.ceil(size / PART_SIZE)
+              items = []
+              for ci in range(n):
+                  pname = f"part-{ai:02d}-{ci:04d}.bin"
+                  ln = min(PART_SIZE, size - ci * PART_SIZE)
+                  a = parts.get(pname)
+                  if not a or a.get("size") != ln or a.get("state") != "uploaded":
+                      missing.append(pname)
+                  else:
+                      items.append((ci, pname, ln, a["id"]))
+              plan.append((asset, items))
+          if missing:
+              print(f"MISSING {len(missing)} parts: {missing[:10]}", flush=True)
+              raise SystemExit(1)
+
+          for asset, items in plan:
+              name = asset["name"]
+              size = asset["size"]
+              t0 = time.time()
+              work = tempfile.mkdtemp(prefix="parts_")
+              out_path = os.path.join(work, name)
+
+              def fetch(item):
+                  ci, pname, ln, aid = item
+                  p = os.path.join(work, pname)
+                  with open(p, "wb") as f:
+                      subprocess.run(["gh", "api", f"/repos/{REPO}/releases/assets/{aid}",
+                                      "-H", "Accept: application/octet-stream"],
+                                     stdout=f, check=True)
+                  if os.path.getsize(p) != ln:
+                      raise RuntimeError(f"part size mismatch {pname}: {os.path.getsize(p)} != {ln}")
+                  return item
+
+              print(f"FETCH {name}: {len(items)} parts", flush=True)
+              with ThreadPoolExecutor(max_workers=4) as ex:
+                  futs = [ex.submit(fetch, it) for it in items]
+                  for fut in as_completed(futs):
+                      fut.result()
+
+              h = hashlib.sha256()
+              total = 0
+              with open(out_path, "wb") as out:
+                  for ci, pname, ln, aid in items:
+                      p = os.path.join(work, pname)
+                      with open(p, "rb") as r:
+                          while True:
+                              b = r.read(16 * 1024 * 1024)
+                              if not b:
+                                  break
+                              out.write(b)
+                              h.update(b)
+                              total += len(b)
+                      os.remove(p)
+              if total != size:
+                  raise SystemExit(f"SIZE MISMATCH {name}: {total} != {size}")
+              if h.hexdigest() != asset["sha256"]:
+                  raise SystemExit(f"SHA256 MISMATCH {name}: {h.hexdigest()} != {asset['sha256']}")
+              print(f"VERIFIED {name} size={total} sha256={h.hexdigest()[:12]} in {time.time()-t0:.1f}s", flush=True)
+              subprocess.run(["gh", "release", "upload", tag, out_path, "--repo", REPO, "--clobber"], check=True)
+              print(f"UPLOADED {name} ({time.time()-t0:.1f}s total)", flush=True)
+              shutil.rmtree(work, ignore_errors=True)
+
+          if ONLY:
+              print(f"ONLY MODE DONE: {ONLY}", flush=True)
+              raise SystemExit(0)
+
+          # verify all final assets before removing staging release
+          rel = api_json(f"{API}/releases/tags/{tag}")
+          have = {a["name"]: a for a in rel.get("assets", [])}
+          bad = []
+          for asset in manifest["assets"]:
+              a = have.get(asset["name"])
+              if not (a and a.get("state") == "uploaded" and a.get("size") == asset["size"]):
+                  bad.append(asset["name"])
+          if bad:
+              raise SystemExit(f"FINAL CHECK FAILED, not cleaning staging: {bad}")
+
+          print("ALL FINAL ASSETS VERIFIED; cleaning staging release", flush=True)
+          try:
+              api_delete(f"{API}/releases/{PARTS_ID}")
+              print("staging release deleted", flush=True)
+          except Exception as e:
+              print("staging release delete warning:", repr(e), flush=True)
+          subprocess.run(["git", "push", "origin", ":refs/tags/v0.7.3-upload-parts"], check=False)
+          print("ALL RELEASE ASSETS UPLOADED", flush=True)
+          PY
