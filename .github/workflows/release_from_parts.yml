@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       parts_release_id:
-        description: Temporary release ID holding 128MiB parts
+        description: Temporary release ID holding 72MiB parts
         required: true
         default: ''
         type: string
@@ -42,7 +42,7 @@ jobs:
           PARTS_ID = os.environ["PARTS_ID"]
           ONLY = os.environ.get("ONLY_ASSET", "").strip()
           TOKEN = os.environ["GH_TOKEN"]
-          PART_SIZE = 128 * 1024 * 1024
+          PART_SIZE = 72 * 1024 * 1024
           API = f"https://api.github.com/repos/{REPO}"
 
           def api_json(url):
