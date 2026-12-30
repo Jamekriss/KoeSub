@@ -6,21 +6,23 @@
 
 「MOSS / Cohere 语音识别」「PP-OCRv6 硬字幕与画面文字」「本地大模型日译中」「视频预览 · 波形时间轴 · 逐句校对」「Galgame 双轨五模式」「11 位分身 + 14 个猫猫场景」「全程离线、不上传视频」
 
-[![Bilibili 演示视频](https://img.shields.io/badge/Bilibili-演示视频-BV1Ck2LzQEya-00A1D6?style=for-the-badge&logo=bilibili&logoColor=white)](https://www.bilibili.com/video/BV1Ck2LzQEya/)
+[![GitHub](https://img.shields.io/badge/GitHub-Jamekriss%2FKoeSub-181717?style=for-the-badge&logo=github)](https://github.com/Jamekriss/KoeSub)
+[![Bilibili 视频合集](https://img.shields.io/badge/Bilibili-视频合集-00A1D6?style=for-the-badge&logo=bilibili&logoColor=white)](https://space.bilibili.com/332309/video)
 [![Release](https://img.shields.io/badge/Release-v0.7.4-FFB000?style=for-the-badge)](https://github.com/Jamekriss/KoeSub/releases/latest)
 [![使用说明](https://img.shields.io/badge/Docs-使用说明-2F81F7?style=for-the-badge)](docs/USAGE.md)
 
-## 🎬 先看片：KoeSub V5 宣传片
+## 🎬 视频演示
 
-[▶ 观看《KoeSub V5 完全体》宣传片（MP4，67 秒，1080p，自然口播解说）](https://github.com/Jamekriss/KoeSub/releases/download/v0.7.3/KoeSub_V5_Demo.mp4) · [Bilibili 演示视频 BV1Ck2LzQEya](https://www.bilibili.com/video/BV1Ck2LzQEya/)
+| 主题 | 内容 | 视频 |
+| --- | --- | --- |
+| 入门演示 | 视频丢进去，全本地自动生成双语字幕 | [BV1Ck2LzQEya](https://www.bilibili.com/video/BV1Ck2LzQEya/) |
+| 硬字幕评测 | 30 分钟硬字幕中文实测 | [BV1DV2TzzE1r](https://www.bilibili.com/video/BV1DV2TzzE1r) |
+| 三模型对比 | Whisper / C2 / MOSS 同片实测 | [BV1HJ2yzcE5k](https://www.bilibili.com/video/BV1HJ2yzcE5k) |
+| 桌宠展示 | 艾莉西亚精灵桌宠 | [BV1pe1ZzNE3y](https://www.bilibili.com/video/BV1pe1ZzNE3y) |
+| 番剧自动化 | 番剧自动生成字幕 | [BV1CWU7z8ECi](https://www.bilibili.com/video/BV1CWU7z8ECi) |
+| 对话框翻译 | AI 本地模型识别对话框 + 翻译 | [BV1cyU5zJEmv](https://www.bilibili.com/video/BV1cyU5zJEmv) |
 
-> 全程只用真实界面实拍，不叠加任何生成文案或合成画面；轻声口语解说：生成页五种对比方式 → 生成 → 预览/波形 → 缩放 → 校对修改与自动保存 → 调轴 → 日志 → 桌面上的艾莉西亚。
-
-![KoeSub v0.7.4 V5 完全体](docs/images/hero_banner.png)
-
-> **这次不是小修小补，是整条体验链路的跃迁。**  
-> 从「能用」到「一眼惊艳」：字幕、桌宠、陪伴、交互、校对、打包、文档全部重做。  
-> 视频演示 → **[https://www.bilibili.com/video/BV1Ck2LzQEya/](https://www.bilibili.com/video/BV1Ck2LzQEya/)**
+> 全程真实界面实拍，不叠加生成文案或合成画面。
 
 ---
 
@@ -41,10 +43,10 @@
 
 ## 下载（v0.7.4）
 
-> ⚡ **优先推荐：迅雷网盘下载（GitHub 分卷上传较慢）**
+> ⚡ **优先推荐：网盘下载（GitHub 分卷上传较慢）**
 >
-> - 链接：<https://pan.xunlei.com/s/VPA16iQs9-pJeQ2DKBCXwS-bA1?pwd=rr5m#>
-> - 提取码：`rr5m`
+> - 迅雷网盘：<https://pan.xunlei.com/s/VPA16iQs9-pJeQ2DKBCXwS-bA1?pwd=rr5m#> 提取码：`rr5m`
+> - 百度网盘：<https://pan.baidu.com/s/15EiVbbMO1EGDsG6wAKoCdg> 提取码：`acgn`
 >
 > 网盘版与 Release 分卷内容一致；GitHub 分卷仍在陆续上传，能上 GitHub 的话也可以继续用下方 Release 链接。
 
@@ -288,11 +290,7 @@ scripts\setup_flowocr.bat
 
 ---
 
-## 链接
+## 问题反馈
 
-- **Bilibili 演示视频**：https://www.bilibili.com/video/BV1Ck2LzQEya/
-- **GitHub**：https://github.com/Jamekriss/KoeSub
-- **Releases**：https://github.com/Jamekriss/KoeSub/releases
 - **Issues**：https://github.com/Jamekriss/KoeSub/issues
-- **使用说明**：[docs/USAGE.md](docs/USAGE.md)
 
