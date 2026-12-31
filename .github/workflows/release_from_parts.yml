@@ -162,7 +162,17 @@ jobs:
               if h.hexdigest() != asset["sha256"]:
                   raise SystemExit(f"SHA256 MISMATCH {name}: {h.hexdigest()} != {asset['sha256']}")
               print(f"VERIFIED {name} size={total} sha256={h.hexdigest()[:12]} in {time.time()-t0:.1f}s", flush=True)
-              subprocess.run(["gh", "release", "upload", tag, out_path, "--repo", REPO, "--clobber"], check=True)
+              import urllib.parse
+              upload_url = rel["upload_url"].split("{")[0]
+              up_url = f"{upload_url}?name={urllib.parse.quote(name)}"
+              subprocess.run([
+                  "curl", "-sS", "--fail-with-body", "--max-time", "1800",
+                  "-X", "POST",
+                  "-H", f"Authorization: Bearer {TOKEN}",
+                  "-H", "Content-Type: application/octet-stream",
+                  "-H", "X-GitHub-Api-Version: 2022-11-28",
+                  "--data-binary", "@" + out_path, up_url,
+              ], check=True)
               print(f"UPLOADED {name} ({time.time()-t0:.1f}s total)", flush=True)
               shutil.rmtree(work, ignore_errors=True)
 
