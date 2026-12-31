@@ -43,6 +43,9 @@ jobs:
           ONLY = os.environ.get("ONLY_ASSET", "").strip()
           TOKEN = os.environ["GH_TOKEN"]
           PART_SIZE = 72 * 1024 * 1024
+          import re
+          def gh_asset_name(n):
+              return re.sub(r"[^A-Za-z0-9._-]", ".", n).lstrip(".")
           API = f"https://api.github.com/repos/{REPO}"
 
           def api_json(url):
@@ -90,7 +93,7 @@ jobs:
           rel = api_json(f"{API}/releases/tags/{tag}")
           main_assets = {a["name"]: a for a in rel.get("assets", [])}
           def uploaded(name, size):
-              a = main_assets.get(name)
+              a = main_assets.get(name) or main_assets.get(gh_asset_name(name))
               return bool(a and a.get("state") == "uploaded" and a.get("size") == size)
 
           # validate expected parts exist for target assets that are not yet uploaded
@@ -164,7 +167,8 @@ jobs:
               print(f"VERIFIED {name} size={total} sha256={h.hexdigest()[:12]} in {time.time()-t0:.1f}s", flush=True)
               import urllib.parse
               upload_url = rel["upload_url"].split("{")[0]
-              up_url = f"{upload_url}?name={urllib.parse.quote(name)}"
+              up_name = gh_asset_name(name)
+              up_url = f"{upload_url}?name={urllib.parse.quote(up_name)}"
               subprocess.run([
                   "curl", "-sS", "--fail-with-body", "--max-time", "1800",
                   "-X", "POST",
@@ -185,7 +189,7 @@ jobs:
           have = {a["name"]: a for a in rel.get("assets", [])}
           bad = []
           for asset in manifest["assets"]:
-              a = have.get(asset["name"])
+              a = have.get(asset["name"]) or have.get(gh_asset_name(asset["name"]))
               if not (a and a.get("state") == "uploaded" and a.get("size") == asset["size"]):
                   bad.append(asset["name"])
           if bad:
